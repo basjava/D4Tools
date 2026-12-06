@@ -4,6 +4,7 @@ from contextlib import closing
 import ctypes as ct
 from ctypes import wintypes as wt
 import logging
+import math
 import os
 from pathlib import Path
 import queue
@@ -73,6 +74,13 @@ def client_bounds(window):
     return origin.x, origin.y, rect.right, rect.bottom
 
 
+def world_marker_radius(locks):
+    # Use the median scale so adjacent regions keep the same marker size.
+    scale = float(np.median([lock.matrix[0, 0] for lock in locks.values()]))
+    radius = 8 + 1.4 * math.log2(scale / .35)
+    return round(max(6, min(12, radius)) * 4) / 4
+
+
 def work(publish, stopping):
     publish(None, None, [], "正在读取 Helltides.com 地图与坐标…")
     maps = load_maps()
@@ -112,8 +120,9 @@ def work(publish, stopping):
                     minimap.reset()
                 status = "大地图已定位"
                 sx, sy = width / gray.shape[1], height / gray.shape[0]
-                markers = [(x * sx, y * sy, 8) for x, y in points
-                           if 8 < x * sx < width - 8 and height * .13 < y * sy < height * .94]
+                radius = world_marker_radius(tracker.locks)
+                markers = [(x * sx, y * sy, radius) for x, y in points
+                           if radius < x * sx < width - radius and height * .13 < y * sy < height * .94]
             else:
                 x0, y0, x1, y1 = minimap_bounds(width, height)
                 crop = full[y0:y1, x0:x1]
