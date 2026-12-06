@@ -1,5 +1,6 @@
 """Windows desktop overlay for Helltides.com Hellwyrm spawn locations."""
 import argparse
+from contextlib import closing
 import ctypes as ct
 from ctypes import wintypes as wt
 import logging
@@ -15,6 +16,7 @@ import mss
 import numpy as np
 
 from helltides_data import CACHE, load_maps, read_image
+from minimap import MinimapTracker, minimap_bounds, terrain_patch
 from tracker import MapTracker
 
 USER32 = ct.WinDLL("user32", use_last_error=True)
@@ -77,18 +79,20 @@ def work(publish, stopping):
     count = sum(len(markers) for _, _, markers in maps)
     tracker = MapTracker(maps)
     previous_window = previous_bounds = None
-    game = False
-    with mss.MSS() as capture:
+    game = world_visible = False
+    with closing(MinimapTracker(maps)) as minimap, mss.MSS() as capture:
         while not stopping.is_set():
             started = time.monotonic()
             window = foreground()
-            if window != previous_window:
+            changed_window = window != previous_window
+            if changed_window:
                 game = is_game(window)
-                tracker.reset()
                 previous_window = window
             bounds = client_bounds(window) if game else None
-            if bounds != previous_bounds:
+            if changed_window or bounds != previous_bounds:
                 tracker.reset()
+                minimap.reset()
+                world_visible = False
                 previous_bounds = bounds
             if not bounds:
                 publish(None, None, [], f"已载入 {count} 个生成点 · 等待游戏位于前台")
@@ -96,16 +100,28 @@ def work(publish, stopping):
                 continue
             left, top, width, height = bounds
             shot = capture.grab(dict(left=left, top=top, width=width, height=height))
-            gray = cv2.cvtColor(np.asarray(shot), cv2.COLOR_BGRA2GRAY)
+            full = cv2.cvtColor(np.asarray(shot), cv2.COLOR_BGRA2GRAY)
+            gray = full
             factor = min(1, 1152 / width, 850 / height)
             if factor < 1:
                 gray = cv2.resize(gray, (round(width * factor), round(height * factor)),
                                   interpolation=cv2.INTER_AREA)
             points = tracker.update(gray)
-            status = "大地图已定位" if tracker.locks else "等待大地图或可识别的地图地形"
-            sx, sy = width / gray.shape[1], height / gray.shape[0]
-            markers = [(x * sx, y * sy) for x, y in points
-                       if 8 < x * sx < width - 8 and height * .13 < y * sy < height * .94]
+            if tracker.locks:
+                if not world_visible:
+                    minimap.reset()
+                status = "大地图已定位"
+                sx, sy = width / gray.shape[1], height / gray.shape[0]
+                markers = [(x * sx, y * sy, 8) for x, y in points
+                           if 8 < x * sx < width - 8 and height * .13 < y * sy < height * .94]
+            else:
+                x0, y0, x1, y1 = minimap_bounds(width, height)
+                crop = full[y0:y1, x0:x1]
+                match = minimap.locate(crop)
+                status = "小地图已定位" if match else "正在识别地图地形"
+                radius = min(8, max(4, round(height / 240)))
+                markers = [(x0 + x, y0 + y, radius) for x, y in minimap.project(crop, match)] if match else []
+            world_visible = bool(tracker.locks)
             publish(window, bounds, markers, f"{status} · 已载入 {count} 个生成点 · 当前显示 {len(markers)} 个")
             stopping.wait(max(0, .045 - (time.monotonic() - started)))
 
@@ -142,20 +158,32 @@ class Overlay:
             self.bounds = bounds
             self.visible = True
         self.canvas.delete("worm")
-        for x, y in markers:
-            self.canvas.create_oval(x-8, y-8, x+8, y+8, outline="#220b26", width=4, tags="worm")
-            self.canvas.create_oval(x-7, y-7, x+7, y+7, outline="#ef76ff", width=2, tags="worm")
+        for x, y, radius in markers:
+            inner = radius - 1
+            self.canvas.create_oval(x-radius, y-radius, x+radius, y+radius,
+                                    outline="#220b26", width=4, tags="worm")
+            self.canvas.create_oval(x-inner, y-inner, x+inner, y+inner,
+                                    outline="#ef76ff", width=2, tags="worm")
             self.canvas.create_oval(x-2, y-2, x+2, y+2, fill="#fff4ff", outline="", tags="worm")
 
 
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--probe", type=Path, help="Check map recognition against a saved screenshot")
+    parser.add_argument("--probe-minimap", type=Path, help="Check minimap recognition on a game screenshot")
     args = parser.parse_args()
     cv2.setNumThreads(min(4, os.cpu_count() or 1))
     CACHE.mkdir(parents=True, exist_ok=True)
     logging.basicConfig(filename=CACHE / "overlay.log", encoding="utf-8", level=logging.INFO,
                         format="%(asctime)s %(levelname)s %(message)s")
+    if args.probe_minimap:
+        full = read_image(args.probe_minimap)
+        x0, y0, x1, y1 = minimap_bounds(full.shape[1], full.shape[0])
+        crop = full[y0:y1, x0:x1]
+        with closing(MinimapTracker(load_maps())) as minimap:
+            match = minimap.search(terrain_patch(crop)[0])
+            print(match, minimap.project(crop, match) if match else [])
+        return
     if args.probe:
         tracker = MapTracker(load_maps())
         gray = read_image(args.probe)
@@ -172,7 +200,7 @@ def main():
     root.resizable(False, False)
     status = tk.StringVar(value="正在启动…")
     tk.Label(root, textvariable=status, width=52, wraplength=380, padx=14, pady=14).pack()
-    tk.Label(root, text="切回暗黑4并打开世界地图。紫色圆环表示蠕虫生成点。", padx=14).pack()
+    tk.Label(root, text="切回暗黑4，在大地图或右上角小地图查看紫色蠕虫标记。", padx=14).pack()
     tk.Button(root, text="退出浮窗", command=root.destroy, padx=10).pack(pady=14)
     overlay = Overlay(root)
     stopping = threading.Event()
