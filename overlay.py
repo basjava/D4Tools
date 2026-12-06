@@ -11,6 +11,8 @@ import queue
 import threading
 import time
 import tkinter as tk
+from tkinter import ttk
+import webbrowser
 
 import cv2
 import mss
@@ -19,6 +21,7 @@ import numpy as np
 from helltides_data import CACHE, load_maps, read_image
 from minimap import MinimapTracker, minimap_bounds, terrain_patch
 from tracker import MapTracker
+from translations import COPYRIGHT, REPOSITORY, TEXT
 
 USER32 = ct.WinDLL("user32", use_last_error=True)
 KERNEL32 = ct.WinDLL("kernel32", use_last_error=True)
@@ -82,7 +85,7 @@ def world_marker_radius(locks):
 
 
 def work(publish, stopping):
-    publish(None, None, [], "正在读取 Helltides.com 地图与坐标…")
+    publish(None, None, [], "loading")
     maps = load_maps()
     count = sum(len(markers) for _, _, markers in maps)
     tracker = MapTracker(maps)
@@ -103,7 +106,7 @@ def work(publish, stopping):
                 world_visible = False
                 previous_bounds = bounds
             if not bounds:
-                publish(None, None, [], f"已载入 {count} 个生成点 · 等待游戏位于前台")
+                publish(None, None, [], "waiting", count)
                 stopping.wait(.15)
                 continue
             left, top, width, height = bounds
@@ -118,7 +121,7 @@ def work(publish, stopping):
             if tracker.locks:
                 if not world_visible:
                     minimap.reset()
-                status = "大地图已定位"
+                status = "world"
                 sx, sy = width / gray.shape[1], height / gray.shape[0]
                 radius = world_marker_radius(tracker.locks)
                 markers = [(x * sx, y * sy, radius) for x, y in points
@@ -127,11 +130,11 @@ def work(publish, stopping):
                 x0, y0, x1, y1 = minimap_bounds(width, height)
                 crop = full[y0:y1, x0:x1]
                 match = minimap.locate(crop)
-                status = "小地图已定位" if match else "正在识别地图地形"
+                status = "mini" if match else "searching"
                 radius = min(8, max(4, round(height / 240)))
                 markers = [(x0 + x, y0 + y, radius) for x, y in minimap.project(crop, match)] if match else []
             world_visible = bool(tracker.locks)
-            publish(window, bounds, markers, f"{status} · 已载入 {count} 个生成点 · 当前显示 {len(markers)} 个")
+            publish(window, bounds, markers, status, count, len(markers))
             stopping.wait(max(0, .045 - (time.monotonic() - started)))
 
 
@@ -205,16 +208,53 @@ def main():
 
     set_dpi(-4)
     root = tk.Tk()
-    root.title("暗黑4 · 地狱狂潮蠕虫")
     root.resizable(False, False)
-    status = tk.StringVar(value="正在启动…")
+    preference = CACHE / "language.txt"
+    try:
+        saved = preference.read_text(encoding="utf-8").strip()
+    except (OSError, UnicodeError):
+        saved = ""
+    language = tk.StringVar(value=saved if saved in TEXT else "简体中文")
+    row = ttk.Frame(root, padding=(14, 12, 14, 0))
+    row.pack()
+    language_label = ttk.Label(row)
+    language_label.pack(side="left", padx=(0, 8))
+    selector = ttk.Combobox(row, textvariable=language, values=tuple(TEXT), state="readonly", width=12)
+    selector.pack(side="left")
+    status = tk.StringVar()
     tk.Label(root, textvariable=status, width=52, wraplength=380, padx=14, pady=14).pack()
-    tk.Label(root, text="切回暗黑4，在大地图或右上角小地图查看紫色蠕虫标记。", padx=14).pack()
-    tk.Button(root, text="退出浮窗", command=root.destroy, padx=10).pack(pady=14)
+    hint = tk.Label(root, wraplength=380, padx=14)
+    hint.pack()
+    free = ttk.Label(root)
+    free.pack(pady=(12, 0))
+    ttk.Label(root, text=COPYRIGHT).pack()
+    ttk.Button(root, text=REPOSITORY, command=lambda: webbrowser.open(REPOSITORY)).pack(pady=(6, 0))
+    exit_button = ttk.Button(root, command=root.destroy)
+    exit_button.pack(pady=14)
     overlay = Overlay(root)
     stopping = threading.Event()
     updates = queue.Queue(maxsize=1)
-    message = (None, None, [], "正在启动…")
+    message = (None, None, [], "starting")
+
+    def refresh_language():
+        strings = TEXT[language.get()]
+        root.title(strings["title"])
+        language_label.configure(text=strings["language"])
+        hint.configure(text=strings["hint"])
+        free.configure(text=strings["free"])
+        exit_button.configure(text=strings["exit"])
+        key, *values = message[3:]
+        status.set(strings[key].format(*values))
+
+    def select_language(_event):
+        refresh_language()
+        try:
+            preference.write_text(language.get(), encoding="utf-8")
+        except OSError:
+            logging.warning("Could not save language preference", exc_info=True)
+
+    selector.bind("<<ComboboxSelected>>", select_language)
+    refresh_language()
 
     def publish(*result):
         try:
@@ -228,7 +268,7 @@ def main():
             work(publish, stopping)
         except Exception:
             logging.exception("Overlay stopped")
-            publish(None, None, [], f"浮窗停止。错误详情见 {CACHE / 'overlay.log'}")
+            publish(None, None, [], "failed", CACHE / "overlay.log")
 
     def poll():
         nonlocal message
@@ -236,13 +276,13 @@ def main():
             message = updates.get_nowait()
         except queue.Empty:
             pass
-        game, bounds, markers, info = message
+        game, bounds, markers, key, *values = message
         if game != foreground():
             bounds, markers = None, []
         if overlay.bounds != bounds or markers != poll.markers or overlay.visible != bool(markers):
             overlay.render(bounds, markers)
             poll.markers = markers
-        status.set(info)
+        status.set(TEXT[language.get()][key].format(*values))
         root.after(30, poll)
 
     poll.markers = []

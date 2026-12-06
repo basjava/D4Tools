@@ -1,5 +1,7 @@
 # D4 Helltide Overlay
 
+简体中文 · [English](README.en.md)
+
 [![GitHub release](https://img.shields.io/github/v/release/basjava/d4-helltide-overlay)](https://github.com/basjava/d4-helltide-overlay/releases/latest)
 [![Platform: Windows x64](https://img.shields.io/badge/platform-Windows%20x64-0078D4)](#系统要求)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
@@ -28,6 +30,8 @@
 1. 从 [GitHub Releases](https://github.com/basjava/d4-helltide-overlay/releases/latest) 下载并双击 `D4HelltideOverlay.exe`。
 2. 等待控制窗载入坐标后，切回游戏。保留默认位于右上角的矩形小地图，或打开世界地图。
 3. 在地图上查看紫色圆环。小地图只显示当前视野内的点。结束时，回到控制窗点击「退出浮窗」。
+
+控制窗可切换简体中文和英文，软件会记住上次的选择。本工具完全免费，源码采用 MIT 协议。
 
 发行页提供 `SHA256SUMS.txt`。如需校验下载文件，运行以下命令，并对照其中的 SHA-256 值。
 
