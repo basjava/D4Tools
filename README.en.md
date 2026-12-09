@@ -48,10 +48,10 @@ To build the standalone executable:
 
 ```powershell
 .\.venv\Scripts\python.exe -m pip install -r requirements-build.txt
-.\.venv\Scripts\python.exe -m PyInstaller --noconfirm --noupx --onefile --windowed --name D4HelltideOverlay overlay.py
+.\build.ps1
 ```
 
-The build is written to `dist\D4HelltideOverlay.exe`.
+The build script clears `dist` and writes a fresh `dist\D4HelltideOverlay.exe` each time.
 
 Update `VERSION` in `overlay.py` for each release. The control window shows the version separately from the fixed application title and EXE filename.
 

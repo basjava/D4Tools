@@ -59,10 +59,10 @@ py -3.12 -m venv .venv
 
 ```powershell
 .\.venv\Scripts\python.exe -m pip install -r requirements-build.txt
-.\.venv\Scripts\python.exe -m PyInstaller --noconfirm --noupx --onefile --windowed --name D4HelltideOverlay overlay.py
+.\build.ps1
 ```
 
-输出文件为 `dist\D4HelltideOverlay.exe`。
+构建脚本每次都会清空 `dist`，再生成 `dist\D4HelltideOverlay.exe`。
 
 发布新版本时更新 `overlay.py` 中的 `VERSION`。版本号显示在控制窗内，应用标题和 EXE 文件名固定。
 

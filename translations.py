@@ -4,7 +4,7 @@ COPYRIGHT = "© 2026 basjava · MIT License"
 
 TEXT = {
     "简体中文": {
-        "title": "暗黑4 · 地狱狂潮蠕虫",
+        "title": "暗黑4 · 工具箱 · 想到啥功能，就做啥功能",
         "language": "语言 / Language",
         "starting": "正在启动…",
         "loading": "正在读取 Helltides.com 地图与坐标…",
@@ -16,10 +16,16 @@ TEXT = {
         "hint": "切回暗黑4，在大地图或右上角小地图查看紫色蠕虫标记。",
         "free": "完全免费",
         "version": "版本 {0}",
+        "builds": "构筑对照",
+        "builds_close": "收起构筑对照",
+        "features": "功能",
+        "worms": "地狱狂潮蠕虫",
+        "worms_disabled": "地狱狂潮蠕虫标记已关闭",
+        "skill_targets": "技能树已定位 · 显示 {0} 个构筑目标技能",
         "exit": "退出浮窗",
     },
     "English": {
-        "title": "D4 Helltide Overlay",
+        "title": "Diablo IV · Toolbox · If we think of it, we build it",
         "language": "Language / 语言",
         "starting": "Starting…",
         "loading": "Loading maps and locations from Helltides.com…",
@@ -31,6 +37,12 @@ TEXT = {
         "hint": "Return to Diablo IV to see purple Hellwyrm markers on the world map or minimap.",
         "free": "Completely free",
         "version": "Version {0}",
+        "builds": "Build reference",
+        "builds_close": "Collapse build reference",
+        "features": "Features",
+        "worms": "Helltide Hellwyrms",
+        "worms_disabled": "Helltide Hellwyrm markers are off.",
+        "skill_targets": "Skill tree located. Showing {0} target skills.",
         "exit": "Exit overlay",
     },
 }

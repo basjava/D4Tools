@@ -18,12 +18,14 @@ import cv2
 import mss
 import numpy as np
 
+from build_window import create_build_panel
 from helltides_data import CACHE, load_maps, read_image
 from minimap import MinimapTracker, minimap_bounds, terrain_patch
+from skill_highlight import register, skill_tab_active, target_markers
 from tracker import MapTracker
 from translations import COPYRIGHT, REPOSITORY, TEXT
 
-VERSION = "0.3.1"
+VERSION = "0.4.0-preview"
 
 USER32 = ct.WinDLL("user32", use_last_error=True)
 KERNEL32 = ct.WinDLL("kernel32", use_last_error=True)
@@ -86,13 +88,18 @@ def world_marker_radius(locks):
     return round(max(6, min(12, radius)) * 4) / 4
 
 
-def work(publish, stopping):
+def work(publish, stopping, selected_build, worms_enabled):
     publish(None, None, [], "loading")
     maps = load_maps()
     count = sum(len(markers) for _, _, markers in maps)
     tracker = MapTracker(maps)
     previous_window = previous_bounds = None
     game = world_visible = False
+    last_build = None
+    build_transform = None
+    build_sidebar = False
+    build_search_at = 0
+    tracking_worms = False
     with closing(MinimapTracker(maps)) as minimap, mss.MSS() as capture:
         while not stopping.is_set():
             started = time.monotonic()
@@ -106,14 +113,55 @@ def work(publish, stopping):
                 tracker.reset()
                 minimap.reset()
                 world_visible = False
+                build_transform = None
+                build_search_at = 0
                 previous_bounds = bounds
+            enabled = worms_enabled.is_set()
+            if enabled != tracking_worms:
+                tracker.reset()
+                minimap.reset()
+                world_visible = False
+                tracking_worms = enabled
+            build = selected_build()
+            if not enabled and not build:
+                publish(None, None, [], "worms_disabled")
+                stopping.wait(.15)
+                continue
             if not bounds:
                 publish(None, None, [], "waiting", count)
                 stopping.wait(.15)
                 continue
             left, top, width, height = bounds
             shot = capture.grab(dict(left=left, top=top, width=width, height=height))
-            full = cv2.cvtColor(np.asarray(shot), cv2.COLOR_BGRA2GRAY)
+            pixels = np.asarray(shot)
+            full = cv2.cvtColor(pixels, cv2.COLOR_BGRA2GRAY)
+            if build is not last_build:
+                build_transform = None
+                build_search_at = 0
+                last_build = build
+            sidebar = bool(build and skill_tab_active(pixels, sidebar=True))
+            skill_open = bool(build and (sidebar or skill_tab_active(pixels, sidebar=False)))
+            if not skill_open or sidebar != build_sidebar:
+                build_transform = None
+                build_search_at = 0
+            build_sidebar = sidebar
+            if skill_open:
+                nodes, ranks = build
+                tree = cv2.resize(full, (1280, round(height / width * 1280)), interpolation=cv2.INTER_AREA)
+                if build_transform or started >= build_search_at:
+                    previous = build_transform[1] if build_transform else None
+                    build_transform = register(tree, nodes, previous, sidebar)
+                    build_search_at = started + 1.25
+                if build_transform:
+                    markers = target_markers(tree, nodes, ranks, build_transform,
+                                             width/tree.shape[1], height/tree.shape[0], sidebar)
+                    publish(window, bounds, markers, "skill_targets", len(markers))
+                    stopping.wait(.04)
+                    continue
+            if not enabled:
+                publish(window, bounds, [], "worms_disabled")
+                stopping.wait(.10)
+                continue
             gray = full
             factor = min(1, 1152 / width, 850 / height)
             if factor < 1:
@@ -172,7 +220,13 @@ class Overlay:
             self.bounds = bounds
             self.visible = True
         self.canvas.delete("worm")
-        for x, y, radius in markers:
+        for x, y, radius, *rank in markers:
+            if rank:
+                self.canvas.create_rectangle(x-radius, y-radius, x+radius, y+radius,
+                                             outline="#ffca65", width=3, tags="worm")
+                self.canvas.create_text(x+radius, y-radius, text=str(rank[0]), fill="#ffca65",
+                                        font=("Segoe UI", 12, "bold"), tags="worm")
+                continue
             inner = radius - 1
             self.canvas.create_oval(x-radius, y-radius, x+radius, y+radius,
                                     outline="#220b26", width=4, tags="worm")
@@ -210,31 +264,68 @@ def main():
 
     set_dpi(-4)
     root = tk.Tk()
-    root.resizable(False, False)
     preference = CACHE / "language.txt"
     try:
         saved = preference.read_text(encoding="utf-8").strip()
     except (OSError, UnicodeError):
         saved = ""
     language = tk.StringVar(value=saved if saved in TEXT else "简体中文")
-    row = ttk.Frame(root, padding=(14, 12, 14, 0))
+    main_panel = ttk.Frame(root, padding=(0, 0, 0, 4))
+    main_panel.pack(side="left", fill="both", expand=True)
+    footer = ttk.Frame(root, padding=(12, 10))
+    footer.pack(side="bottom", fill="x", before=main_panel)
+    row = ttk.Frame(main_panel, padding=(14, 12, 14, 0))
     row.pack()
     language_label = ttk.Label(row)
     language_label.pack(side="left", padx=(0, 8))
     selector = ttk.Combobox(row, textvariable=language, values=tuple(TEXT), state="readonly", width=12)
     selector.pack(side="left")
     status = tk.StringVar()
-    tk.Label(root, textvariable=status, width=52, wraplength=380, padx=14, pady=14).pack()
-    hint = tk.Label(root, wraplength=380, padx=14)
+    tk.Label(main_panel, textvariable=status, width=52, wraplength=380, padx=14, pady=14).pack()
+    hint = tk.Label(footer, wraplength=380, padx=14)
     hint.pack()
-    free = ttk.Label(root)
-    free.pack(pady=(12, 0))
-    version_label = ttk.Label(root)
+    free = ttk.Label(footer)
+    free.pack(pady=(6, 0))
+    version_label = ttk.Label(footer)
     version_label.pack()
-    ttk.Label(root, text=COPYRIGHT).pack()
-    ttk.Button(root, text=REPOSITORY, command=lambda: webbrowser.open(REPOSITORY)).pack(pady=(6, 0))
-    exit_button = ttk.Button(root, command=root.destroy)
-    exit_button.pack(pady=14)
+    ttk.Label(footer, text=COPYRIGHT).pack()
+    ttk.Button(footer, text=REPOSITORY, command=lambda: webbrowser.open(REPOSITORY)).pack(pady=(6, 0))
+    active_build = None
+
+    def select_build(build):
+        nonlocal active_build
+        active_build = build
+
+    features = ttk.LabelFrame(main_panel, padding=8)
+    features.pack(fill="x", padx=14, pady=(12, 0))
+    features.columnconfigure((0, 1), weight=1, uniform="feature")
+    worms_enabled = threading.Event()
+    worms_enabled.set()
+    worms_checked = tk.BooleanVar(value=True)
+    def toggle_worms():
+        if worms_checked.get():
+            worms_enabled.set()
+        else:
+            worms_enabled.clear()
+
+    worms = ttk.Checkbutton(features, variable=worms_checked, command=toggle_worms)
+    worms.grid(row=0, column=0, padx=6, pady=4)
+    build_panel = create_build_panel(root, language, select_build, CACHE / "build-history.json")
+
+    def toggle_build_panel():
+        if build_panel.winfo_manager():
+            build_panel.pack_forget()
+            main_panel.pack_configure(fill="both", expand=True)
+        else:
+            main_panel.pack_configure(fill="y", expand=False)
+            build_panel.pack(side="right", fill="both", expand=True)
+        refresh_language()
+        root.geometry("")
+
+    build_button = ttk.Button(features, command=toggle_build_panel)
+    build_button.grid(row=0, column=1, padx=6, pady=4)
+    exit_button = ttk.Button(footer, command=root.destroy)
+    exit_button.pack(pady=(8, 0))
     overlay = Overlay(root)
     stopping = threading.Event()
     updates = queue.Queue(maxsize=1)
@@ -248,8 +339,14 @@ def main():
         free.configure(text=strings["free"])
         version_label.configure(text=strings["version"].format(VERSION))
         exit_button.configure(text=strings["exit"])
+        features.configure(text=strings["features"])
+        worms.configure(text=f"1. {strings['worms']}")
+        build_text = strings["builds_close" if build_panel.winfo_manager() else "builds"]
+        build_button.configure(text=f"2. {build_text}")
         key, *values = message[3:]
         status.set(strings[key].format(*values))
+        root.update_idletasks()
+        root.minsize(root.winfo_reqwidth(), root.winfo_reqheight())
 
     def select_language(_event):
         refresh_language()
@@ -270,7 +367,7 @@ def main():
 
     def run():
         try:
-            work(publish, stopping)
+            work(publish, stopping, lambda: active_build, worms_enabled)
         except Exception:
             logging.exception("Overlay stopped")
             publish(None, None, [], "failed", CACHE / "overlay.log")
@@ -282,7 +379,7 @@ def main():
         except queue.Empty:
             pass
         game, bounds, markers, key, *values = message
-        if game != foreground():
+        if game != foreground() or (key != "skill_targets" and not worms_enabled.is_set()):
             bounds, markers = None, []
         if overlay.bounds != bounds or markers != poll.markers or overlay.visible != bool(markers):
             overlay.render(bounds, markers)
