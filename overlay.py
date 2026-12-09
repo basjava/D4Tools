@@ -23,6 +23,8 @@ from minimap import MinimapTracker, minimap_bounds, terrain_patch
 from tracker import MapTracker
 from translations import COPYRIGHT, REPOSITORY, TEXT
 
+VERSION = "0.3.1"
+
 USER32 = ct.WinDLL("user32", use_last_error=True)
 KERNEL32 = ct.WinDLL("kernel32", use_last_error=True)
 
@@ -227,6 +229,8 @@ def main():
     hint.pack()
     free = ttk.Label(root)
     free.pack(pady=(12, 0))
+    version_label = ttk.Label(root)
+    version_label.pack()
     ttk.Label(root, text=COPYRIGHT).pack()
     ttk.Button(root, text=REPOSITORY, command=lambda: webbrowser.open(REPOSITORY)).pack(pady=(6, 0))
     exit_button = ttk.Button(root, command=root.destroy)
@@ -242,6 +246,7 @@ def main():
         language_label.configure(text=strings["language"])
         hint.configure(text=strings["hint"])
         free.configure(text=strings["free"])
+        version_label.configure(text=strings["version"].format(VERSION))
         exit_button.configure(text=strings["exit"])
         key, *values = message[3:]
         status.set(strings[key].format(*values))

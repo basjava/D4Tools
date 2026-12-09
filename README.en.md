@@ -53,6 +53,8 @@ To build the standalone executable:
 
 The build is written to `dist\D4HelltideOverlay.exe`.
 
+Update `VERSION` in `overlay.py` for each release. The control window shows the version separately from the fixed application title and EXE filename.
+
 ## Troubleshooting and privacy
 
 - **No world map markers** — Bring the game to the foreground, zoom in slightly, or move the Helltide region toward the center of the map.

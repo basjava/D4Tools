@@ -15,6 +15,7 @@ TEXT = {
         "failed": "浮窗停止。错误详情见 {0}",
         "hint": "切回暗黑4，在大地图或右上角小地图查看紫色蠕虫标记。",
         "free": "完全免费",
+        "version": "版本 {0}",
         "exit": "退出浮窗",
     },
     "English": {
@@ -29,6 +30,7 @@ TEXT = {
         "failed": "The overlay stopped. See the log at {0}",
         "hint": "Return to Diablo IV to see purple Hellwyrm markers on the world map or minimap.",
         "free": "Completely free",
+        "version": "Version {0}",
         "exit": "Exit overlay",
     },
 }

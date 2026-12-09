@@ -64,6 +64,8 @@ py -3.12 -m venv .venv
 
 输出文件为 `dist\D4HelltideOverlay.exe`。
 
+发布新版本时更新 `overlay.py` 中的 `VERSION`。版本号显示在控制窗内，应用标题和 EXE 文件名固定。
+
 ## 排查与反馈
 
 | 现象 | 处理方法 |
