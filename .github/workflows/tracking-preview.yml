@@ -1,0 +1,70 @@
+name: Build Windows tracking preview
+
+on:
+  push:
+    branches: [tracking-preview]
+    paths: [.github/workflows/tracking-preview.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+          architecture: x64
+      - name: Test and build
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          python -m venv .venv
+          .\.venv\Scripts\python.exe -m pip install -r requirements-build.txt
+          .\.venv\Scripts\python.exe -m unittest discover -s tests -v
+          .\build.ps1
+          $exe = Get-Item .\dist\D4Tools.exe
+          $sha = (Get-FileHash $exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$sha  D4Tools.exe" | Set-Content -Encoding ascii dist/SHA256SUMS.txt
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: d4tools-tracking-preview
+          path: |
+            dist/D4Tools.exe
+            dist/SHA256SUMS.txt
+          if-no-files-found: error
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: d4tools-tracking-preview
+          path: release
+      - name: Verify and publish prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          cd release
+          sha256sum -c SHA256SUMS.txt
+          python - <<'PY'
+          import struct
+          with open('D4Tools.exe', 'rb') as f:
+              assert f.read(2) == b'MZ'
+              f.seek(0x3c)
+              f.seek(struct.unpack('<I', f.read(4))[0])
+              assert f.read(6) == b'PE\0\0\x64\x86', 'Expected a Windows x64 executable'
+          PY
+          gh release create v0.4.0-tracking-preview.1 D4Tools.exe SHA256SUMS.txt \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --latest=false \
+            --title 'D4Tools 跟随优化预览' \
+            --notes 'Windows x64。大地图后台重定位，技能树锁定后连续跟随。Windows CI 自动化测试通过；尚未在 Diablo IV 游戏内验证。请先对比地图拖动、反向、缩放和技能树高亮。'
