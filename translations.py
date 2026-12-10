@@ -20,8 +20,10 @@ TEXT = {
         "builds_close": "收起构筑对照",
         "features": "功能",
         "worms": "地狱狂潮蠕虫",
+        "hud": "血量、资源和经验",
         "worms_disabled": "地狱狂潮蠕虫标记已关闭",
         "skill_targets": "技能树已定位 · 显示 {0} 个构筑目标技能",
+        "paragon_targets": "巅峰盘 · 显示 {0} 个构筑目标节点",
         "exit": "退出浮窗",
     },
     "English": {
@@ -41,8 +43,10 @@ TEXT = {
         "builds_close": "Collapse build reference",
         "features": "Features",
         "worms": "Helltide Hellwyrms",
+        "hud": "Life, resource and XP",
         "worms_disabled": "Helltide Hellwyrm markers are off.",
         "skill_targets": "Skill tree located. Showing {0} target skills.",
+        "paragon_targets": "Paragon board. Showing {0} target nodes.",
         "exit": "Exit overlay",
     },
 }

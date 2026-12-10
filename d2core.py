@@ -3,11 +3,14 @@ import base64
 from functools import lru_cache
 import hmac
 import json
+import logging
 import re
 import time
 from urllib.error import HTTPError
 from urllib.parse import parse_qs, urlsplit
 from urllib.request import Request, urlopen
+
+from paragon_highlight import prepare_board
 
 SITE = "https://www.d2core.com"
 
@@ -41,7 +44,15 @@ def public_client(planner):
     )
     if not config:
         raise ValueError("D2Core anonymous client configuration not found")
-    versions = re.search(r'u\?"(\d+)":"(\d+)"', script[script.find("function Yq"):][:1600])
+    # Identify the data URL template by its structure. Bundling can rename the
+    # function and its variables whenever D2Core publishes its frontend.
+    versions = re.search(
+        r'/\$\{\w+\s*\|\|\s*\(\w+\s*\?\s*"(\d{5,})"\s*:\s*"(\d{5,})"\)\}'
+        r'/\$\{\w+\}\?env=',
+        script,
+    )
+    if not versions:
+        logging.warning("D2Core skill tree data versions could not be found")
     return config.groups(), versions.groups() if versions else (None, None)
 
 
@@ -96,8 +107,17 @@ def fetch_d2core(url):
                                   node["pos"]["y"] * .2437424455, anchor))
             nodes = tuple(positions)
         except (OSError, KeyError, ValueError, TypeError):
-            pass
+            logging.warning("Could not load D2Core skill tree data for %s", version, exc_info=True)
     profiles, items = [], {}
+    board_layouts = {}
+    if version:
+        try:
+            paragon = json.loads(read(
+                f"https://cloudstorage.d2core.com/data/d4/{version}/paragon_zhCN.json?env=prod"
+            ))
+            board_layouts = paragon[build["char"]]["board"]
+        except (OSError, KeyError, ValueError, TypeError):
+            logging.warning("Could not load D2Core Paragon layout data", exc_info=True)
     for index, variant in enumerate(build["variants"]):
         gear = {}
         for slot, item in (variant.get("gear") or {}).items():
@@ -110,6 +130,10 @@ def fetch_d2core(url):
             {"id": board_id, "nodes": board.get("data") or [], "rotation": board.get("rotate")}
             for board_id, board in (variant.get("paragon") or {}).items() if not board.get("deleted")
         ]
+        for board in boards:
+            layout = board_layouts.get(board["id"])
+            if layout:
+                board["screenBoard"] = prepare_board(board, layout["data"])
         profiles.append({
             "name": variant.get("name"),
             "items": gear,

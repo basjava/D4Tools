@@ -1,0 +1,171 @@
+"""Align D2Core board layouts to the visible in-game Paragon grid."""
+from concurrent.futures import ThreadPoolExecutor
+
+import cv2
+import numpy as np
+
+
+class ParagonTracking:
+    def __init__(self):
+        self.executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="paragon")
+        self.pending = None
+        self.reset()
+
+    def reset(self):
+        self.generation = object()
+        self.image = None
+        self.markers = []
+        self.next_search = 0
+
+    def close(self):
+        self.executor.shutdown(wait=False, cancel_futures=True)
+
+    @staticmethod
+    def same_view(first, second, sidebar):
+        if first is None:
+            return False
+        x, y, right, bottom = board_bounds(first.shape, sidebar)
+        diff = cv2.absdiff(first[y:bottom, x:right], second[y:bottom, x:right])
+        tiles = cv2.resize(diff.astype(np.float32), (8, 8), interpolation=cv2.INTER_AREA)
+        return float(np.percentile(tiles, 75)) < 2.6
+
+    def update(self, image, boards, now, sidebar):
+        if self.pending is not None and self.pending[0].done():
+            future, generation, reference = self.pending
+            self.pending = None
+            marks = future.result()
+            if generation is self.generation and self.same_view(reference, image, sidebar):
+                self.image, self.markers = reference, marks
+        displayed = self.markers
+        changed = bool(self.markers and not self.same_view(self.image, image, sidebar))
+        if changed:
+            x, y, right, bottom = board_bounds(image.shape, sidebar)
+            previous = self.image[y:bottom, x:right].astype(np.float32)
+            current = image[y:bottom, x:right].astype(np.float32)
+            shift, response = cv2.phaseCorrelate(previous, current)
+            if response > .6 and max(abs(delta) for delta in shift) < 35:
+                displayed = [(px+shift[0], py+shift[1], radius)
+                             for px, py, radius in self.markers
+                             if x+radius < px+shift[0] < right-radius
+                             and y+radius < py+shift[1] < bottom-radius]
+            else:
+                self.image, self.markers = None, []
+                displayed = []
+        if self.pending is None and (not self.markers or changed) and now >= self.next_search:
+            self.pending = self.executor.submit(locate_boards, image, boards, sidebar), self.generation, image
+            self.next_search = now + .4
+        return displayed
+
+
+def rotate_cell(row, column, turns):
+    for _ in range(turns % 4):
+        row, column = column, 20 - row
+    return row, column
+
+
+def prepare_board(board, rows):
+    rotation = int(board.get("rotation") or 0) % 4
+    cells, targets = set(), set()
+    for y, row in enumerate(rows):
+        for x, value in enumerate(row.split(",")):
+            if value:
+                cells.add(rotate_cell(y, x, rotation))
+    for key in board["nodes"]:
+        parts = key.split("_", 2)
+        if len(parts) == 3 and parts[0].isdigit() and parts[1].isdigit():
+            cell = rotate_cell(int(parts[0]), int(parts[1]), rotation)
+            if cell in cells:
+                targets.add(cell)
+    return tuple(sorted(cells)), tuple(sorted(targets))
+
+
+def board_bounds(shape, sidebar):
+    h, w = shape[:2]
+    x, y, right, bottom = (.65, .22, .986, .785) if sidebar else (.205, .07, .98, .94)
+    return round(w*x), round(h*y), round(w*right), round(h*bottom)
+
+
+def locate_boards(gray, boards, sidebar=False):
+    left, top, right, bottom = board_bounds(gray.shape, sidebar)
+    crop = gray[top:bottom, left:right]
+    image = cv2.createCLAHE(clipLimit=2.5, tileGridSize=(8, 6)).apply(crop)
+    smooth = cv2.medianBlur(image, 3)
+    circles = [cv2.HoughCircles(smooth, cv2.HOUGH_GRADIENT, 1, 7, param1=68,
+                                param2=threshold, minRadius=lo, maxRadius=hi)
+               for lo, hi, threshold in ((3, 7, 8), (6, 10, 12), (9, 15, 12))]
+    groups = [group[0] for group in circles if group is not None]
+    if not groups:
+        return []
+    ch, cw = crop.shape
+    pad = 160
+    markers = []
+    best = [None for _ in boards]
+    points = np.concatenate(groups)
+    delta = np.abs(points[:, None, :2] - points[None, :, :2])
+    gaps = np.concatenate((delta[:, :, 0][delta[:, :, 1] < 2],
+                           delta[:, :, 1][delta[:, :, 0] < 2]))
+    gaps = gaps[(gaps >= 10) & (gaps < 34)]
+    if not len(gaps):
+        return []
+    weights = np.bincount(np.rint(gaps * 2).astype(int), minlength=70)
+    pitches = sorted(range(20, 68), key=lambda k: weights[k], reverse=True)[:7]
+    steps = sorted({pitch/2 + offset for pitch in pitches for offset in (-.25, 0, .25)}
+                   | {12.25, 12.5, 12.75, 13.0})
+    for step in steps:
+        scores = np.zeros((ch + 2*pad, cw + 2*pad), dtype=np.float32)
+        for x, y, radius in points:
+            if step*.33 <= radius <= step*.49:
+                cv2.circle(scores, (round(x)+pad, round(y)+pad), 3, 1, -1)
+        if np.count_nonzero(scores) < 150:
+            continue
+        visible = np.zeros_like(scores)
+        visible[pad:pad+ch, pad:pad+cw] = 1
+        for i, (cells, targets) in enumerate(boards):
+            if not cells or not targets:
+                continue
+            ys, xs = zip(*cells)
+            y0, x0 = min(ys), min(xs)
+            occupied = np.zeros((round((max(ys)-y0)*step)+1,
+                                 round((max(xs)-x0)*step)+1), np.float32)
+            for y, x in cells:
+                occupied[round((y-y0)*step),round((x-x0)*step)] = 1
+            if any(a>b for a,b in zip(occupied.shape,scores.shape)):
+                continue
+            hits = cv2.matchTemplate(scores, occupied, cv2.TM_CCORR)
+            count = cv2.matchTemplate(visible, occupied, cv2.TM_CCORR)
+            quality = hits / np.maximum(count, 18)
+            quality[(hits < 17) | (count < 18)] = 0
+            _, ratio, _, (u,v) = cv2.minMaxLoc(quality)
+            hits_at_peak = float(hits[v,u])
+            confidence = ratio * min(1, hits_at_peak/29)
+            threshold = .53 if len(cells) < 90 else .60
+            if ratio >= threshold and (best[i] is None or confidence > best[i][0]):
+                best[i] = confidence, step, u-pad-x0*step+left, v-pad-y0*step+top
+    accepted = []
+    candidates = sorted((match[0], i, match) for i, match in enumerate(best) if match is not None)
+    for _, i, (_, step, x0, y0) in reversed(candidates):
+        cells, targets = boards[i]
+        projected = np.asarray([(x0+x*step, y0+y*step) for y,x in cells])
+        overlaps = False
+        for other in accepted:
+            distance = projected[:, None, :] - other[None, :, :]
+            if ((distance**2).sum(axis=2).min(axis=1) < (step*.55)**2).sum() >= 6:
+                overlaps = True
+                break
+        if overlaps:
+            continue
+        accepted.append(projected)
+        radius = step*.41
+        for y, x in targets:
+            px, py = x0+x*step, y0+y*step
+            if left+radius < px < right-radius and top+radius < py < bottom-radius:
+                markers.append((px,py,radius))
+    return markers
+
+
+def paragon_tab_active(frame, sidebar=False):
+    h, w = frame.shape[:2]
+    x, y, right, bottom = (.829, .079, .860, .12) if sidebar else (.512, .019, .543, .057)
+    tab = frame[round(h*y):round(h*bottom), round(w*x):round(w*right)]
+    b, g, r = (tab[:, :, i].astype(np.int16) for i in range(3))
+    return np.mean((r > 55) & (r > g * 1.65) & (r > b * 1.65)) > .28

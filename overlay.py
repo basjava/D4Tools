@@ -20,15 +20,19 @@ import numpy as np
 
 from build_window import create_build_panel
 from helltides_data import CACHE, load_maps, read_image
+from hud_readout import read_hud
 from minimap import MinimapTracker, minimap_bounds, terrain_patch
-from skill_highlight import register, skill_tab_active, target_markers
+from skill_highlight import SkillTracking, skill_tab_active, target_markers
+from paragon_highlight import ParagonTracking, paragon_tab_active
 from tracker import MapTracker
 from translations import COPYRIGHT, REPOSITORY, TEXT
 
 VERSION = "0.4.0-preview"
+FRAME_INTERVAL = 1 / 60
 
 USER32 = ct.WinDLL("user32", use_last_error=True)
 KERNEL32 = ct.WinDLL("kernel32", use_last_error=True)
+WINMM = ct.WinDLL("winmm")
 
 
 def bind(library, name, result, *arguments):
@@ -53,6 +57,8 @@ set_pos = bind(USER32, "SetWindowPos", wt.BOOL, wt.HWND, wt.HWND,
 affinity = bind(USER32, "SetWindowDisplayAffinity", wt.BOOL, wt.HWND, wt.DWORD)
 set_dpi = bind(USER32, "SetProcessDpiAwarenessContext", wt.BOOL, wt.HANDLE)
 show_window = bind(USER32, "ShowWindow", wt.BOOL, wt.HWND, ct.c_int)
+begin_timer_period = bind(WINMM, "timeBeginPeriod", wt.UINT, wt.UINT)
+end_timer_period = bind(WINMM, "timeEndPeriod", wt.UINT, wt.UINT)
 
 
 def is_game(window):
@@ -88,7 +94,7 @@ def world_marker_radius(locks):
     return round(max(6, min(12, radius)) * 4) / 4
 
 
-def work(publish, stopping, selected_build, worms_enabled):
+def work(publish, stopping, selected_build, worms_enabled, hud_enabled):
     publish(None, None, [], "loading")
     maps = load_maps()
     count = sum(len(markers) for _, _, markers in maps)
@@ -96,11 +102,13 @@ def work(publish, stopping, selected_build, worms_enabled):
     previous_window = previous_bounds = None
     game = world_visible = False
     last_build = None
-    build_transform = None
+    skill_tracking = SkillTracking()
     build_sidebar = False
-    build_search_at = 0
+    last_skill_tab = float("-inf")
+    paragon_layout = None
     tracking_worms = False
-    with closing(MinimapTracker(maps)) as minimap, mss.MSS() as capture:
+    with (closing(skill_tracking), closing(MinimapTracker(maps)) as minimap,
+          closing(ParagonTracking()) as paragon_tracking, mss.MSS() as capture):
         while not stopping.is_set():
             started = time.monotonic()
             window = foreground()
@@ -113,8 +121,9 @@ def work(publish, stopping, selected_build, worms_enabled):
                 tracker.reset()
                 minimap.reset()
                 world_visible = False
-                build_transform = None
-                build_search_at = 0
+                skill_tracking.reset()
+                last_skill_tab = float("-inf")
+                paragon_tracking.reset()
                 previous_bounds = bounds
             enabled = worms_enabled.is_set()
             if enabled != tracking_worms:
@@ -123,7 +132,7 @@ def work(publish, stopping, selected_build, worms_enabled):
                 world_visible = False
                 tracking_worms = enabled
             build = selected_build()
-            if not enabled and not build:
+            if not enabled and not build and not hud_enabled.is_set():
                 publish(None, None, [], "worms_disabled")
                 stopping.wait(.15)
                 continue
@@ -136,31 +145,54 @@ def work(publish, stopping, selected_build, worms_enabled):
             pixels = np.asarray(shot)
             full = cv2.cvtColor(pixels, cv2.COLOR_BGRA2GRAY)
             if build is not last_build:
-                build_transform = None
-                build_search_at = 0
+                skill_tracking.reset()
+                last_skill_tab = float("-inf")
+                paragon_tracking.reset()
                 last_build = build
-            sidebar = bool(build and skill_tab_active(pixels, sidebar=True))
-            skill_open = bool(build and (sidebar or skill_tab_active(pixels, sidebar=False)))
+            nodes, ranks, boards = build if build else ((), {}, ())
+            paragon_side = bool(boards and paragon_tab_active(pixels, sidebar=True))
+            paragon_open = paragon_side or bool(boards and paragon_tab_active(pixels))
+            if paragon_open:
+                if paragon_layout != paragon_side:
+                    skill_tracking.reset()
+                    last_skill_tab = float("-inf")
+                    paragon_tracking.reset()
+                paragon_layout = paragon_side
+                board_view = cv2.resize(full, (640, round(height / width * 640)),
+                                        interpolation=cv2.INTER_AREA)
+                sx, sy = width / board_view.shape[1], height / board_view.shape[0]
+                markers = [(x*sx, y*sy, radius*min(sx, sy), "paragon")
+                           for x, y, radius in paragon_tracking.update(board_view, boards, started, paragon_side)]
+                publish(window, bounds, markers, "paragon_targets", len(markers))
+                stopping.wait(max(0, FRAME_INTERVAL - (time.monotonic() - started)))
+                continue
+            if paragon_layout is not None:
+                paragon_tracking.reset()
+                paragon_layout = None
+            sidebar = bool(ranks and skill_tab_active(pixels, sidebar=True))
+            skill_open = bool(ranks and (sidebar or skill_tab_active(pixels, sidebar=False)))
+            if skill_open:
+                last_skill_tab = started
+            elif ranks and started - last_skill_tab < .25 and skill_tracking.transform:
+                skill_open, sidebar = True, build_sidebar
             if not skill_open or sidebar != build_sidebar:
-                build_transform = None
-                build_search_at = 0
+                skill_tracking.reset()
             build_sidebar = sidebar
             if skill_open:
-                nodes, ranks = build
                 tree = cv2.resize(full, (1280, round(height / width * 1280)), interpolation=cv2.INTER_AREA)
-                if build_transform or started >= build_search_at:
-                    previous = build_transform[1] if build_transform else None
-                    build_transform = register(tree, nodes, previous, sidebar)
-                    build_search_at = started + 1.25
+                build_transform = skill_tracking.update(tree, nodes, sidebar, started)
                 if build_transform:
                     markers = target_markers(tree, nodes, ranks, build_transform,
                                              width/tree.shape[1], height/tree.shape[0], sidebar)
                     publish(window, bounds, markers, "skill_targets", len(markers))
-                    stopping.wait(.04)
-                    continue
+                else:
+                    publish(window, bounds, [], "skill_targets", 0)
+                stopping.wait(max(0, FRAME_INTERVAL - (time.monotonic() - started)))
+                continue
             if not enabled:
-                publish(window, bounds, [], "worms_disabled")
-                stopping.wait(.10)
+                markers = read_hud(pixels) if hud_enabled.is_set() else []
+                publish(window, bounds, markers, "worms_disabled")
+                stopping.wait(max(0, FRAME_INTERVAL - (time.monotonic() - started)))
                 continue
             gray = full
             factor = min(1, 1152 / width, 850 / height)
@@ -184,8 +216,11 @@ def work(publish, stopping, selected_build, worms_enabled):
                 radius = min(8, max(4, round(height / 240)))
                 markers = [(x0 + x, y0 + y, radius) for x, y in minimap.project(crop, match)] if match else []
             world_visible = bool(tracker.locks)
-            publish(window, bounds, markers, status, count, len(markers))
-            stopping.wait(max(0, .045 - (time.monotonic() - started)))
+            map_count = len(markers)
+            if not world_visible and hud_enabled.is_set():
+                markers.extend(read_hud(pixels))
+            publish(window, bounds, markers, status, count, map_count)
+            stopping.wait(max(0, FRAME_INTERVAL - (time.monotonic() - started)))
 
 
 class Overlay:
@@ -222,9 +257,31 @@ class Overlay:
         self.canvas.delete("worm")
         for x, y, radius, *rank in markers:
             if rank:
+                if isinstance(rank[0], tuple):
+                    kind, value = rank[0]
+                    color = {"life": "#ffb0aa", "resource": "#d2eaff", "experience": "#ffe3a3"}[kind]
+                    if kind == "experience":
+                        length = radius * 5
+                        bar_y = y - radius - 4
+                        self.canvas.create_rectangle(x-length, bar_y-3, x+length, bar_y+3,
+                                                     fill="#251d1b", outline="#8e7862", tags="worm")
+                        if value:
+                            self.canvas.create_rectangle(x-length+1, bar_y-2,
+                                                         x-length+1+(2*length-2)*value/100, bar_y+2,
+                                                         fill="#eac079", outline="", tags="worm")
+                    text = f"≈{value}%" if kind != "experience" else f"XP ≈{value}%"
+                    font = ("Segoe UI", -radius, "bold")
+                    self.canvas.create_text(x+1, y+2, text=text, fill="#151013", font=font, tags="worm")
+                    self.canvas.create_text(x, y, text=text, fill=color, font=font, tags="worm")
+                    continue
+                if rank[0] == "paragon":
+                    self.canvas.create_rectangle(x-radius, y-radius, x+radius, y+radius,
+                                                 outline="#65e5ff", width=3, tags="worm")
+                    continue
                 self.canvas.create_rectangle(x-radius, y-radius, x+radius, y+radius,
                                              outline="#ffca65", width=3, tags="worm")
-                self.canvas.create_text(x+radius, y-radius, text=str(rank[0]), fill="#ffca65",
+                self.canvas.create_text(x+radius+5, y-radius, anchor="w",
+                                        text=str(rank[0]), fill="#ffca65",
                                         font=("Segoe UI", 12, "bold"), tags="worm")
                 continue
             inner = radius - 1
@@ -272,8 +329,8 @@ def main():
     language = tk.StringVar(value=saved if saved in TEXT else "简体中文")
     main_panel = ttk.Frame(root, padding=(0, 0, 0, 4))
     main_panel.pack(side="left", fill="both", expand=True)
-    footer = ttk.Frame(root, padding=(12, 10))
-    footer.pack(side="bottom", fill="x", before=main_panel)
+    footer = ttk.Frame(main_panel, padding=(12, 10))
+    footer.pack(side="bottom", fill="x")
     row = ttk.Frame(main_panel, padding=(14, 12, 14, 0))
     row.pack()
     language_label = ttk.Label(row)
@@ -282,7 +339,7 @@ def main():
     selector.pack(side="left")
     status = tk.StringVar()
     tk.Label(main_panel, textvariable=status, width=52, wraplength=380, padx=14, pady=14).pack()
-    hint = tk.Label(footer, wraplength=380, padx=14)
+    hint = tk.Label(footer, wraplength=380, padx=14, justify="center")
     hint.pack()
     free = ttk.Label(footer)
     free.pack(pady=(6, 0))
@@ -310,6 +367,14 @@ def main():
 
     worms = ttk.Checkbutton(features, variable=worms_checked, command=toggle_worms)
     worms.grid(row=0, column=0, padx=6, pady=4)
+    hud_enabled = threading.Event()
+    hud_enabled.set()
+    hud_checked = tk.BooleanVar(value=True)
+    hud_toggle = ttk.Checkbutton(
+        features, variable=hud_checked,
+        command=lambda: hud_enabled.set() if hud_checked.get() else hud_enabled.clear(),
+    )
+    hud_toggle.grid(row=1, column=0, padx=6, pady=4)
     build_panel = create_build_panel(root, language, select_build, CACHE / "build-history.json")
 
     def toggle_build_panel():
@@ -341,6 +406,7 @@ def main():
         exit_button.configure(text=strings["exit"])
         features.configure(text=strings["features"])
         worms.configure(text=f"1. {strings['worms']}")
+        hud_toggle.configure(text=f"3. {strings['hud']}")
         build_text = strings["builds_close" if build_panel.winfo_manager() else "builds"]
         build_button.configure(text=f"2. {build_text}")
         key, *values = message[3:]
@@ -367,33 +433,50 @@ def main():
 
     def run():
         try:
-            work(publish, stopping, lambda: active_build, worms_enabled)
+            work(publish, stopping, lambda: active_build, worms_enabled, hud_enabled)
         except Exception:
             logging.exception("Overlay stopped")
             publish(None, None, [], "failed", CACHE / "overlay.log")
 
+    next_frame = time.monotonic()
+
     def poll():
         nonlocal message
+        nonlocal next_frame
         try:
             message = updates.get_nowait()
         except queue.Empty:
             pass
         game, bounds, markers, key, *values = message
-        if game != foreground() or (key != "skill_targets" and not worms_enabled.is_set()):
+        if game != foreground():
             bounds, markers = None, []
+        elif key not in {"skill_targets", "paragon_targets"}:
+            markers = [mark for mark in markers if
+                       (hud_enabled.is_set() if len(mark) == 4 else worms_enabled.is_set())]
         if overlay.bounds != bounds or markers != poll.markers or overlay.visible != bool(markers):
             overlay.render(bounds, markers)
             poll.markers = markers
-        status.set(TEXT[language.get()][key].format(*values))
-        root.after(30, poll)
+        display_status = TEXT[language.get()][key].format(*values)
+        if display_status != poll.status:
+            status.set(display_status)
+            poll.status = display_status
+        next_frame += FRAME_INTERVAL
+        now = time.monotonic()
+        if next_frame <= now:
+            next_frame = now + FRAME_INTERVAL
+        root.after(max(1, round((next_frame - now) * 1000)), poll)
 
     poll.markers = []
+    poll.status = None
+    high_resolution_timer = begin_timer_period(1) == 0
     threading.Thread(target=run, daemon=True).start()
-    root.after(30, poll)
+    root.after_idle(poll)
     try:
         root.mainloop()
     finally:
         stopping.set()
+        if high_resolution_timer:
+            end_timer_period(1)
 
 
 if __name__ == "__main__":

@@ -9,6 +9,51 @@ from tkinter import ttk
 from builds import fetch_build, gear_targets, steps
 
 
+def show_full_link_on_hover(link):
+    popup = None
+    timer = None
+
+    def hide(_event=None):
+        nonlocal popup, timer
+        if timer is not None:
+            link.after_cancel(timer)
+            timer = None
+        if popup is not None:
+            popup.destroy()
+            popup = None
+
+    def show():
+        nonlocal popup, timer
+        timer = None
+        value = link.get()
+        if not value.strip():
+            return
+        popup = tk.Toplevel(link)
+        popup.withdraw()
+        popup.overrideredirect(True)
+        popup.attributes("-topmost", True)
+        tk.Label(popup, text=value, justify="left", padx=8, pady=5, relief="solid",
+                 borderwidth=1, wraplength=min(680, link.winfo_screenwidth() - 32),
+                 background="#fff8dc", foreground="#202020").pack()
+        popup.update_idletasks()
+        width, height = popup.winfo_reqwidth(), popup.winfo_reqheight()
+        x = min(link.winfo_rootx(), link.winfo_screenwidth() - width - 8)
+        y = link.winfo_rooty() + link.winfo_height() + 5
+        if y + height > link.winfo_screenheight():
+            y = link.winfo_rooty() - height - 5
+        popup.geometry(f"+{max(0, x)}+{max(0, y)}")
+        popup.deiconify()
+
+    def schedule(_event):
+        nonlocal timer
+        hide()
+        timer = link.after(350, show)
+
+    link.bind("<Enter>", schedule, add="+")
+    for event in ("<Leave>", "<ButtonPress>", "<KeyPress>", "<Unmap>", "<Destroy>"):
+        link.bind(event, hide, add="+")
+
+
 def create_build_panel(root, language, select_highlight, history_path):
     def tr(zh, en):
         return en if language.get() == "English" else zh
@@ -30,17 +75,31 @@ def create_build_panel(root, language, select_highlight, history_path):
                    if isinstance(url, str) and isinstance(title, str)} if isinstance(saved, dict) else {}
     except (OSError, ValueError):
         history = {}
+    last_path = history_path.with_name("last-build.json")
+    try:
+        last_build = json.loads(last_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        last_build = {}
+    if not isinstance(last_build, dict):
+        last_build = {}
+    last_url = last_build.get("url")
+    if not isinstance(last_url, str) or last_url not in history:
+        last_url = next(reversed(history), None)
+    active_url = None
 
     def history_choices():
         return {f"{url}（{' '.join(title.split())}）": url for url, title in history.items()}
 
     link = ttk.Combobox(frame, values=tuple(history_choices()), width=43)
     link.grid(row=0, column=1, sticky="ew", padx=8)
+    show_full_link_on_hover(link)
+    if last_url:
+        link.set(next(display for display, address in history_choices().items() if address == last_url))
     button = label(ttk.Button(frame, command=lambda: start()), "导入", "Import")
     button.grid(row=0, column=2)
     title = tk.StringVar(value=tr("粘贴暗黑核或 Maxroll 构筑链接", "Paste a D2Core or Maxroll planner link"))
-    ttk.Label(frame, textvariable=title, wraplength=520).grid(
-        row=1, column=0, columnspan=2, sticky="w", pady=8
+    ttk.Label(frame, textvariable=title, width=1, anchor="w").grid(
+        row=1, column=0, columnspan=2, sticky="ew", pady=8
     )
     options = ttk.Frame(frame)
     options.grid(row=1, column=2, rowspan=3, sticky="nw", padx=(4, 0))
@@ -51,6 +110,9 @@ def create_build_panel(root, language, select_highlight, history_path):
     highlight = tk.BooleanVar(value=True)
     label(ttk.Checkbutton(options, variable=highlight, command=lambda: render()),
           "高亮技能", "Highlight skills").pack(anchor="w", pady=(4, 0))
+    highlight_paragon = tk.BooleanVar(value=True)
+    label(ttk.Checkbutton(options, variable=highlight_paragon, command=lambda: render()),
+          "高亮巅峰盘", "Highlight Paragon").pack(anchor="w", pady=(4, 0))
     choices = []
     for row, (zh, en) in enumerate((("构筑变体", "Variant"), ("技能树阶段", "Skill tree step"),
                                     ("巅峰盘阶段", "Paragon step")), 2):
@@ -74,7 +136,13 @@ def create_build_panel(root, language, select_highlight, history_path):
         nodes = profile.get("screenNodes") or ()
         ranks = steps(profile, "skillTree")
         targets = ranks[skill.current()].get("data") if skill.current() >= 0 else None
-        select_highlight((nodes, targets) if highlight.get() and nodes and isinstance(targets, dict) else None)
+        skill_targets = targets if highlight.get() and nodes and isinstance(targets, dict) else {}
+        boards = []
+        if highlight_paragon.get() and paragon.current() >= 0:
+            board_data = steps(profile, "paragon")[paragon.current()].get("data")
+            if isinstance(board_data, list):
+                boards = [b["screenBoard"] for b in board_data if isinstance(b, dict) and "screenBoard" in b]
+        select_highlight((nodes, skill_targets, boards) if skill_targets or boards else None)
         lines = [tr("技能栏", "Skill bar")]
         for name in profile.get("skillBar") or ():
             if isinstance(name, str) and name:
@@ -114,6 +182,14 @@ def create_build_panel(root, language, select_highlight, history_path):
             if entries:
                 combo.current(0)
         render()
+        if active_url:
+            last_build.update(url=active_url, variant=variant.get())
+            try:
+                temporary = last_path.with_suffix(".tmp")
+                temporary.write_text(json.dumps(last_build, ensure_ascii=False), encoding="utf-8")
+                temporary.replace(last_path)
+            except OSError:
+                logging.warning("Could not save the last build selection", exc_info=True)
 
     variant.bind("<<ComboboxSelected>>", lambda _: select_variant())
     for combo in (skill, paragon):
@@ -138,7 +214,7 @@ def create_build_panel(root, language, select_highlight, history_path):
         future = executor.submit(fetch_build, url)
 
         def finish():
-            nonlocal profiles, items, pending_callback
+            nonlocal profiles, items, pending_callback, active_url
             if not future.done():
                 pending_callback = frame.after(80, finish)
                 return
@@ -150,7 +226,7 @@ def create_build_panel(root, language, select_highlight, history_path):
                 title.set(tr("导入失败，请检查网络和构筑链接。",
                              "Import failed. Check your connection and planner link."))
                 return
-            title.set(name)
+            title.set(" ".join(str(name).split()))
             history[url] = str(name)
             link.configure(values=tuple(history_choices()))
             link.set(next(display for display, address in history_choices().items() if address == url))
@@ -161,7 +237,10 @@ def create_build_panel(root, language, select_highlight, history_path):
             except OSError:
                 logging.warning("Could not save imported build history", exc_info=True)
             variant.configure(values=[profile.get("name") or str(i) for i, profile in enumerate(profiles, 1)])
-            variant.current(0)
+            names = tuple(variant.cget("values"))
+            restored = last_build.get("variant") if url == last_build.get("url") else None
+            active_url = url
+            variant.current(names.index(restored) if restored in names else 0)
             select_variant()
 
         pending_callback = frame.after(80, finish)
@@ -175,4 +254,6 @@ def create_build_panel(root, language, select_highlight, history_path):
             executor.shutdown(wait=False, cancel_futures=True)
 
     frame.bind("<Destroy>", close)
+    if last_url:
+        pending_callback = frame.after_idle(start)
     return frame

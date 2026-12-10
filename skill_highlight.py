@@ -1,6 +1,71 @@
 """Register a skill tree's square skill icons to planner coordinates."""
+from concurrent.futures import ThreadPoolExecutor
+
 import cv2
 import numpy as np
+
+
+class SkillTracking:
+    """Keep a verified alignment through momentary icon occlusion."""
+
+    def __init__(self):
+        self.executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="skill-tree")
+        self.pending = None
+        self.reset()
+
+    def reset(self):
+        self.generation = object()
+        self.transform = None
+        self.last_match = float("-inf")
+        self.next_search = 0
+        self.search_all = False
+        self.reference = None
+
+    def close(self):
+        self.executor.shutdown(wait=False, cancel_futures=True)
+
+    @staticmethod
+    def view(image, sidebar):
+        left, top, right, bottom = bounds(image.shape[1], image.shape[0], sidebar)
+        return cv2.resize(image[top:bottom, left:right], (192, 160),
+                          interpolation=cv2.INTER_AREA).astype(np.float32)
+
+    def update(self, image, nodes, sidebar, now):
+        current = self.view(image, sidebar)
+        if self.pending is not None and self.pending[0].done():
+            future, generation, reference, scale = self.pending
+            self.pending = None
+            match = future.result()
+            if generation is self.generation:
+                if match is not None:
+                    self.transform = match
+                    self.last_match = now
+                    self.reference = reference
+                    self.search_all = False
+                else:
+                    self.search_all = True
+                    self.next_search = now + (.10 if scale else .30)
+
+        if self.pending is None and now >= self.next_search:
+            scale = self.transform[1] if self.transform and not self.search_all else None
+            future = self.executor.submit(register, image, nodes, scale, sidebar)
+            self.pending = future, self.generation, current, scale
+            self.next_search = now + .06
+
+        if self.transform is not None:
+            shift, response = cv2.phaseCorrelate(self.reference, current)
+            if response > .52 and max(abs(delta) for delta in shift) < 20:
+                left, top, right, bottom = bounds(image.shape[1], image.shape[0], sidebar)
+                quality, scale, offset = self.transform
+                movement = np.asarray((shift[0] * (right-left) / current.shape[1],
+                                       shift[1] * (bottom-top) / current.shape[0]))
+                if np.linalg.norm(movement) < 1.5:
+                    return self.transform
+                return quality, scale, offset + movement
+            if now - self.last_match <= .8:
+                return self.transform
+            self.transform = None
+        return None
 
 
 def skill_centers(image, half, sidebar=False):
