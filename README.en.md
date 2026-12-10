@@ -1,13 +1,13 @@
-# D4 Helltide Overlay
+# D4Tools
 
 [简体中文](README.md) · English
 
-[![GitHub release](https://img.shields.io/github/v/release/basjava/d4-helltide-overlay)](https://github.com/basjava/d4-helltide-overlay/releases/latest)
+[![GitHub release](https://img.shields.io/github/v/release/basjava/D4Tools)](https://github.com/basjava/D4Tools/releases/latest)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
 A completely free Windows overlay for Diablo IV. Purple rings show possible Hellwyrm spawn locations on the world map and minimap.
 
-**[Download for Windows x64](https://github.com/basjava/d4-helltide-overlay/releases/latest/download/D4HelltideOverlay.exe)** · [Release notes](https://github.com/basjava/d4-helltide-overlay/releases) · [Report an issue](https://github.com/basjava/d4-helltide-overlay/issues)
+**[Download for Windows x64](https://github.com/basjava/D4Tools/releases/latest/download/D4HelltideOverlay.exe)** · [Release notes](https://github.com/basjava/D4Tools/releases) · [Report an issue](https://github.com/basjava/D4Tools/issues)
 
 ## Features
 
@@ -37,8 +37,8 @@ Get-FileHash .\D4HelltideOverlay.exe -Algorithm SHA256
 Use Windows x64 and Python 3.12 with Tk.
 
 ```powershell
-git clone https://github.com/basjava/d4-helltide-overlay.git
-cd d4-helltide-overlay
+git clone https://github.com/basjava/D4Tools.git
+cd D4Tools
 py -3.12 -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
 .\.venv\Scripts\python.exe overlay.py
@@ -51,7 +51,7 @@ To build the standalone executable:
 .\build.ps1
 ```
 
-The build script clears `dist` and writes a fresh `dist\D4HelltideOverlay.exe` each time.
+The build script clears `dist` and writes a fresh `dist\D4Tools.exe` each time.
 
 Update `VERSION` in `overlay.py` for each release. The control window shows the version separately from the fixed application title and EXE filename.
 

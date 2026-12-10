@@ -21,7 +21,7 @@ def fetch_maxroll(url):
             or match is None):
         raise ValueError("https://maxroll.gg/d4/planner/<id>")
     endpoint = f"https://planners.maxroll.gg/profiles/load/d4/{match[1]}"
-    with urlopen(Request(endpoint, headers={"User-Agent": "D4HelltideOverlay/1.0"}), timeout=12) as response:
+    with urlopen(Request(endpoint, headers={"User-Agent": "D4Tools/1.0"}), timeout=12) as response:
         raw = response.read(8_000_001)
     if len(raw) > 8_000_000:
         raise ValueError("Maxroll response exceeds 8 MB")

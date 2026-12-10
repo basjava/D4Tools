@@ -1,14 +1,14 @@
-# D4 Helltide Overlay
+# D4Tools
 
 简体中文 · [English](README.en.md)
 
-[![GitHub release](https://img.shields.io/github/v/release/basjava/d4-helltide-overlay)](https://github.com/basjava/d4-helltide-overlay/releases/latest)
+[![GitHub release](https://img.shields.io/github/v/release/basjava/D4Tools)](https://github.com/basjava/D4Tools/releases/latest)
 [![Platform: Windows x64](https://img.shields.io/badge/platform-Windows%20x64-0078D4)](#系统要求)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
 《暗黑破坏神 IV》地狱狂潮蠕虫（Hellwyrm）地图浮窗。在世界大地图或右上角小地图查看视野内的可能生成点，紫色圆环会随地图移动与缩放更新。
 
-**[下载 Windows EXE](https://github.com/basjava/d4-helltide-overlay/releases/latest/download/D4HelltideOverlay.exe)** · [发行说明](https://github.com/basjava/d4-helltide-overlay/releases) · [反馈问题](https://github.com/basjava/d4-helltide-overlay/issues)
+**[下载 Windows EXE](https://github.com/basjava/D4Tools/releases/latest/download/D4HelltideOverlay.exe)** · [发行说明](https://github.com/basjava/D4Tools/releases) · [反馈问题](https://github.com/basjava/D4Tools/issues)
 
 ## 功能
 
@@ -27,7 +27,7 @@
 
 ## 快速开始
 
-1. 从 [GitHub Releases](https://github.com/basjava/d4-helltide-overlay/releases/latest) 下载并双击 `D4HelltideOverlay.exe`。
+1. 从 [GitHub Releases](https://github.com/basjava/D4Tools/releases/latest) 下载并双击 `D4HelltideOverlay.exe`。
 2. 等待控制窗载入坐标后，切回游戏。保留默认位于右上角的矩形小地图，或打开世界地图。
 3. 在地图上查看紫色圆环。小地图只显示当前视野内的点。结束时，回到控制窗点击「退出浮窗」。
 
@@ -48,8 +48,8 @@ Get-FileHash .\D4HelltideOverlay.exe -Algorithm SHA256
 开发环境需要 Windows x64、Python 3.12 和 Tk。克隆仓库后，在项目目录的 PowerShell 中运行：
 
 ```powershell
-git clone https://github.com/basjava/d4-helltide-overlay.git
-cd d4-helltide-overlay
+git clone https://github.com/basjava/D4Tools.git
+cd D4Tools
 py -3.12 -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
 .\.venv\Scripts\python.exe overlay.py
@@ -62,7 +62,7 @@ py -3.12 -m venv .venv
 .\build.ps1
 ```
 
-构建脚本每次都会清空 `dist`，再生成 `dist\D4HelltideOverlay.exe`。
+构建脚本每次都会清空 `dist`，再生成 `dist\D4Tools.exe`。
 
 发布新版本时更新 `overlay.py` 中的 `VERSION`。版本号显示在控制窗内，应用标题和 EXE 文件名固定。
 
@@ -75,7 +75,7 @@ py -3.12 -m venv .venv
 | 小地图没有标记 | 确认游戏使用默认的右上角矩形小地图。附近没有已记录的生成点时，小地图上没有紫色标记。城镇、地城及地形被遮挡时可能无法定位。 |
 | 标记在拖动时短暂消失 | 地形匹配丢失时，浮窗会隐藏标记，重新定位后会自动恢复。 |
 
-欢迎提交 [Issue](https://github.com/basjava/d4-helltide-overlay/issues) 或 Pull Request。报告定位问题时，请附上发行版本、游戏分辨率、显示模式及可复现的地图区域。公开截图或日志前，请检查是否包含个人信息。
+欢迎提交 [Issue](https://github.com/basjava/D4Tools/issues) 或 Pull Request。报告定位问题时，请附上发行版本、游戏分辨率、显示模式及可复现的地图区域。公开截图或日志前，请检查是否包含个人信息。
 
 ## 许可与致谢
 

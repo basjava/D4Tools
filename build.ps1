@@ -3,7 +3,7 @@ $ErrorActionPreference = 'Stop'
 $project = (Resolve-Path -LiteralPath $PSScriptRoot).ProviderPath
 $python = Join-Path $project '.venv\Scripts\python.exe'
 $dist = Join-Path $project 'dist'
-$exe = Join-Path $dist 'D4HelltideOverlay.exe'
+$exe = Join-Path $dist 'D4Tools.exe'
 
 & $python -m PyInstaller --version
 if ($LASTEXITCODE -ne 0) {
@@ -32,9 +32,9 @@ if (Test-Path -LiteralPath $dist) {
 
 Push-Location -LiteralPath $project
 try {
-    & $python -m PyInstaller --noconfirm --noupx --onefile --windowed --name D4HelltideOverlay --distpath $dist overlay.py
+    & $python -m PyInstaller --noconfirm --noupx --onefile --windowed --name D4Tools --distpath $dist overlay.py
     if ($LASTEXITCODE -ne 0) {
-        throw 'PyInstaller failed to build D4HelltideOverlay.exe.'
+        throw 'PyInstaller failed to build D4Tools.exe.'
     }
     Get-Item -LiteralPath $exe
 }

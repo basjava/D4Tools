@@ -1,10 +1,10 @@
 """Control window text in each supported language."""
-REPOSITORY = "https://github.com/basjava/d4-helltide-overlay"
+REPOSITORY = "https://github.com/basjava/D4Tools"
 COPYRIGHT = "© 2026 basjava · MIT License"
 
 TEXT = {
     "简体中文": {
-        "title": "暗黑4 · 工具箱 · 想到啥功能，就做啥功能",
+        "title": "D4Tools · 暗黑4工具箱",
         "language": "语言 / Language",
         "starting": "正在启动…",
         "loading": "正在读取 Helltides.com 地图与坐标…",
@@ -25,7 +25,7 @@ TEXT = {
         "exit": "退出浮窗",
     },
     "English": {
-        "title": "Diablo IV · Toolbox · If we think of it, we build it",
+        "title": "D4Tools · Diablo IV Toolbox",
         "language": "Language / 语言",
         "starting": "Starting…",
         "loading": "Loading maps and locations from Helltides.com…",
