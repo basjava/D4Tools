@@ -21,7 +21,7 @@ import numpy as np
 from build_window import create_build_panel
 from helltides_data import CACHE, load_maps, read_image
 from minimap import MinimapTracker, minimap_bounds, terrain_patch
-from skill_highlight import register, skill_tab_active, target_markers
+from skill_highlight import SkillTracker, skill_tab_active, target_markers
 from tracker import MapTracker
 from translations import COPYRIGHT, REPOSITORY, TEXT
 
@@ -92,15 +92,13 @@ def work(publish, stopping, selected_build, worms_enabled):
     publish(None, None, [], "loading")
     maps = load_maps()
     count = sum(len(markers) for _, _, markers in maps)
-    tracker = MapTracker(maps)
+    tracker = MapTracker(maps, background=True)
     previous_window = previous_bounds = None
     game = world_visible = False
-    last_build = None
-    build_transform = None
-    build_sidebar = False
-    build_search_at = 0
+    skill_tracker = SkillTracker()
+    build_context = None
     tracking_worms = False
-    with closing(MinimapTracker(maps)) as minimap, mss.MSS() as capture:
+    with closing(tracker), closing(MinimapTracker(maps)) as minimap, mss.MSS() as capture:
         while not stopping.is_set():
             started = time.monotonic()
             window = foreground()
@@ -113,8 +111,8 @@ def work(publish, stopping, selected_build, worms_enabled):
                 tracker.reset()
                 minimap.reset()
                 world_visible = False
-                build_transform = None
-                build_search_at = 0
+                skill_tracker.reset()
+                build_context = None
                 previous_bounds = bounds
             enabled = worms_enabled.is_set()
             if enabled != tracking_worms:
@@ -135,29 +133,25 @@ def work(publish, stopping, selected_build, worms_enabled):
             shot = capture.grab(dict(left=left, top=top, width=width, height=height))
             pixels = np.asarray(shot)
             full = cv2.cvtColor(pixels, cv2.COLOR_BGRA2GRAY)
-            if build is not last_build:
-                build_transform = None
-                build_search_at = 0
-                last_build = build
             sidebar = bool(build and skill_tab_active(pixels, sidebar=True))
             skill_open = bool(build and (sidebar or skill_tab_active(pixels, sidebar=False)))
-            if not skill_open or sidebar != build_sidebar:
-                build_transform = None
-                build_search_at = 0
-            build_sidebar = sidebar
+            context = (id(build), sidebar) if skill_open else None
+            if context != build_context:
+                skill_tracker.reset()
+                tracker.reset()
+                minimap.reset()
+                world_visible = False
+                build_context = context
             if skill_open:
                 nodes, ranks = build
                 tree = cv2.resize(full, (1280, round(height / width * 1280)), interpolation=cv2.INTER_AREA)
-                if build_transform or started >= build_search_at:
-                    previous = build_transform[1] if build_transform else None
-                    build_transform = register(tree, nodes, previous, sidebar)
-                    build_search_at = started + 1.25
-                if build_transform:
-                    markers = target_markers(tree, nodes, ranks, build_transform,
-                                             width/tree.shape[1], height/tree.shape[0], sidebar)
-                    publish(window, bounds, markers, "skill_targets", len(markers))
-                    stopping.wait(.04)
-                    continue
+                transform = skill_tracker.update(tree, nodes, started, sidebar)
+                markers = (target_markers(tree, nodes, ranks, transform,
+                                          width/tree.shape[1], height/tree.shape[0], sidebar)
+                           if transform else [])
+                publish(window, bounds, markers, "skill_targets", len(markers))
+                stopping.wait(max(0, .016 - (time.monotonic() - started)))
+                continue
             if not enabled:
                 publish(window, bounds, [], "worms_disabled")
                 stopping.wait(.10)
@@ -185,7 +179,7 @@ def work(publish, stopping, selected_build, worms_enabled):
                 markers = [(x0 + x, y0 + y, radius) for x, y in minimap.project(crop, match)] if match else []
             world_visible = bool(tracker.locks)
             publish(window, bounds, markers, status, count, len(markers))
-            stopping.wait(max(0, .045 - (time.monotonic() - started)))
+            stopping.wait(max(0, (.016 if world_visible else .045) - (time.monotonic() - started)))
 
 
 class Overlay:
@@ -384,12 +378,14 @@ def main():
         if overlay.bounds != bounds or markers != poll.markers or overlay.visible != bool(markers):
             overlay.render(bounds, markers)
             poll.markers = markers
-        status.set(TEXT[language.get()][key].format(*values))
-        root.after(30, poll)
+        status_text = TEXT[language.get()][key].format(*values)
+        if status.get() != status_text:
+            status.set(status_text)
+        root.after(12, poll)
 
     poll.markers = []
     threading.Thread(target=run, daemon=True).start()
-    root.after(30, poll)
+    root.after(12, poll)
     try:
         root.mainloop()
     finally:
