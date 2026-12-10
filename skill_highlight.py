@@ -101,3 +101,76 @@ def target_markers(image, nodes, ranks, transform, sx, sy, sidebar=False):
                 left + inset < x < right - inset and top + inset < y < bottom - inset):
             markers.append((x * sx, y * sy, radius, rank))
     return markers
+
+
+class SkillTracker:
+    """Use full planner registration only to acquire a screen lock."""
+    def __init__(self):
+        self.reset()
+
+    def reset(self):
+        self.previous = self.points = self.reference = self.transform = None
+        self.search_at = 0.0
+
+    def seed(self, image, nodes, transform, sidebar):
+        _, scale, offset = transform
+        h, w = image.shape
+        left, top, right, bottom = bounds(w, h, sidebar)
+        mask = np.zeros_like(image)
+        radius = max(8, round(scale * 39))
+        for _, x, y, anchor in nodes:
+            if anchor:
+                cx, cy = np.rint(np.array([x, y]) * scale + offset).astype(int)
+                if left < cx < right and top < cy < bottom:
+                    cv2.circle(mask, (int(cx), int(cy)), radius, 255, -1)
+        mask[:top] = mask[bottom:] = 0
+        mask[:, :left] = mask[:, right:] = 0
+        return cv2.goodFeaturesToTrack(image, 72, .035, 8, mask=mask)
+
+    def follow(self, image, sidebar):
+        if self.points is None or len(self.points) < 8:
+            return None
+        options = dict(winSize=(21, 21), maxLevel=3)
+        after, ok, error = cv2.calcOpticalFlowPyrLK(self.previous, image, self.points, None, **options)
+        if after is None:
+            return None
+        back, returned, _ = cv2.calcOpticalFlowPyrLK(image, self.previous, after, None, **options)
+        if back is None:
+            return None
+        good = (ok.ravel() != 0) & (returned.ravel() != 0) & (error.ravel() < 24)
+        good &= np.linalg.norm((back - self.points).reshape(-1, 2), axis=1) < 1.5
+        xy = after.reshape(-1, 2)
+        left, top, right, bottom = bounds(image.shape[1], image.shape[0], sidebar)
+        good &= (xy[:, 0] > left) & (xy[:, 0] < right) & (xy[:, 1] > top) & (xy[:, 1] < bottom)
+        xy, reference = xy[good], self.reference[good]
+        if len(xy) < 8:
+            return None
+        matrix, inliers = cv2.estimateAffinePartial2D(reference, xy, method=cv2.RANSAC,
+                                                      ransacReprojThreshold=2.0)
+        if matrix is None:
+            return None
+        keep = inliers.ravel().astype(bool)
+        if keep.sum() < max(8, .65 * len(xy)) or min(np.ptp(xy[keep], axis=0)) < 35:
+            return None
+        scale = float(matrix[0, 0])
+        shift = matrix[:, 2]
+        if not (.18 < scale < 1.1 and abs(matrix[0, 1]) < .025 * scale):
+            return None
+        self.points = xy[keep].reshape(-1, 1, 2)
+        self.reference = reference[keep]
+        return (int(keep.sum()), 0.0), scale, shift
+
+    def update(self, image, nodes, now, sidebar=False):
+        if self.previous is not None and image.shape != self.previous.shape:
+            self.reset()
+        transform = self.follow(image, sidebar) if self.transform else None
+        if transform is None and now >= self.search_at:
+            transform = register(image, nodes, sidebar=sidebar)
+            self.search_at = now + .30 if transform is None else now
+            if transform is not None:
+                self.points = self.seed(image, nodes, transform, sidebar)
+                if self.points is not None:
+                    self.reference = (self.points.reshape(-1, 2) - transform[2]) / transform[1]
+        self.previous = image
+        self.transform = transform
+        return transform
