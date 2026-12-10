@@ -1,4 +1,5 @@
 """Register the game map to Helltides terrain and follow it between searches."""
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 import time
 
@@ -8,6 +9,7 @@ import numpy as np
 RELOCK_SECONDS = 0.48
 MAX_TRACK_SECONDS = 1.4
 MAX_FLOW_POINTS = 160
+MAX_SEARCH_AGE = .90
 
 
 @dataclass
@@ -43,7 +45,7 @@ def fit(terrain, screen, minimum, coverage):
 
 
 class MapTracker:
-    def __init__(self, maps):
+    def __init__(self, maps, *, background=False):
         self.sift = cv2.SIFT_create(nfeatures=3400, contrastThreshold=0.027)
         self.regions = []
         for name, image, markers in maps:
@@ -54,9 +56,17 @@ class MapTracker:
             index.add([descriptors])
             index.train()
             self.regions.append((name, np.float32([p.pt for p in keypoints]), index, markers))
+        self.executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="map-search") if background else None
+        self.pending = None
+        self.generation = 0
         self.reset()
 
+    def close(self):
+        if self.executor is not None:
+            self.executor.shutdown(wait=False, cancel_futures=True)
+
     def reset(self):
+        self.generation += 1
         self.previous = None
         self.locks = {}
         self.last_search = float("-inf")
@@ -95,21 +105,22 @@ class MapTracker:
                 locks[name] = Lock(name, source, target, markers, matrix, now)
         return locks
 
-    def move(self, image, now):
-        if not self.locks:
+    @staticmethod
+    def move(previous, image, locks, now):
+        if not locks:
             return {}
         moved = {}
-        for name, lock in self.locks.items():
+        for name, lock in locks.items():
             if now - lock.verified_at > MAX_TRACK_SECONDS:
                 continue
             before = lock.screen.reshape(-1, 1, 2)
             after, success, error = cv2.calcOpticalFlowPyrLK(
-                self.previous, image, before, None, winSize=(25, 25), maxLevel=4,
+                previous, image, before, None, winSize=(25, 25), maxLevel=4,
             )
             if after is None:
                 continue
             back, returned, _ = cv2.calcOpticalFlowPyrLK(
-                image, self.previous, after, None, winSize=(25, 25), maxLevel=4,
+                image, previous, after, None, winSize=(25, 25), maxLevel=4,
             )
             if back is None:
                 continue
@@ -130,11 +141,25 @@ class MapTracker:
         now = time.monotonic()
         if self.previous is not None and image.shape != self.previous.shape:
             self.reset()
-        moved = self.move(image, now)
+        moved = self.move(self.previous, image, self.locks, now)
         interval = RELOCK_SECONDS if moved else .20
-        if now - self.last_search >= interval:
-            self.last_search = now
-            moved.update(self.find(image, now))
+        if self.executor is None:
+            if now - self.last_search >= interval:
+                self.last_search = now
+                moved.update(self.find(image, now))
+        else:
+            if self.pending is not None and self.pending[0].done():
+                future, reference, captured, generation = self.pending
+                self.pending = None
+                found = future.result()
+                if generation == self.generation and now - captured <= MAX_SEARCH_AGE:
+                    # A search result belongs to its capture, not the current
+                    # frame. Reproject it via flow or discard it, never show it stale.
+                    moved.update(self.move(reference, image, found, now))
+            if self.pending is None and now - self.last_search >= interval:
+                self.last_search = now
+                self.pending = (self.executor.submit(self.find, image, now),
+                                image, now, self.generation)
         self.locks = moved
         self.previous = image
         return self.project()
