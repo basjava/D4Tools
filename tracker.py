@@ -5,6 +5,8 @@ import time
 import cv2
 import numpy as np
 
+from aspects_data import DUNGEON_ASPECTS
+
 RELOCK_SECONDS = 0.48
 MAX_TRACK_SECONDS = 1.4
 MAX_FLOW_POINTS = 160
@@ -16,6 +18,7 @@ class Lock:
     terrain: np.ndarray
     screen: np.ndarray
     markers: np.ndarray
+    kinds: tuple[str, ...]
     matrix: np.ndarray
     verified_at: float
 
@@ -46,14 +49,20 @@ class MapTracker:
     def __init__(self, maps):
         self.sift = cv2.SIFT_create(nfeatures=3400, contrastThreshold=0.027)
         self.regions = []
-        for name, image, markers in maps:
+        for name, image, markers, *extra in maps:
+            kinds = extra[0] if extra else ("worm",) * len(markers)
             keypoints, descriptors = self.sift.detectAndCompute(image, None)
             if descriptors is None or len(descriptors) < 2:
                 continue
             index = cv2.FlannBasedMatcher(dict(algorithm=1, trees=4), dict(checks=38))
             index.add([descriptors])
             index.train()
-            self.regions.append((name, np.float32([p.pt for p in keypoints]), index, markers))
+            self.regions.append((name, np.float32([p.pt for p in keypoints]), index, markers, kinds))
+        self.dungeons = {}
+        for region, rows in DUNGEON_ASPECTS.items():
+            if rows:
+                coords = np.asarray([(row[0], row[1]) for row in rows], dtype=np.float32)
+                self.dungeons[region] = (coords, rows)
         self.reset()
 
     def reset(self):
@@ -71,7 +80,7 @@ class MapTracker:
             return {}
         screen = np.float32([point.pt for point in keypoints])
         locks = {}
-        for name, terrain, index, markers in self.regions:
+        for name, terrain, index, markers, kinds in self.regions:
             matched = {}
             for pair in index.knnMatch(descriptors, k=2):
                 if len(pair) != 2:
@@ -92,7 +101,7 @@ class MapTracker:
                     # sample so optical flow stays responsive on a dense map.
                     keep = np.linspace(0, len(source) - 1, MAX_FLOW_POINTS, dtype=int)
                     source, target = source[keep], target[keep]
-                locks[name] = Lock(name, source, target, markers, matrix, now)
+                locks[name] = Lock(name, source, target, markers, kinds, matrix, now)
         return locks
 
     def move(self, image, now):
@@ -123,7 +132,7 @@ class MapTracker:
             result = fit(lock.terrain[good], xy[good], 9, h * .075)
             if result:
                 matrix, source, target = result
-                moved[name] = Lock(name, source, target, lock.markers, matrix, lock.verified_at)
+                moved[name] = Lock(name, source, target, lock.markers, lock.kinds, matrix, lock.verified_at)
         return moved
 
     def update(self, image):
@@ -142,6 +151,23 @@ class MapTracker:
     def project(self):
         markers = []
         for lock in self.locks.values():
+            if not len(lock.markers):
+                continue
             points = cv2.transform(lock.markers[None], lock.matrix)[0]
-            markers.extend(points.tolist())
+            scale = float(lock.matrix[0, 0])
+            for (x, y), kind in zip(points.tolist(), lock.kinds):
+                markers.append((x, y, kind, lock.region, scale))
+        return markers
+
+    def project_dungeons(self):
+        markers = []
+        for lock in self.locks.values():
+            entry = self.dungeons.get(lock.region)
+            if not entry:
+                continue
+            coords, rows = entry
+            points = cv2.transform(coords[None], lock.matrix)[0]
+            scale = float(lock.matrix[0, 0])
+            for (x, y), row in zip(points.tolist(), rows):
+                markers.append((x, y, lock.region, scale, row[2:]))
         return markers

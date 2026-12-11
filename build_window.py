@@ -6,7 +6,46 @@ import re
 import tkinter as tk
 from tkinter import ttk
 
-from builds import fetch_build, gear_targets, steps
+from aspects_data import (
+    ASPECTS,
+    clean_aspect_search,
+    load_unlocked_aspects,
+    lookup_aspect,
+    save_unlocked_aspects,
+)
+from builds import build_aspect_targets, fetch_build, gear_audit, gear_targets, steps
+
+SLOT_LABELS = {
+    "head": ("头盔", "Helm"),
+    "helm": ("头盔", "Helm"),
+    "torso": ("胸甲", "Chest"),
+    "chest": ("胸甲", "Chest"),
+    "hands": ("手套", "Gloves"),
+    "gloves": ("手套", "Gloves"),
+    "legs": ("裤子", "Pants"),
+    "pants": ("裤子", "Pants"),
+    "feet": ("靴子", "Boots"),
+    "boots": ("靴子", "Boots"),
+    "neck": ("项链", "Amulet"),
+    "amulet": ("项链", "Amulet"),
+    "ring1": ("戒指 1", "Ring 1"),
+    "ring2": ("戒指 2", "Ring 2"),
+    "ringleft": ("戒指 1", "Ring 1"),
+    "ringright": ("戒指 2", "Ring 2"),
+    "mainhand": ("主手", "Main Hand"),
+    "offhand": ("副手", "Off-Hand"),
+    "ranged": ("远程", "Ranged"),
+    "2h": ("双手武器", "2H Weapon"),
+    "2hslash": ("双手武器", "2H Weapon"),
+    "2hblunt": ("双手武器", "2H Weapon"),
+    "1hmain": ("单手主手", "1H Main"),
+    "1hoff": ("单手副手", "1H Off"),
+}
+
+
+def format_slot_name(slot, english):
+    zh, en = SLOT_LABELS.get(str(slot).strip().lower(), (str(slot), str(slot)))
+    return en if english else zh
 
 
 def show_full_link_on_hover(link):
@@ -54,9 +93,15 @@ def show_full_link_on_hover(link):
         link.bind(event, hide, add="+")
 
 
-def create_build_panel(root, language, select_highlight, history_path):
+def create_build_panel(root, language, select_highlight, history_path,
+                       unlocked_path=None, on_build_aspects=None):
     def tr(zh, en):
         return en if language.get() == "English" else zh
+
+    unlocked_path = unlocked_path or history_path.with_name("unlocked-aspects.json")
+    unlocked_aspects = load_unlocked_aspects(unlocked_path)
+    equipped_overrides = {}
+    audit_window = None
 
     frame = ttk.Frame(root, padding=12, relief="groove")
     localized = []
@@ -121,16 +166,217 @@ def create_build_panel(root, language, select_highlight, history_path):
         combo.grid(row=row, column=1, sticky="ew", padx=8, pady=2)
         choices.append(combo)
     variant, skill, paragon = choices
-    output = tk.Text(frame, width=52, height=20, wrap="word", state="disabled")
-    output.grid(row=5, column=0, columnspan=2, sticky="nsew", pady=(8, 0))
-    scroll = ttk.Scrollbar(frame, command=output.yview)
-    scroll.grid(row=5, column=2, sticky="ns")
+    tabs = ttk.Notebook(frame)
+    tabs.grid(row=5, column=0, columnspan=3, sticky="nsew", pady=(8, 0))
+
+    overview_tab = ttk.Frame(tabs)
+    tabs.add(overview_tab, text=tr("构筑总览", "Overview"))
+    overview_tab.columnconfigure(0, weight=1)
+    overview_tab.rowconfigure(0, weight=1)
+    output = tk.Text(overview_tab, width=52, height=18, wrap="word", state="disabled")
+    output.grid(row=0, column=0, sticky="nsew")
+    scroll = ttk.Scrollbar(overview_tab, command=output.yview)
+    scroll.grid(row=0, column=1, sticky="ns")
     output.configure(yscrollcommand=scroll.set)
+
+    gear_tab = ttk.Frame(tabs, padding=6)
+    tabs.add(gear_tab, text=tr("威能与装备核对", "Aspects & Gear"))
+    gear_tab.columnconfigure(0, weight=1)
+    gear_tab.rowconfigure(1, weight=1)
+    conflict_var = tk.StringVar(value=tr("导入构筑后自动核对威能冲突", "Import a build to check aspect conflicts"))
+    conflict_label = tk.Label(gear_tab, textvariable=conflict_var, anchor="w", justify="left", wraplength=440)
+    conflict_label.grid(row=0, column=0, columnspan=2, sticky="ew", pady=(0, 6))
+
+    gear_columns = ("slot", "name", "kind", "status", "search")
+    gear_tree = ttk.Treeview(gear_tab, columns=gear_columns, show="headings", selectmode="browse", height=12)
+    for col, width in zip(gear_columns, (68, 155, 68, 86, 95)):
+        gear_tree.column(col, width=width, minwidth=55, anchor="w")
+    gear_scroll = ttk.Scrollbar(gear_tab, command=gear_tree.yview)
+    gear_tree.configure(yscrollcommand=gear_scroll.set)
+    gear_tree.grid(row=1, column=0, sticky="nsew")
+    gear_scroll.grid(row=1, column=1, sticky="ns")
+    gear_tree.tag_configure("duplicate", foreground="#b42318")
+    gear_tree.tag_configure("unlocked", foreground="#247338")
+    gear_tree.tag_configure("unique", foreground="#9a5b00")
+
+    gear_actions = ttk.Frame(gear_tab)
+    gear_actions.grid(row=2, column=0, columnspan=2, sticky="ew", pady=(6, 0))
+    copy_button = label(ttk.Button(gear_actions), "复制搜索词", "Copy search")
+    copy_button.pack(side="left")
+    unlock_button = label(ttk.Button(gear_actions), "标记已解锁", "Mark unlocked")
+    unlock_button.pack(side="left", padx=(6, 0))
+    audit_button = label(ttk.Button(gear_actions), "自查身上冲突", "Audit equipped")
+    audit_button.pack(side="right")
+    copy_hint = tk.StringVar()
+    ttk.Label(gear_tab, textvariable=copy_hint, anchor="w").grid(
+        row=3, column=0, columnspan=2, sticky="ew", pady=(4, 0)
+    )
+
     executor = ThreadPoolExecutor(max_workers=1)
     profiles, items = [], {}
+    row_meta = {}
+
+    def refresh_gear_controls(_event=None):
+        selected = gear_tree.selection()
+        if not selected or selected[0] not in row_meta:
+            copy_button.state(["disabled"])
+            unlock_button.state(["disabled"])
+            return
+        entry = row_meta[selected[0]]
+        if entry["search"]:
+            copy_button.state(["!disabled"])
+        else:
+            copy_button.state(["disabled"])
+        if entry["aspect_key"]:
+            unlock_button.state(["!disabled"])
+            is_unlocked = entry["aspect_key"] in unlocked_aspects
+            unlock_button.configure(text=tr("取消解锁", "Unmark") if is_unlocked else tr("标记已解锁", "Mark unlocked"))
+        else:
+            unlock_button.state(["disabled"])
+            unlock_button.configure(text=tr("标记已解锁", "Mark unlocked"))
+
+    def copy_selected_search():
+        selected = gear_tree.selection()
+        if not selected or selected[0] not in row_meta:
+            return
+        keyword = row_meta[selected[0]]["search"]
+        if not keyword:
+            return
+        frame.clipboard_clear()
+        frame.clipboard_append(keyword)
+        copy_hint.set(tr(f"已复制“{keyword}”，可在游戏法典中 Ctrl+V 搜索",
+                         f"Copied '{keyword}' for in-game Codex search"))
+
+    def toggle_selected_unlock(_event=None):
+        selected = gear_tree.selection()
+        if not selected or selected[0] not in row_meta:
+            return
+        aspect_key = row_meta[selected[0]]["aspect_key"]
+        if not aspect_key:
+            return
+        if aspect_key in unlocked_aspects:
+            unlocked_aspects.remove(aspect_key)
+        else:
+            unlocked_aspects.add(aspect_key)
+        save_unlocked_aspects(unlocked_path, unlocked_aspects)
+        render()
+
+    copy_button.configure(command=copy_selected_search)
+    unlock_button.configure(command=toggle_selected_unlock)
+    gear_tree.bind("<<TreeviewSelect>>", refresh_gear_controls)
+    gear_tree.bind("<Double-1>", toggle_selected_unlock)
+
+    def open_slot_audit_dialog():
+        nonlocal audit_window
+        if audit_window is not None and audit_window.winfo_exists():
+            audit_window.deiconify()
+            audit_window.lift()
+            audit_window.focus_set()
+            return
+        audit_window = tk.Toplevel(root)
+        audit_window.title(tr("已穿戴装备威能自查", "Equipped Aspects Conflict Audit"))
+        audit_window.geometry("500x430")
+        audit_window.minsize(420, 360)
+        body = ttk.Frame(audit_window, padding=12)
+        body.pack(fill="both", expand=True)
+        ttk.Label(
+            body,
+            text=tr("为身上各部位选择或输入当前穿戴的威能，自动检测重复威能冲突：",
+                    "Select or type your currently equipped aspect per slot to check duplicates:"),
+            wraplength=460,
+        ).pack(anchor="w", pady=(0, 8))
+
+        english = language.get() == "English"
+        all_names = sorted(
+            {(en if english else zh) for (_nid, zh, en, _t) in ASPECTS.values() if (en if english else zh)}
+        )
+        default_slots = ("Head", "Torso", "Hands", "Legs", "Feet", "Neck", "Ring1", "Ring2", "MainHand", "OffHand")
+        slot_list = []
+        if variant.current() >= 0:
+            entries, _ = gear_audit(profiles[variant.current()], items)
+            slot_list = [e["slot"] for e in entries if not e["is_unique"]]
+        if not slot_list:
+            slot_list = list(default_slots)
+
+        grid_frame = ttk.Frame(body)
+        grid_frame.pack(fill="both", expand=True)
+        grid_frame.columnconfigure(1, weight=1)
+        slot_vars = {}
+        result_var = tk.StringVar()
+
+        def check_audit(*_):
+            equipped_overrides.clear()
+            counts = {}
+            resolved = {}
+            for sl, var in slot_vars.items():
+                val = var.get().strip()
+                if not val:
+                    continue
+                hit = lookup_aspect(name=val) or lookup_aspect(key=val)
+                canon = hit[0] if hit else val.lower()
+                disp = (hit[3] if english else hit[2]) if hit else val
+                equipped_overrides[sl] = (canon, disp)
+                counts[canon] = counts.get(canon, 0) + 1
+                resolved[canon] = disp
+            dups = [resolved[k] for k, c in counts.items() if c > 1]
+            if dups:
+                result_var.set(tr("⚠ 检测到重复威能：", "⚠ Duplicate aspects: ") + "、".join(dups))
+                result_label.configure(foreground="#b42318")
+            else:
+                result_var.set(tr("✓ 当前自查槽位无重复威能冲突", "✓ No duplicate equipped aspects"))
+                result_label.configure(foreground="#247338")
+            render()
+
+        for row_idx, sl in enumerate(slot_list[:12]):
+            ttk.Label(grid_frame, text=format_slot_name(sl, english), width=10).grid(
+                row=row_idx, column=0, sticky="w", pady=2
+            )
+            initial = equipped_overrides.get(sl, ("", ""))[1]
+            if not initial and variant.current() >= 0:
+                entries, _ = gear_audit(profiles[variant.current()], items)
+                for e in entries:
+                    if e["slot"] == sl and e["is_legendary"]:
+                        initial = e["en_name"] if english else e["zh_name"]
+                        break
+            var = tk.StringVar(master=audit_window, value=initial)
+            combo = ttk.Combobox(grid_frame, textvariable=var, values=all_names, width=36)
+            combo.grid(row=row_idx, column=1, sticky="ew", padx=(6, 0), pady=2)
+            combo.bind("<<ComboboxSelected>>", check_audit)
+            combo.bind("<FocusOut>", check_audit)
+            combo.bind("<Return>", check_audit)
+            slot_vars[sl] = var
+
+        result_label = tk.Label(body, textvariable=result_var, anchor="w", justify="left", wraplength=460)
+        result_label.pack(fill="x", pady=(8, 4))
+        btn_row = ttk.Frame(body)
+        btn_row.pack(fill="x")
+        ttk.Button(btn_row, text=tr("立即检测", "Check now"), command=check_audit).pack(side="right")
+        ttk.Button(
+            btn_row,
+            text=tr("清空自查", "Clear audit"),
+            command=lambda: [v.set("") for v in slot_vars.values()] or check_audit(),
+        ).pack(side="right", padx=(0, 6))
+        check_audit()
+
+    audit_button.configure(command=open_slot_audit_dialog)
 
     def render():
+        english = language.get() == "English"
+        tabs.tab(0, text=tr("构筑总览", "Overview"))
+        tabs.tab(1, text=tr("威能与装备核对", "Aspects & Gear"))
+        for col, title_text in zip(
+            gear_columns,
+            (tr("部位", "Slot"), tr("威能 / 暗金", "Aspect / Item"),
+             tr("类型", "Kind"), tr("状态", "Status"), tr("搜索词", "Search")),
+        ):
+            gear_tree.heading(col, text=title_text)
+        gear_tree.delete(*gear_tree.get_children())
+        row_meta.clear()
+
         if variant.current() < 0:
+            if on_build_aspects is not None:
+                on_build_aspects(None)
+            refresh_gear_controls()
             return
         profile = profiles[variant.current()]
         nodes = profile.get("screenNodes") or ()
@@ -143,6 +389,79 @@ def create_build_panel(root, language, select_highlight, history_path):
             if isinstance(board_data, list):
                 boards = [b["screenBoard"] for b in board_data if isinstance(b, dict) and "screenBoard" in b]
         select_highlight((nodes, skill_targets, boards) if skill_targets or boards else None)
+
+        entries, duplicates = gear_audit(profile, items)
+        keys, nids, names = build_aspect_targets(profile, items)
+        dup_names = []
+        remaining_names = []
+        for idx, entry in enumerate(entries):
+            aspect_key = entry["aspect_key"]
+            disp_name = (entry["en_name"] if english else entry["zh_name"]) or entry["name"]
+            search_kw = entry["search_en"] if english else entry["search_zh"]
+            if entry["is_unique"]:
+                kind_lbl = tr("暗金", "Unique")
+                status_lbl = tr("暗金装备", "Unique")
+                tag = ("unique",)
+            elif entry["is_legendary"]:
+                kind_lbl = tr("传奇威能", "Aspect")
+                is_unlocked = bool(aspect_key and aspect_key in unlocked_aspects)
+                if entry["duplicate"]:
+                    status_lbl = tr("⚠ 威能重复", "⚠ Duplicate")
+                    tag = ("duplicate",)
+                    if disp_name not in dup_names:
+                        dup_names.append(disp_name)
+                elif is_unlocked:
+                    status_lbl = tr("✓ 已解锁", "✓ Unlocked")
+                    tag = ("unlocked",)
+                else:
+                    status_lbl = tr("未解锁", "Locked")
+                    tag = ()
+                    if disp_name and disp_name not in remaining_names:
+                        remaining_names.append(disp_name)
+            else:
+                kind_lbl = tr("散件", "Rare/Gear")
+                status_lbl = "-"
+                tag = ()
+            iid = f"slot-{idx}"
+            gear_tree.insert(
+                "", "end", iid=iid,
+                values=(format_slot_name(entry["slot"], english), disp_name, kind_lbl, status_lbl, search_kw),
+                tags=tag,
+            )
+            row_meta[iid] = {"aspect_key": aspect_key if entry["is_legendary"] else "", "search": search_kw}
+
+        # Include any manual equipped slot overrides in duplicate detection.
+        if equipped_overrides:
+            counts = {}
+            names_map = {}
+            for canon, disp in equipped_overrides.values():
+                counts[canon] = counts.get(canon, 0) + 1
+                names_map[canon] = disp
+            for canon, count in counts.items():
+                if count > 1 and names_map[canon] not in dup_names:
+                    dup_names.append(names_map[canon])
+
+        if dup_names:
+            conflict_var.set(tr("⚠ 重复威能冲突：", "⚠ Duplicate aspect conflict: ") + "、".join(dup_names))
+            conflict_label.configure(foreground="#b42318")
+        elif entries:
+            conflict_var.set(tr("✓ 构筑威能无重复冲突", "✓ No duplicate aspect conflicts"))
+            conflict_label.configure(foreground="#247338")
+        else:
+            conflict_var.set(tr("该构筑未包含装备威能条目", "No aspect gear slots in this build"))
+            conflict_label.configure(foreground="#444444")
+
+        if on_build_aspects is not None:
+            on_build_aspects({
+                "keys": keys,
+                "nids": nids,
+                "names": names,
+                "unlocked": set(unlocked_aspects),
+                "duplicates": tuple(dup_names),
+                "remaining": tuple(remaining_names),
+            })
+        refresh_gear_controls()
+
         lines = [tr("技能栏", "Skill bar")]
         for name in profile.get("skillBar") or ():
             if isinstance(name, str) and name:
@@ -251,6 +570,8 @@ def create_build_panel(root, language, select_highlight, history_path):
                 frame.after_cancel(pending_callback)
             language.trace_remove("write", trace)
             select_highlight(None)
+            if on_build_aspects is not None:
+                on_build_aspects(None)
             executor.shutdown(wait=False, cancel_futures=True)
 
     frame.bind("<Destroy>", close)

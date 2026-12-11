@@ -2,5 +2,7 @@
 __pycache__/
 build/
 dist/
+dist_out/
+dist_release/
 *.spec
 .verify-env/

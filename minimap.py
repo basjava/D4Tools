@@ -44,11 +44,12 @@ def terrain_patch(image):
 
 class MinimapTracker:
     def __init__(self, maps):
-        self.maps = {
-            region: (cv2.resize(image, None, fx=ATLAS_SCALE, fy=ATLAS_SCALE,
-                                interpolation=cv2.INTER_AREA).astype(np.float32), markers)
-            for region, image, markers in maps
-        }
+        self.maps = {}
+        for region, image, markers, *extra in maps:
+            kinds = extra[0] if extra else ("worm",) * len(markers)
+            scaled = cv2.resize(image, None, fx=ATLAS_SCALE, fy=ATLAS_SCALE,
+                                interpolation=cv2.INTER_AREA).astype(np.float32)
+            self.maps[region] = (scaled, markers, kinds)
         self.atlas = {}
         self.executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="minimap")
         self.pending = None
@@ -162,11 +163,14 @@ class MinimapTracker:
     def project(self, image, match):
         patch, left, top = terrain_patch(image)
         scale = patch.shape[1] / match.width
-        marker_atlas = self.maps[match.region][1] * ATLAS_SCALE
+        _, markers, kinds = self.maps[match.region]
+        if not len(markers):
+            return []
+        marker_atlas = markers * ATLAS_SCALE
         xy = (marker_atlas - (match.x, match.y)) * scale + (left, top)
         height, width = image.shape
         inset = max(4, round(width * .019))
-        return [(x, y) for x, y in xy
+        return [(x, y, kind, match.region) for (x, y), kind in zip(xy, kinds)
                 if inset < x < width - inset and inset < y < height - inset]
 
 

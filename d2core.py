@@ -121,11 +121,18 @@ def fetch_d2core(url):
     for index, variant in enumerate(build["variants"]):
         gear = {}
         for slot, item in (variant.get("gear") or {}).items():
+            if not isinstance(item, dict):
+                continue
             key = item.get("key", "")
-            if "unique" in key.lower() or key.lower().startswith("affix_legendary"):
+            is_tracked = "unique" in key.lower() or key.lower().startswith("affix_legendary")
+            if is_tracked or item.get("name"):
                 item_id = f"{index}:{slot}"
                 gear[slot] = item_id
-                items[item_id] = {"id": key, "name": item.get("name"), "tracked": True}
+                items[item_id] = {
+                    "id": key,
+                    "name": item.get("name"),
+                    "tracked": is_tracked,
+                }
         boards = [
             {"id": board_id, "nodes": board.get("data") or [], "rotation": board.get("rotate")}
             for board_id, board in (variant.get("paragon") or {}).items() if not board.get("deleted")

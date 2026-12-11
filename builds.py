@@ -4,6 +4,7 @@ import re
 from urllib.parse import urlsplit
 from urllib.request import Request, urlopen
 
+from aspects_data import clean_aspect_search, lookup_aspect
 from d2core import fetch_d2core
 
 
@@ -51,3 +52,76 @@ def gear_targets(profile, items):
         power = item.get("legendaryPower") or {}
         if base and (item.get("tracked") or "unique" in base.lower() or power.get("nid")):
             yield slot, item.get("name") or base, base, power.get("nid")
+
+
+def gear_audit(profile, items):
+    """Return structured slot entries and duplicate Legendary Aspect identifiers."""
+    entries = []
+    aspect_counts = {}
+    for slot, item_id in (profile.get("items") or {}).items():
+        item = items.get(str(item_id), {})
+        if not isinstance(item, dict):
+            continue
+        base = item.get("id", "") or ""
+        power = item.get("legendaryPower") or {}
+        power_nid = power.get("nid")
+        power_name = power.get("name") or ""
+        item_name = item.get("name") or base
+        is_unique = "unique" in base.lower()
+        is_legendary = (
+            not is_unique
+            and (base.lower().startswith("affix_legendary") or bool(power_nid) or bool(power_name))
+        )
+        matched = None
+        if is_legendary:
+            matched = lookup_aspect(key=base, nid=power_nid, name=power_name or item_name)
+        aspect_key = ""
+        aspect_nid = int(power_nid) if power_nid else 0
+        zh_name = item_name
+        en_name = power_name or item_name
+        if matched:
+            aspect_key, m_nid, m_zh, m_en, _ = matched
+            aspect_nid = aspect_nid or m_nid
+            zh_name = m_zh or zh_name
+            en_name = m_en or en_name
+        elif is_legendary:
+            aspect_key = base or (f"nid:{aspect_nid}" if aspect_nid else (power_name or item_name).lower())
+        canonical = aspect_key.lower() if is_legendary and aspect_key else ""
+        if canonical:
+            aspect_counts[canonical] = aspect_counts.get(canonical, 0) + 1
+        entries.append({
+            "slot": str(slot),
+            "name": str(item_name),
+            "base": base,
+            "is_unique": is_unique,
+            "is_legendary": is_legendary,
+            "aspect_key": aspect_key,
+            "aspect_nid": aspect_nid,
+            "zh_name": zh_name,
+            "en_name": en_name,
+            "search_zh": clean_aspect_search(zh_name, english=False) if is_legendary else "",
+            "search_en": clean_aspect_search(en_name, english=True) if is_legendary else "",
+            "_canonical": canonical,
+        })
+    duplicates = {k for k, count in aspect_counts.items() if count > 1}
+    for entry in entries:
+        canon = entry.pop("_canonical")
+        entry["duplicate"] = bool(canon and canon in duplicates)
+    return entries, duplicates
+
+
+def build_aspect_targets(profile, items):
+    """Return (aspect_keys, aspect_nids, names_lower) required by a build profile."""
+    keys, nids, names = set(), set(), set()
+    entries, _ = gear_audit(profile, items)
+    for entry in entries:
+        if not entry["is_legendary"]:
+            continue
+        if entry["aspect_key"]:
+            keys.add(entry["aspect_key"].lower())
+        if entry["aspect_nid"]:
+            nids.add(int(entry["aspect_nid"]))
+        for name in (entry["zh_name"], entry["en_name"], entry["name"]):
+            if name:
+                names.add(name.strip().lower())
+    return keys, nids, names
