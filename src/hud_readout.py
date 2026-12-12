@@ -34,9 +34,72 @@ def experience_fill(strip):
     return round(100 * (int(ends[0]) if ends.size else len(colored)) / len(colored))
 
 
+def _region_stats(frame, x0, y0, x1, y1):
+    patch = frame[max(0, y0):max(1, y1), max(0, x0):max(1, x1)]
+    if not patch.size:
+        return 0.0, 255.0, 255.0
+    b, g, r = (patch[:, :, i].astype(np.int16) for i in range(3))
+    red = float(np.mean((r > 55) & (r > g * 1.65) & (r > b * 1.65)))
+    lum = r * 0.299 + g * 0.587 + b * 0.114
+    return red, float(lum.mean()), float(np.percentile(lum, 90))
+
+
+def right_sidebar_open(frame):
+    """Return True when a right-side Diablo IV panel (Character, Inventory, Abilities, etc.) is open."""
+    if frame is None or getattr(frame, "ndim", 0) < 3 or frame.shape[0] < 60 or frame.shape[1] < 100:
+        return False
+    if skill_tab_active(frame, sidebar=True) or paragon_tab_active(frame, sidebar=True):
+        return True
+    height, width = frame.shape[:2]
+
+    hdr_red, hdr_lum, hdr_p90 = _region_stats(
+        frame, round(width * .65), round(height * .005), round(width * .97), round(height * .045),
+    )
+    # Probe just inside the sidebar's dark inner vertical column (past the outer frame/level badge at ~0.64).
+    edge_x0 = max(round(width * .640), round(width - height * .618))
+    edge_x1 = max(edge_x0 + 2, round(width - height * .597))
+    edge_red, edge_lum, edge_p90 = _region_stats(
+        frame, edge_x0, round(height * .10), edge_x1, round(height * .90),
+    )
+    _bot_red, bot_lum, bot_p90 = _region_stats(
+        frame, round(width * .650), round(height * .940), round(width * .985), round(height * .992),
+    )
+    return (
+        .03 <= hdr_red <= .35 and hdr_lum <= 58 and hdr_p90 <= 85
+        and edge_red <= .08 and edge_lum <= 48 and edge_p90 <= 85
+        and bot_lum <= 42 and bot_p90 <= 58
+    )
+
+
+def character_sidebar_tab(frame):
+    """Return 'equip', 'talisman', or None depending on active right-side Character tab."""
+    if not right_sidebar_open(frame):
+        return None
+    if skill_tab_active(frame, sidebar=True) or paragon_tab_active(frame, sidebar=True):
+        return None
+    height, width = frame.shape[:2]
+    char_red, _lum, _p90 = _region_stats(
+        frame,
+        max(0, round(width - height * .231)),
+        round(height * .008),
+        max(1, round(width - height * .156)),
+        round(height * .052),
+    )
+    if char_red < .08:
+        return None
+    talisman_red, _tlum, _tp90 = _region_stats(
+        frame,
+        max(0, round(width - height * .213)),
+        round(height * .615),
+        max(1, round(width - height * .169)),
+        round(height * .648),
+    )
+    return "talisman" if talisman_red >= .10 else "equip"
+
+
 def read_hud(frame):
     """Return marker coordinates and percentages, or nothing without the HUD."""
-    if skill_tab_active(frame, sidebar=True) or paragon_tab_active(frame, sidebar=True):
+    if right_sidebar_open(frame):
         return []
     height, width = frame.shape[:2]
     scale = height / 720
@@ -54,8 +117,8 @@ def read_hud(frame):
     if frame_tone > 72 or (life is None and (resource or 0) < 15):
         return []
     experience = experience_fill(bar)
-    size = max(11, min(32, round(13 * scale)))
-    xp_size = max(10, min(26, round(10 * scale)))
+    size = max(11, min(42, round(13 * scale)))
+    xp_size = max(10, min(34, round(10 * scale)))
     markers = []
     for x, y, item_size, kind, value in (
         (round(origin + 404 * scale), round(662 * scale), size, "life", life),

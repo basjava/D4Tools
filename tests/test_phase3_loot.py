@@ -1,6 +1,9 @@
 import importlib
+from pathlib import Path
 import sys
 import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
 for _mod in ("cv2", "numpy"):
     if _mod in sys.modules and not hasattr(sys.modules[_mod], "__file__"):

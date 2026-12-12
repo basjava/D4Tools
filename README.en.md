@@ -16,19 +16,20 @@ A completely free, open-source, zero-injection Windows visual overlay for Diablo
 
 ## Features
 
-All modules are organized in a numbered two-column control window (`1–10`) with shape/color map legend icons:
+All modules are organized in a numbered two-column control window (`1–11`) with shape/color map legend icons:
 
 - **1. Map & Helltide Overlay**: Follows world map panning/zooming and the top-right minimap with independent toggles for **Hellwyrms, Mystery chests, Steel chests, Helltide events, Blood Maiden altars, World events, Cellars, and Dungeon aspects**, plus an **Active zone only** filter and a compact top-left world map legend.
 - **2. Build Comparison (D2Core / Maxroll)**:
   - Highlights target nodes on both **Skill Tree** and **Paragon** panels (fullscreen and sidebar, including minimum-zoom sidebar detection and tooltip occlusion retention);
-  - Displays **Paragon board unlock order & rotation counts** alongside the board without obstructing the keyword search bar;
+  - Displays **Paragon board unlock order, rotation counts**, and **Legendary Node - Glyph** pairs alongside the board without obstructing the keyword search bar;
   - Includes a full-slot gear/aspect checklist, **dungeon aspect map labels & build highlights** (with build-only & hide-unlocked filters), and **duplicate equipped aspect conflict warnings**.
 - **3. Health & Resource Percentages**: Draws clean percentage readouts directly on the health and primary resource globes (e.g., `85%`) and auto-hides in menus.
 - **4–7. World Event Timers (Helltide / Boss / Legion)**: Hugs the outer bottom edge of the minimap without covering the Torment badge, tracking **both the `:00` base-Sanctuary Helltide and `:30` Expansion Helltide (Nahantu / Skovos)** alongside World Boss and Legion timers.
 - **8. Hover Item Scoring (Tooltip OCR)**: Uses native `Windows.Media.Ocr` to evaluate item quality, Item Power, Greater Affixes, and build affix matches when hovering item tooltips.
 - **9. Bag Grid Helper**: Tracks `3×11` backpack slot pixel hashes, dimming low-match gear and keeping green badges on matches (auto-clearing when slot contents change).
 - **10. Ground Loot Alerts**: Periodically scans combat frames for Mythic/Unique/Greater-Affix item label strips and highlights high-value drops on screen.
-- **Flicker-Free Click-Through Canvas**: Rendered via Win32 `UpdateLayeredWindow` + GDI+ so cursor clicks and scrolling pass straight through to the game without cursor flicker.
+- **11. Sidebar Gear & Talisman**: Automatically detects the in-game Character panel's **Equipment** and **Talisman** tabs, placing 2-line **Aspect/Unique + Gem/Rune** labels next to each equipped paper-doll slot and quality-colored Seal/Charm labels directly beneath each Talisman wheel socket (hiding only pills overlapped by hover tooltips).
+- **4K DPI & Flicker-Free Click-Through Canvas**: Scales Tk/Treeview layouts and overlay font caps cleanly at 4K/high-DPI, rendered via Win32 `UpdateLayeredWindow` + GDI+ so cursor clicks and scrolling pass straight through to the game without cursor flicker.
 
 ## Development Progress ([PRD](docs/PRD.md))
 
@@ -53,8 +54,15 @@ git clone https://github.com/basjava/D4Tools.git
 cd D4Tools
 py -3.12 -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
-.\.venv\Scripts\python.exe overlay.py
+.\.venv\Scripts\python.exe src\overlay.py
 ```
+
+Project layout:
+
+- `src/` — Application entry point and core modules (`overlay.py`, `tracker.py`, `win_overlay.py`, `win_ocr.py`, etc.)
+- `tests/` — Unit test suite
+- `assets/` — Application icons
+- `docs/` — Product roadmap ([PRD](docs/PRD.md))
 
 Run the unit test suite:
 

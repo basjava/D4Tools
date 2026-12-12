@@ -77,7 +77,7 @@ class BagGridTracker:
             return []
         h, w = gray.shape[:2]
         scale = h / 720.0
-        font_size = max(8, min(20, round(8.5 * scale)))
+        font_size = max(8, min(30, round(8.5 * scale)))
         out = []
         stale = []
         for (grid_name, row, col), (saved_fp, verdict, color, short) in self._cells.items():

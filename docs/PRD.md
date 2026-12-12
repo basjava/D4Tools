@@ -18,7 +18,7 @@ D4Tools 是一款面向《暗黑破坏神 IV》（Diablo IV）PC 端的**纯免�
 **D4Tools 坚持零内存读取、零 DLL 注入的技术路线**，仅依赖：
 1. **前台画面捕获与计算机视觉（CV / OCR）**：`mss` 截屏 + `OpenCV` 模板/特征匹配/光流跟踪 + 局部 OCR。
 2. **公开数据源与构筑接口**：`Helltides.com`、`D2Core`、`Maxroll`、`D4Guides` 等公开地图与构筑数据。
-3. **无闪烁 Win32 分层穿透浮窗**：基于 Win32 `UpdateLayeredWindow` + GDI+ 分层透明画布（[win_overlay.py](../win_overlay.py)），避免普通置顶透明窗造成的鼠标闪烁，并结合 `WDA_EXCLUDEFROMCAPTURE` 避免自截屏循环。
+3. **无闪烁 Win32 分层穿透浮窗**：基于 Win32 `UpdateLayeredWindow` + GDI+ 分层透明画布（[win_overlay.py](../src/win_overlay.py)），避免普通置顶透明窗造成的鼠标闪烁，并结合 `WDA_EXCLUDEFROMCAPTURE` 避免自截屏循环。
 
 因此，模仿 Troubadour 时我们将所有功能分为三类：
 - **A 类｜直接复刻（Direct Port）**：基于公开数据/时间算法 + 现有地图地形追踪或游戏 UI 区域识别即可完整实现。
@@ -33,15 +33,15 @@ D4Tools 是一款面向《暗黑破坏神 IV》（Diablo IV）PC 端的**纯免�
 
 | 已有模块 | 核心能力 | 对应源码 |
 | --- | --- | --- |
-| Win32 无闪烁浮窗与截屏 | `ScreenCapture` 前台客户区捕获、`LayeredCanvas` GDI+ 分层鼠标穿透绘制 | [win_overlay.py](../win_overlay.py), [overlay.py](../overlay.py) |
-| 地图地形追踪引擎 | 世界大地图特征匹配与光流跟踪、右上角小地图多尺度地形定位、左上角紧凑双列图例 | [tracker.py](../tracker.py), [minimap.py](../minimap.py) |
-| 地狱狂潮、世界事件与地下城点位 | 狂潮蠕虫、神秘/钢铁宝箱、狂潮事件、祭坛、世界事件、地窖、地下城威能映射与构筑高亮 | [helltides_data.py](../helltides_data.py), [world_data.py](../world_data.py), [aspects_data.py](../aspects_data.py) |
-| 双周期世界事件倒计时 | 小地图下方贴边展示旧大陆整点狂潮与资料片半点狂潮（纳汉图/斯科沃斯）、世界首领、军团倒计时 | [event_timers.py](../event_timers.py) |
-| 构筑导入、技能树与巅峰对照 | D2Core / Maxroll 构筑导入，技能树/巅峰盘全屏与侧边栏自动对齐高亮、解锁顺序与旋转次数悬浮面板、威能重复告警 | [builds.py](../builds.py), [d2core.py](../d2core.py), [build_window.py](../build_window.py), [skill_highlight.py](../skill_highlight.py), [paragon_highlight.py](../paragon_highlight.py) |
-| HUD 实时读数 | 底部血球与资源球百分比直读（如 `85%`），菜单打开时自动隐藏 | [hud_readout.py](../hud_readout.py) |
-| Phase 3 战利品与背包智能 | Windows 原生 WinRT OCR、悬停 Tooltip 词缀评分、3×11 背包像素指纹置灰/保留角标、地面高价值掉落高亮 | [win_ocr.py](../win_ocr.py), [tooltip_inspector.py](../tooltip_inspector.py), [bag_grid.py](../bag_grid.py), [loot_detector.py](../loot_detector.py) |
-| 配置与双语图标框架 | `settings.json` 持久化、双列编号控制窗与图例图标、`简体中文 / English` 切换 | [settings.py](../settings.py), [translations.py](../translations.py), [ui_icons.py](../ui_icons.py) |
-| 符文离线数据库（保留模块） | 离线中英双语符文数据与检索窗模块（已按使用反馈从控制窗主面板移除入口按钮） | [runes.py](../runes.py), [rune_window.py](../rune_window.py) |
+| Win32 无闪烁浮窗与截屏 | `ScreenCapture` 前台客户区捕获、`LayeredCanvas` GDI+ 分层鼠标穿透绘制 | [win_overlay.py](../src/win_overlay.py), [overlay.py](../src/overlay.py) |
+| 地图地形追踪引擎 | 世界大地图特征匹配与光流跟踪、右上角小地图多尺度地形定位、左上角紧凑双列图例 | [tracker.py](../src/tracker.py), [minimap.py](../src/minimap.py) |
+| 地狱狂潮、世界事件与地下城点位 | 狂潮蠕虫、神秘/钢铁宝箱、狂潮事件、祭坛、世界事件、地窖、地下城威能映射与构筑高亮 | [helltides_data.py](../src/helltides_data.py), [world_data.py](../src/world_data.py), [aspects_data.py](../src/aspects_data.py) |
+| 双周期世界事件倒计时 | 小地图下方贴边展示旧大陆整点狂潮与资料片半点狂潮（纳汉图/斯科沃斯）、世界首领、军团倒计时 | [event_timers.py](../src/event_timers.py) |
+| 构筑导入、技能树与巅峰对照 | D2Core / Maxroll 构筑导入，技能树/巅峰盘全屏与侧边栏自动对齐高亮、解锁顺序与旋转次数悬浮面板、威能重复告警 | [builds.py](../src/builds.py), [d2core.py](../src/d2core.py), [build_window.py](../src/build_window.py), [skill_highlight.py](../src/skill_highlight.py), [paragon_highlight.py](../src/paragon_highlight.py) |
+| HUD 实时读数 | 底部血球与资源球百分比直读（如 `85%`），菜单打开时自动隐藏 | [hud_readout.py](../src/hud_readout.py) |
+| Phase 3 战利品与背包智能 | Windows 原生 WinRT OCR、悬停 Tooltip 词缀评分、3×11 背包像素指纹置灰/保留角标、地面高价值掉落高亮 | [win_ocr.py](../src/win_ocr.py), [tooltip_inspector.py](../src/tooltip_inspector.py), [bag_grid.py](../src/bag_grid.py), [loot_detector.py](../src/loot_detector.py) |
+| 配置与双语图标框架 | `settings.json` 持久化、双列编号控制窗与图例图标、`简体中文 / English` 切换 | [settings.py](../src/settings.py), [translations.py](../src/translations.py), [ui_icons.py](../src/ui_icons.py) |
+| 符文离线数据库（保留模块） | 离线中英双语符文数据与检索窗模块（已按使用反馈从控制窗主面板移除入口按钮） | [runes.py](../src/runes.py), [rune_window.py](../src/rune_window.py) |
 
 ---
 
@@ -96,7 +96,7 @@ D4Tools 是一款面向《暗黑破坏神 IV》（Diablo IV）PC 端的**纯免�
 
 - **参考来源**：`World/EventTimersBelowMinimap.cs`
 - **优先级**：P0（Phase 1）
-- **实现文件**：[event_timers.py](../event_timers.py)、[settings.py](../settings.py)、[overlay.py](../overlay.py)、[translations.py](../translations.py)
+- **实现文件**：[event_timers.py](../src/event_timers.py)、[settings.py](../src/settings.py)、[overlay.py](../src/overlay.py)、[translations.py](../src/translations.py)
 - **用户价值**：无需频繁按 `M` 打开大地图或切出浏览器查网页，在游戏右上角小地图正下方即可一眼掌握当前与下一场**地狱狂潮、世界首领（World Boss）、军团集结（Legion）**的剩余/倒计时状态。
 - **功能规格**：
   1. 仅在游戏处于前台且小地图可见时渲染，自动紧贴右上角小地图下沿水平排布（对齐 `minimap_bounds`）。
@@ -121,7 +121,7 @@ D4Tools 是一款面向《暗黑破坏神 IV》（Diablo IV）PC 端的**纯免�
 
 - **参考来源**：`Helltides/Helltides.cs`、`MysteriousChestsFeature.cs`、`HelltideEventsFeature.cs`、`HelltideCinderCachesFeature.cs`
 - **优先级**：P0（Phase 1）
-- **实现文件**：[helltides_data.py](../helltides_data.py)、[tracker.py](../tracker.py)、[minimap.py](../minimap.py)、[overlay.py](../overlay.py)、[settings.py](../settings.py)、[translations.py](../translations.py)
+- **实现文件**：[helltides_data.py](../src/helltides_data.py)、[tracker.py](../src/tracker.py)、[minimap.py](../src/minimap.py)、[overlay.py](../src/overlay.py)、[settings.py](../src/settings.py)、[translations.py](../src/translations.py)
 - **用户价值**：从单一的“蠕虫点位”升级为完整的“地狱狂潮刷余烬/开箱导航”，在大地图与小地图同时标出高价值神秘宝箱、活体钢铁（Living Steel）宝箱、狂潮区域事件点及已知余烬/恶魔玫瑰刷新簇。
 - **功能规格**：
   1. **图层分类与图例区分**（可在控制窗分别勾选开关）：
@@ -145,7 +145,7 @@ D4Tools 是一款面向《暗黑破坏神 IV》（Diablo IV）PC 端的**纯免�
 
 - **参考来源**：`World/WorldEventsOnMap.cs`、`World/CellarsOnMap.cs`
 - **优先级**：P1（Phase 1）
-- **实现文件**：[world_data.py](../world_data.py)、[helltides_data.py](../helltides_data.py)、[tracker.py](../tracker.py)、[overlay.py](../overlay.py)、[settings.py](../settings.py)、[translations.py](../translations.py)
+- **实现文件**：[world_data.py](../src/world_data.py)、[helltides_data.py](../src/helltides_data.py)、[tracker.py](../src/tracker.py)、[overlay.py](../src/overlay.py)、[settings.py](../src/settings.py)、[translations.py](../src/translations.py)
 - **用户价值**：做低语悬赏（Whispers）、刷低语古币（Obols）或赛季地窖任务时，在大地图快速定位附近世界事件刷新点与地窖入口。
 - **功能规格**：
   1. 支持在大地图上切换显示「世界事件点」与「地窖入口」。
@@ -164,7 +164,7 @@ D4Tools 是一款面向《暗黑破坏神 IV》（Diablo IV）PC 端的**纯免�
 
 - **参考来源**：`Dungeons/DungeonAspectNameOnMap.cs`
 - **优先级**：P1（Phase 2）
-- **实现文件**：[aspects_data.py](../aspects_data.py)、[tracker.py](../tracker.py)、[builds.py](../builds.py)、[overlay.py](../overlay.py)、[settings.py](../settings.py)、[translations.py](../translations.py)
+- **实现文件**：[aspects_data.py](../src/aspects_data.py)、[tracker.py](../src/tracker.py)、[builds.py](../src/builds.py)、[overlay.py](../src/overlay.py)、[settings.py](../src/settings.py)、[translations.py](../src/translations.py)
 - **用户价值**：开荒或起小号时，无需鼠标逐个悬停大地图上的地下城图标才能知道奖励什么威能；直接在大地图上看见文字标签，并高亮“当前导入构筑需要但尚未解锁”的威能所在地下城。
 - **功能规格**：
   1. **直接文字叠加**：在大地图地下城入口下方绘制简明威能名称（支持中英文，支持缩放阈值过滤）。
@@ -186,7 +186,7 @@ D4Tools 是一款面向《暗黑破坏神 IV》（Diablo IV）PC 端的**纯免�
 
 - **参考来源**：`Aspects/AspectName.cs`
 - **优先级**：P1（Phase 2）
-- **实现文件**：[build_window.py](../build_window.py)、[aspects_data.py](../aspects_data.py)（提供「威能与装备核对」分页、中英法典精简搜索词一键复制到剪贴板、已解锁状态与 F-04 实时联动）
+- **实现文件**：[build_window.py](../src/build_window.py)、[aspects_data.py](../src/aspects_data.py)（提供「威能与装备核对」分页、中英法典精简搜索词一键复制到剪贴板、已解锁状态与 F-04 实时联动）
 - **用户价值**：游戏内力量法典（Codex of Power）和玄术师（Occultist）刻印列表中，威能图标高度相似且默认不显示文字名称。在面板上直接为图标叠加短名称并高亮构筑所需威能，大幅减少逐个鼠标悬停寻找的时间。
 - **功能规格**：
   1. 自动识别游戏当前是否打开了「力量法典」或「玄术师刻印」面板。
@@ -206,7 +206,7 @@ D4Tools 是一款面向《暗黑破坏神 IV》（Diablo IV）PC 端的**纯免�
 
 - **参考来源**：`TreasureHunter.cs`、`AspectHunter.cs`、`InventoryFeatures.cs`（`ItemLevel` / `NearBreakpointIcon` / `TreasureHunterFilterCount`）
 - **优先级**：P1（Phase 2-3 核心亮点）
-- **实现文件**：[tooltip_inspector.py](../tooltip_inspector.py)、[win_ocr.py](../win_ocr.py)、[builds.py](../builds.py)、[overlay.py](../overlay.py)
+- **实现文件**：[tooltip_inspector.py](../src/tooltip_inspector.py)、[win_ocr.py](../src/win_ocr.py)、[builds.py](../src/builds.py)、[overlay.py](../src/overlay.py)
 - **用户价值**：这是纯外部工具对 Troubadour「战利品过滤/背包高亮」最核心的等价替代。刷完一背包装备回城，只需鼠标快速扫过每件装备弹出 Tooltip，浮窗立即在 Tooltip 旁给出：**构筑契合度评分、命中核心词缀数、太古/装等评价、威能是否为构筑所需、是否可替代当前装备或直接分解**。
 - **功能规格**：
   1. **自动触发识别**：当背包/仓库/商人界面打开，且鼠标停留在某件装备上出现 Tooltip 悬浮窗超过短阈值（如 `80~120ms`）或按下快捷键时，自动截取鼠标附近的装备提示框。
@@ -236,7 +236,7 @@ D4Tools 是一款面向《暗黑破坏神 IV》（Diablo IV）PC 端的**纯免�
 
 - **参考来源**：`Inventory/PaperDoll.cs`、`Affixes.cs`（`DuplicateEquippedLegendaryAffixes`）
 - **优先级**：P1（Phase 2）
-- **实现文件**：[builds.py](../builds.py)、[d2core.py](../d2core.py)、[build_window.py](../build_window.py)、[overlay.py](../overlay.py)（全槽位装备与威能对照表、导入构筑与手动「自查身上冲突」双重检测、游戏画面顶部红色重复威能冲突警告横幅）
+- **实现文件**：[builds.py](../src/builds.py)、[d2core.py](../src/d2core.py)、[build_window.py](../src/build_window.py)、[overlay.py](../src/overlay.py)（全槽位装备与威能对照表、导入构筑与手动「自查身上冲突」双重检测、游戏画面顶部红色重复威能冲突警告横幅）
 - **用户价值**：暗黑4中穿戴两件相同传奇威能的装备时，较低数值（或其中一件）会失效（游戏内虽有灰字提示但极易忽略）。同时玩家需要直观对比自己身上 10~12 个部位是否已齐备构筑所需的暗金/威能/符文组合。
 - **功能规格**：
   1. **构筑装备核对面板**：在 `build_window.py` 扩展或新增「装备与威能对照」视图，清晰展示当前构筑每个槽位（头/胸/手/腿/鞋/项链/双戒/武器）的目标暗金或目标威能、目标词缀、镶嵌符文之语。
@@ -255,7 +255,7 @@ D4Tools 是一款面向《暗黑破坏神 IV》（Diablo IV）PC 端的**纯免�
 
 - **参考来源**：`Loot/TreasureHunter.cs`（`OnDrop` / `OnGround`）、`Aspects/AspectHunter.cs`（`OnGround`）
 - **优先级**：P1（Phase 3）
-- **实现文件**：[loot_detector.py](../loot_detector.py)、[overlay.py](../overlay.py)
+- **实现文件**：[loot_detector.py](../src/loot_detector.py)、[overlay.py](../src/overlay.py)
 - **用户价值**：刷怪/打 Boss 满地掉装备时，快速发现屏幕内掉落的**神话暗金（紫装）、多太古装备、关注的高级符文、特定钥匙/罗盘**，避免漏捡或逐个查看。
 - **功能规格**：
   1. **屏幕掉落标签识别**：监测游戏地面可见的掉落物品文字标签颜色与文本特征（如神话暗金紫光、暗金橙光、传奇符文铭文等）。
@@ -276,7 +276,7 @@ D4Tools 是一款面向《暗黑破坏神 IV》（Diablo IV）PC 端的**纯免�
 
 - **参考来源**：`Inventory/PlayerBackpack.cs`、`Inventory/PlayerStash.cs`、`Inventory/Painters/*`
 - **优先级**：P2（Phase 3）
-- **实现文件**：[bag_grid.py](../bag_grid.py)、[tooltip_inspector.py](../tooltip_inspector.py)、[overlay.py](../overlay.py)
+- **实现文件**：[bag_grid.py](../src/bag_grid.py)、[tooltip_inspector.py](../src/tooltip_inspector.py)、[overlay.py](../src/overlay.py)
 - **用户价值**：在打开背包或储藏箱时，对特殊物品（关注符文、秘境/罗盘钥匙、太古标记、已扫描评估过的垃圾装备）在对应格子上给出视觉标记（高亮框或半透明置灰遮罩），方便批量标记垃圾与快速清理仓库。
 - **功能规格**：
   1. **网格状态记忆（Session Scan Cache）**：配合 `F-06` 悬停扫描，记录当前打开的背包/仓库中每一个格子 `(tab, row, col)` 最近一次被悬停评估的结果：

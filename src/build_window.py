@@ -4,7 +4,7 @@ import json
 import logging
 import re
 import tkinter as tk
-from tkinter import ttk
+from tkinter import font as tkfont, ttk
 
 from aspects_data import (
     ASPECTS,
@@ -13,9 +13,22 @@ from aspects_data import (
     lookup_aspect,
     save_unlocked_aspects,
 )
-from builds import build_aspect_targets, build_gear_targets, fetch_build, format_paragon_plan, gear_audit, gear_targets, steps
+from builds import build_aspect_targets, build_gear_targets, build_sidebar_panel_data, fetch_build, format_paragon_plan, gear_audit, gear_targets, steps
 
 SLOT_LABELS = {
+    "0": ("头盔", "Helm"),
+    "1": ("胸部", "Chest"),
+    "2": ("手套", "Gloves"),
+    "3": ("裤子", "Pants"),
+    "4": ("靴子", "Boots"),
+    "5": ("武器", "Weapon"),
+    "6": ("副手", "Off-Hand"),
+    "7": ("戒指", "Ring"),
+    "8": ("护符", "Amulet"),
+    "9": ("戒指 1", "Ring 1"),
+    "10": ("戒指 2", "Ring 2"),
+    "11": ("副手", "Off-Hand"),
+    "12": ("副手", "Off-Hand"),
     "head": ("头盔", "Helm"),
     "helm": ("头盔", "Helm"),
     "torso": ("胸甲", "Chest"),
@@ -71,8 +84,9 @@ def show_full_link_on_hover(link):
         popup.withdraw()
         popup.overrideredirect(True)
         popup.attributes("-topmost", True)
+        scale = max(1.0, link.winfo_fpixels("1i") / 96.0)
         tk.Label(popup, text=value, justify="left", padx=8, pady=5, relief="solid",
-                 borderwidth=1, wraplength=min(680, link.winfo_screenwidth() - 32),
+                 borderwidth=1, wraplength=min(round(680 * scale), link.winfo_screenwidth() - 32),
                  background="#fff8dc", foreground="#202020").pack()
         popup.update_idletasks()
         width, height = popup.winfo_reqwidth(), popup.winfo_reqheight()
@@ -104,6 +118,15 @@ def create_build_panel(root, language, select_highlight, history_path,
     audit_window = None
 
     frame = ttk.Frame(root, padding=12, relief="groove")
+    dpi_scale = max(1.0, root.winfo_fpixels("1i") / 96.0)
+    try:
+        default_linespace = tkfont.nametofont("TkDefaultFont", root=root).metrics("linespace")
+    except tk.TclError:
+        default_linespace = round(16 * dpi_scale)
+    ttk.Style(root).configure(
+        "Treeview",
+        rowheight=max(round(24 * dpi_scale), default_linespace + round(8 * dpi_scale)),
+    )
     localized = []
 
     def label(widget, zh, en):
@@ -184,13 +207,13 @@ def create_build_panel(root, language, select_highlight, history_path,
     gear_tab.columnconfigure(0, weight=1)
     gear_tab.rowconfigure(1, weight=1)
     conflict_var = tk.StringVar(value=tr("导入构筑后自动核对威能冲突", "Import a build to check aspect conflicts"))
-    conflict_label = tk.Label(gear_tab, textvariable=conflict_var, anchor="w", justify="left", wraplength=440)
+    conflict_label = tk.Label(gear_tab, textvariable=conflict_var, anchor="w", justify="left", wraplength=round(440 * dpi_scale))
     conflict_label.grid(row=0, column=0, columnspan=2, sticky="ew", pady=(0, 6))
 
     gear_columns = ("slot", "name", "kind", "status", "search")
     gear_tree = ttk.Treeview(gear_tab, columns=gear_columns, show="headings", selectmode="browse", height=12)
-    for col, width in zip(gear_columns, (68, 155, 68, 86, 95)):
-        gear_tree.column(col, width=width, minwidth=55, anchor="w")
+    for col, width in zip(gear_columns, (68, 165, 76, 92, 105)):
+        gear_tree.column(col, width=round(width * dpi_scale), minwidth=round(55 * dpi_scale), anchor="w")
     gear_scroll = ttk.Scrollbar(gear_tab, command=gear_tree.yview)
     gear_tree.configure(yscrollcommand=gear_scroll.set)
     gear_tree.grid(row=1, column=0, sticky="nsew")
@@ -275,15 +298,15 @@ def create_build_panel(root, language, select_highlight, history_path,
             return
         audit_window = tk.Toplevel(root)
         audit_window.title(tr("已穿戴装备威能自查", "Equipped Aspects Conflict Audit"))
-        audit_window.geometry("500x430")
-        audit_window.minsize(420, 360)
+        audit_window.geometry(f"{round(520 * dpi_scale)}x{round(450 * dpi_scale)}")
+        audit_window.minsize(round(440 * dpi_scale), round(380 * dpi_scale))
         body = ttk.Frame(audit_window, padding=12)
         body.pack(fill="both", expand=True)
         ttk.Label(
             body,
             text=tr("为身上各部位选择或输入当前穿戴的威能，自动检测重复威能冲突：",
                     "Select or type your currently equipped aspect per slot to check duplicates:"),
-            wraplength=460,
+            wraplength=round(460 * dpi_scale),
         ).pack(anchor="w", pady=(0, 8))
 
         english = language.get() == "English"
@@ -346,7 +369,7 @@ def create_build_panel(root, language, select_highlight, history_path,
             combo.bind("<Return>", check_audit)
             slot_vars[sl] = var
 
-        result_label = tk.Label(body, textvariable=result_var, anchor="w", justify="left", wraplength=460)
+        result_label = tk.Label(body, textvariable=result_var, anchor="w", justify="left", wraplength=round(460 * dpi_scale))
         result_label.pack(fill="x", pady=(8, 4))
         btn_row = ttk.Frame(body)
         btn_row.pack(fill="x")
@@ -464,6 +487,8 @@ def create_build_panel(root, language, select_highlight, history_path,
                 "unlocked": set(unlocked_aspects),
                 "duplicates": tuple(dup_names),
                 "remaining": tuple(remaining_names),
+                "sidebar_panel_zh": build_sidebar_panel_data(profile, items, english=False),
+                "sidebar_panel_en": build_sidebar_panel_data(profile, items, english=True),
             })
         refresh_gear_controls()
 

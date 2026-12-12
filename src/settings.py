@@ -23,6 +23,7 @@ DEFAULTS = {
     "hover_inspect_enabled": True,
     "bag_grid_enabled": True,
     "loot_alert_enabled": True,
+    "sidebar_build_enabled": True,
 }
 
 

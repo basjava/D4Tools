@@ -1,7 +1,10 @@
 import json
+from pathlib import Path
 import sys
 import types
 import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
 
 def _install_cv_stubs():

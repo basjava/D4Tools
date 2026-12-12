@@ -8,11 +8,12 @@ import math
 import os
 from pathlib import Path
 import queue
+import re
 import sys
 import threading
 import time
 import tkinter as tk
-from tkinter import ttk
+from tkinter import font as tkfont, ttk
 import webbrowser
 
 import cv2
@@ -23,7 +24,7 @@ from bag_grid import BagGridTracker
 from build_window import create_build_panel
 from event_timers import EventTimerStore
 from helltides_data import CACHE, load_maps, read_image
-from hud_readout import read_hud
+from hud_readout import character_sidebar_tab, read_hud, right_sidebar_open
 from loot_detector import detect_ground_loot
 from minimap import MinimapTracker, minimap_bounds, terrain_patch
 from skill_highlight import SkillTracking, skill_tab_active, target_markers
@@ -104,7 +105,7 @@ def world_marker_radius(locks):
 def timer_marker(width, height):
     x0, _y0, x1, y1 = minimap_bounds(width, height)
     scale = height / 720
-    size = max(8, min(22, round(8.5 * scale)))
+    size = max(8, min(28, round(8.5 * scale)))
     return x0, y1 + max(1, round(2 * scale)), size, ("timers", x1 - x0)
 
 
@@ -130,6 +131,7 @@ def work(
     hover_inspect_enabled=None,
     bag_grid_enabled=None,
     loot_alert_enabled=None,
+    sidebar_build_enabled=None,
 ):
     publish(None, None, [], "loading")
     maps = load_maps()
@@ -176,14 +178,16 @@ def work(
             inspect_on = bool(hover_inspect_enabled and hover_inspect_enabled.is_set())
             bag_on = bool(bag_grid_enabled and bag_grid_enabled.is_set())
             loot_on = bool(loot_alert_enabled and loot_alert_enabled.is_set())
+            sidebar_build_on = bool(sidebar_build_enabled is None or sidebar_build_enabled.is_set())
             if enabled != tracking_maps:
                 tracker.reset()
                 minimap.reset()
                 world_visible = False
                 tracking_maps = enabled
             build = selected_build()
+            build_info_now = selected_build_aspects()
             if (
-                not enabled and not build and not hud_enabled.is_set()
+                not enabled and not build and not build_info_now and not hud_enabled.is_set()
                 and not timers_enabled.is_set() and not inspect_on and not bag_on and not loot_on
             ):
                 publish(None, None, [], "worms_disabled", count)
@@ -226,13 +230,13 @@ def work(
                 if board_plan:
                     scale = height / 720
                     if paragon_side:
-                        px = round(width * .985)
-                        py = round(height * .222)
-                        psize = max(10, min(26, round(10.5 * scale)))
+                        px = round(width * .635)
+                        py = round(height * .012)
+                        psize = max(9, min(32, round(9.5 * scale)))
                     else:
                         px = round(width * .988)
                         py = round(height * .145)
-                        psize = max(11, min(30, round(11.5 * scale)))
+                        psize = max(11, min(38, round(11.5 * scale)))
                     markers.append((px, py, psize, ("paragon_plan", tuple(board_plan))))
                 publish(window, bounds, markers, "paragon_targets", node_count)
                 stopping.wait(max(0, FRAME_INTERVAL - (time.monotonic() - started)))
@@ -260,13 +264,13 @@ def work(
                     publish(window, bounds, [], "skill_targets", 0)
                 stopping.wait(max(0, FRAME_INTERVAL - (time.monotonic() - started)))
                 continue
-            def collect_screen_helpers(hud_active):
+            def collect_screen_helpers(hud_active, sidebar_open=False):
                 extra_marks = []
                 active_box = None
                 if inspect_on or bag_on:
                     cursor_xy = cursor_client_pos(left, top, width, height)
                     res = tooltip_inspector.update(
-                        pixels, cursor_xy, started, selected_build_aspects(), None, english_enabled(),
+                        pixels, cursor_xy, started, build_info_now, None, english_enabled(),
                     )
                     if res is not None:
                         active_box, evaluation, eval_cursor = res
@@ -274,7 +278,7 @@ def work(
                             bag_grid.record(full, eval_cursor, evaluation)
                         if inspect_on and evaluation:
                             scale = height / 720
-                            badge_size = max(10, min(26, round(10.5 * scale)))
+                            badge_size = max(10, min(34, round(10.5 * scale)))
                             bx, by, _bw, _bh = active_box
                             badge_y = max(4, by - round(badge_size * 1.9))
                             extra_marks.append((
@@ -283,6 +287,18 @@ def work(
                             ))
                 if bag_on:
                     extra_marks.extend(bag_grid.markers(full, tooltip_box=active_box))
+                if sidebar_open and sidebar_build_on and build_info_now:
+                    sidebar_tab = character_sidebar_tab(pixels)
+                    panel_key = "sidebar_panel_en" if english_enabled() else "sidebar_panel_zh"
+                    panel_data = build_info_now.get(panel_key) or build_info_now.get("sidebar_panel")
+                    if sidebar_tab and panel_data:
+                        scale = height / 720
+                        extra_marks.append((
+                            width,
+                            height,
+                            max(8, min(26, round(8.0 * scale))),
+                            ("sidebar_build", sidebar_tab, panel_data, active_box),
+                        ))
                 nonlocal last_loot_scan, cached_loot
                 if loot_on and hud_active:
                     if started - last_loot_scan >= 0.18:
@@ -294,12 +310,13 @@ def work(
                 return extra_marks
 
             if not enabled:
-                need_hud = hud_enabled.is_set() or timers_enabled.is_set() or loot_on
+                sidebar_open = right_sidebar_open(pixels)
+                need_hud = (hud_enabled.is_set() or timers_enabled.is_set() or loot_on) and not sidebar_open
                 hud_marks = read_hud(pixels) if need_hud else []
-                markers = list(hud_marks) if hud_enabled.is_set() else []
-                if timers_enabled.is_set() and hud_marks:
+                markers = list(hud_marks) if hud_enabled.is_set() and not sidebar_open else []
+                if timers_enabled.is_set() and not sidebar_open and hud_marks:
                     markers.append(timer_marker(width, height))
-                markers.extend(collect_screen_helpers(bool(hud_marks)))
+                markers.extend(collect_screen_helpers(bool(hud_marks) and not sidebar_open, sidebar_open=sidebar_open))
                 publish(window, bounds, markers, "worms_disabled", count)
                 stopping.wait(max(0, FRAME_INTERVAL - (time.monotonic() - started)))
                 continue
@@ -325,7 +342,7 @@ def work(
                         if world_zoom < WORLD_DETAIL_MIN_ZOOM:
                             continue
                     markers.append((x * sx, y * sy, radius, ("map", kind, region)))
-                dungeon_size = max(10, min(18, round(10.5 * height / 720)))
+                dungeon_size = max(10, min(32, round(10.5 * height / 720)))
                 for x, y, region, lock_scale, meta in tracker.project_dungeons():
                     px, py = x * sx, y * sy
                     if 40 < px < width - 40 and height * .13 < py < height * .92:
@@ -342,13 +359,14 @@ def work(
             world_visible = bool(tracker.locks)
             map_count = len(markers)
             if not world_visible:
-                need_hud = hud_enabled.is_set() or timers_enabled.is_set() or loot_on
+                sidebar_open = right_sidebar_open(pixels)
+                need_hud = (hud_enabled.is_set() or timers_enabled.is_set() or loot_on) and not sidebar_open
                 hud_marks = read_hud(pixels) if need_hud else []
-                if hud_enabled.is_set():
+                if hud_enabled.is_set() and not sidebar_open:
                     markers.extend(hud_marks)
-                if timers_enabled.is_set() and (hud_marks or match):
+                if timers_enabled.is_set() and not sidebar_open and (hud_marks or match):
                     markers.append(timer_marker(width, height))
-                markers.extend(collect_screen_helpers(bool(hud_marks)))
+                markers.extend(collect_screen_helpers(bool(hud_marks) and not sidebar_open, sidebar_open=sidebar_open))
             publish(window, bounds, markers, status, count, map_count)
             stopping.wait(max(0, FRAME_INTERVAL - (time.monotonic() - started)))
 
@@ -475,17 +493,75 @@ class Overlay:
         pad_x = max(8, round(size * .7))
         pad_y = max(6, round(size * .5))
         row_gap = max(4, round(size * .35))
-        max_w = max(self.surface.measure_text(line, size)[0] for line in lines)
         line_h = round(size * 1.25)
-        box_w = pad_x * 2 + max_w
-        box_h = pad_y * 2 + len(lines) * line_h + max(0, len(lines) - 1) * row_gap
+
+        rot_lines = []
+        pair_items = []
+        for line in lines:
+            matched = re.match(r"^(\d+[、.]\s*)(.+?)\s+-\s+(.+)$", line)
+            if matched:
+                pair_items.append(matched.groups())
+            else:
+                rot_lines.append(line)
+
+        rot_w = max((self.surface.measure_text(line, size)[0] for line in rot_lines), default=0)
+        cols = 1 if pair_items else 0
+        pair_rows = len(pair_items)
+        col_gap = max(14, round(size * 1.35))
+        sep_w = self.surface.measure_text(" - ", size)[0] if pair_items else 0
+
+        col_left_w = []
+        col_right_w = []
+        col_total_w = []
+        for col in range(cols):
+            items_in_col = [pair_items[i] for i in range(len(pair_items)) if i % cols == col]
+            lw = max((self.surface.measure_text(f"{num}{left}", size)[0] for num, left, _r in items_in_col), default=0)
+            rw = max((self.surface.measure_text(right, size)[0] for _n, _l, right in items_in_col), default=0)
+            col_left_w.append(lw)
+            col_right_w.append(rw)
+            col_total_w.append(lw + sep_w + rw)
+
+        table_w = sum(col_total_w) + col_gap * max(0, cols - 1)
+        box_w = pad_x * 2 + max(rot_w, table_w)
+
+        rot_h = len(rot_lines) * line_h + max(0, len(rot_lines) - 1) * row_gap
+        sec_gap = max(7, round(size * .65)) if (rot_lines and pair_items) else 0
+        pair_h = pair_rows * line_h + max(0, pair_rows - 1) * row_gap
+        box_h = pad_y * 2 + rot_h + sec_gap + pair_h
+
         left = x_right - box_w
         self.surface.draw_rect(left, y_top, x_right, y_top + box_h, fill="#D8141010", outline="#7d5533", width=1)
         tx = left + pad_x
-        for idx, line in enumerate(lines):
-            ty = y_top + pad_y + idx * (line_h + row_gap)
+        cursor_y = y_top + pad_y
+        for idx, line in enumerate(rot_lines):
+            ty = cursor_y + idx * (line_h + row_gap)
             self.surface.draw_text(tx + 1, ty + 1, line, "#0f0b0a", size, anchor="nw")
             self.surface.draw_text(tx, ty, line, "#ffb347", size, anchor="nw")
+
+        if pair_items:
+            if rot_lines:
+                div_y = cursor_y + rot_h + sec_gap * 0.5
+                self.surface.draw_rect(tx, div_y, x_right - pad_x, div_y + 1, fill="#5c432d")
+            table_y = cursor_y + rot_h + sec_gap
+            col_offsets = []
+            cx = tx
+            for w_col in col_total_w:
+                col_offsets.append(cx)
+                cx += w_col + col_gap
+            for idx, (num, left_name, right_glyph) in enumerate(pair_items):
+                row = idx // cols
+                col = idx % cols
+                bx = col_offsets[col]
+                by = table_y + row * (line_h + row_gap)
+                left_txt = f"{num}{left_name}"
+                self.surface.draw_text(bx + 1, by + 1, left_txt, "#0f0b0a", size, anchor="nw")
+                self.surface.draw_text(bx, by, left_txt, "#ffd266", size, anchor="nw")
+                sx = bx + col_left_w[col]
+                self.surface.draw_text(sx, by, " - ", "#a8998a", size, anchor="nw")
+                gx = sx + sep_w
+                glyph_color = "#7a7068" if right_glyph in {"无", "None"} else "#8be0ff"
+                self.surface.draw_text(gx + 1, by + 1, right_glyph, "#0f0b0a", size, anchor="nw")
+                self.surface.draw_text(gx, by, right_glyph, glyph_color, size, anchor="nw")
 
     def _draw_world_legend(self, x, y, size, entries):
         cols = 2 if len(entries) > 2 else 1
@@ -531,6 +607,154 @@ class Overlay:
             self.surface.draw_text(tx + 1, cy + 1, label, "#0f0b0a", size, anchor="w")
             self.surface.draw_text(tx, cy, label, "#efe7dc", size, anchor="w")
 
+    def _draw_sidebar_build(self, width, height, size, tab_kind, panel_data, tooltip_box=None):
+        if not isinstance(panel_data, dict):
+            return
+
+        def _overlaps_tooltip(px0, py0, px1, py1):
+            if not tooltip_box:
+                return False
+            bx, by, bw, bh = tooltip_box
+            return not (px1 < bx - 6 or px0 > bx + bw + 6 or py1 < by - 6 or py0 > by + bh + 6)
+
+        def _fit_text_size(text, base_size, max_w, min_size):
+            cur = base_size
+            while cur > min_size and self.surface.measure_text(text, cur)[0] > max_w:
+                cur -= 1
+            return cur
+
+        if tab_kind == "equip":
+            left_rows = panel_data.get("left") or ()
+            right_rows = panel_data.get("right") or ()
+            if not left_rows and not right_rows:
+                return
+            rarity_colors = {
+                "mythic": ("#ef76ff", "#f49bff"),
+                "unique": ("#ffd266", "#ffd87d"),
+                "legendary": ("#ff8c2b", "#ff9e42"),
+                "empty": ("#4a423b", "#6e655d"),
+            }
+            sub_size = max(7, round(size * .86))
+            min_f1 = max(7, round(size * .72))
+            min_f2 = max(6, round(sub_size * .75))
+            pad_x = max(5, round(size * .45))
+            pad_y = max(3, round(size * .30))
+            bar_w = max(2, round(size * .22))
+            bar_gap = max(4, round(size * .32))
+            max_text_w = max(48, round(height * .086))
+
+            def _compact_gem(slot_lbl, gem_line):
+                prefix = f"{slot_lbl} · "
+                return gem_line[len(prefix):] if gem_line.startswith(prefix) else gem_line
+
+            def _draw_slot_pill(anchor_x, cy, row, align_right=False):
+                slot_lbl, line1, gem_line, rarity = row
+                if rarity == "empty":
+                    return
+                gem_txt = _compact_gem(slot_lbl, gem_line)
+                f1 = _fit_text_size(line1, size, max_text_w, min_f1)
+                f2 = _fit_text_size(gem_txt, sub_size, max_text_w, min_f2)
+                w1, h1 = self.surface.measure_text(line1, f1)
+                w2, h2 = self.surface.measure_text(gem_txt, f2)
+                line_h1 = max(round(f1 * 1.20), h1)
+                line_h2 = max(round(f2 * 1.18), h2)
+                pill_w = pad_x * 2 + bar_w + bar_gap + max(w1, w2)
+                pill_h = pad_y * 2 + line_h1 + line_h2 + 2
+                px0 = (anchor_x - pill_w) if align_right else anchor_x
+                px1 = px0 + pill_w
+                py0 = round(cy - pill_h * 0.5)
+                py1 = py0 + pill_h
+                if _overlaps_tooltip(px0, py0, px1, py1):
+                    return
+                bar_col, text_col = rarity_colors.get(rarity, ("#c7beb5", "#e8dfd6"))
+                self.surface.draw_rect(px0, py0, px1, py1, fill="#CC110E0D", outline="#4A3D32", width=1)
+                bx0 = (px1 - pad_x - bar_w) if align_right else (px0 + pad_x * .6)
+                self.surface.draw_rect(bx0, py0 + pad_y, bx0 + bar_w, py1 - pad_y, fill=bar_col)
+                tx = (px0 + pad_x) if align_right else (bx0 + bar_w + bar_gap)
+                if gem_txt in {"无镶嵌", "No gem", slot_lbl}:
+                    gem_col = "#8e847b"
+                elif " + " in gem_txt:
+                    gem_col = "#9be3ff"
+                else:
+                    gem_col = "#d6e8c8"
+                ty1 = py0 + pad_y
+                ty2 = ty1 + line_h1 + 1
+                self.surface.draw_text(tx + 1, ty1 + 1, line1, "#0f0b0a", f1, anchor="nw")
+                self.surface.draw_text(tx, ty1, line1, text_col, f1, anchor="nw")
+                self.surface.draw_text(tx + 1, ty2 + 1, gem_txt, "#0f0b0a", f2, anchor="nw")
+                self.surface.draw_text(tx, ty2, gem_txt, gem_col, f2, anchor="nw")
+
+            left_x = round(width - height * .360)
+            for y_frac, row in zip((.113, .201, .283, .372, .459, .557), left_rows):
+                _draw_slot_pill(left_x, round(height * y_frac), row, align_right=False)
+
+            right_x = round(width - height * .088)
+            for y_frac, row in zip((.206, .292, .379, .557), right_rows):
+                _draw_slot_pill(right_x, round(height * y_frac), row, align_right=True)
+            return
+
+        if tab_kind == "talisman":
+            talismans = panel_data.get("talismans") or ()
+            if not talismans:
+                return
+            t_size = max(7, round(size * .86))
+            min_ts = max(6, round(t_size * .72))
+            pad_x = max(5, round(t_size * .42))
+            pad_y = max(2, round(t_size * .22))
+            max_w = max(52, round(height * .102))
+
+            def _wrap_charm(text, is_center=False):
+                text = str(text or "").strip()
+                if not text:
+                    return ()
+                if any(ord(ch) > 127 for ch in text):
+                    limit = 9 if is_center else 6
+                    return (text,) if len(text) <= limit else (text[:limit], text[limit:limit * 2])
+                limit = 15 if is_center else 11
+                if len(text) <= limit or " " not in text:
+                    return (text,)
+                words = text.split()
+                mid = len(words) // 2
+                return (" ".join(words[:mid]), " ".join(words[mid:]))
+
+            quality_colors = {
+                "mythic": "#ef76ff",
+                "set": "#48e660",
+                "unique": "#ffd29d",
+                "legendary": "#ff9438",
+                "rare": "#ffe45e",
+                "magic": "#6ea8ff",
+            }
+            anchors = (
+                (width - height * .326, height * .398),
+                (width - height * .326, height * .270),
+                (width - height * .203, height * .338),
+                (width - height * .203, height * .483),
+                (width - height * .326, height * .548),
+                (width - height * .450, height * .488),
+                (width - height * .450, height * .342),
+            )
+            for idx, ((name, quality), (cx, y0)) in enumerate(zip(talismans[:7], anchors)):
+                lines = _wrap_charm(name, is_center=(idx == 0))
+                if not lines:
+                    continue
+                fs = min(_fit_text_size(ln, t_size, max_w, min_ts) for ln in lines)
+                widths_heights = [self.surface.measure_text(ln, fs) for ln in lines]
+                text_w = max(wh[0] for wh in widths_heights)
+                line_h = max(round(fs * 1.15), max(wh[1] for wh in widths_heights))
+                pill_w = text_w + pad_x * 2
+                pill_h = len(lines) * line_h + pad_y * 2
+                px0 = round(cx - pill_w * 0.5)
+                py0 = round(y0)
+                if _overlaps_tooltip(px0, py0, px0 + pill_w, py0 + pill_h):
+                    continue
+                col = quality_colors.get(str(quality or "").strip().lower(), "#d8cfc4")
+                self.surface.draw_rect(px0, py0, px0 + pill_w, py0 + pill_h, fill="#D8120F0E", outline=col, width=1)
+                for ln_idx, ln in enumerate(lines):
+                    ly = py0 + pad_y + ln_idx * line_h
+                    self.surface.draw_text(cx + 1, ly + 1, ln, "#0f0b0a", fs, anchor="n")
+                    self.surface.draw_text(cx, ly, ln, col, fs, anchor="n")
+
     def render(self, bounds, markers):
         if not bounds:
             if self.visible:
@@ -571,6 +795,10 @@ class Overlay:
                         lines = rank[0][1]
                         if lines:
                             self._draw_paragon_plan(x, y, radius, lines)
+                        continue
+                    if rank[0][0] == "sidebar_build":
+                        _, tab_kind, panel_data, tooltip_box = rank[0]
+                        self._draw_sidebar_build(x, y, radius, tab_kind, panel_data, tooltip_box)
                         continue
                     if rank[0][0] == "tooltip_badge":
                         _, text, color = rank[0]
@@ -638,7 +866,7 @@ class Overlay:
 
 def asset_path(name):
     """Return the path to a bundled asset file."""
-    base = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
+    base = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent.parent))
     return base / "assets" / name
 
 
@@ -694,6 +922,14 @@ def main():
     root = tk.Tk()
     apply_window_icon(root)
     dpi_scale = max(1.0, root.winfo_fpixels("1i") / 96.0)
+    try:
+        default_linespace = tkfont.nametofont("TkDefaultFont", root=root).metrics("linespace")
+    except tk.TclError:
+        default_linespace = round(16 * dpi_scale)
+    ttk.Style(root).configure(
+        "Treeview",
+        rowheight=max(round(24 * dpi_scale), default_linespace + round(8 * dpi_scale)),
+    )
     legend_icons = build_legend_icons(root, size=max(22, round(20 * dpi_scale)))
     root._legend_icons = legend_icons
     settings_path = CACHE / "settings.json"
@@ -757,6 +993,7 @@ def main():
         prefs["hover_inspect_enabled"] = bool(hover_inspect_checked.get())
         prefs["bag_grid_enabled"] = bool(bag_grid_checked.get())
         prefs["loot_alert_enabled"] = bool(loot_alert_checked.get())
+        prefs["sidebar_build_enabled"] = bool(sidebar_build_checked.get())
         save_settings(settings_path, prefs)
 
     col_gap = round(24 * dpi_scale)
@@ -901,6 +1138,22 @@ def main():
         features, loot_alert_checked, toggle_loot_alert, "loot_alert"
     )
 
+    sidebar_build_enabled = threading.Event()
+    sidebar_build_checked = tk.BooleanVar(value=bool(prefs.get("sidebar_build_enabled", True)))
+    if sidebar_build_checked.get():
+        sidebar_build_enabled.set()
+
+    def toggle_sidebar_build():
+        if sidebar_build_checked.get():
+            sidebar_build_enabled.set()
+        else:
+            sidebar_build_enabled.clear()
+        persist_settings()
+
+    sidebar_build_cell, sidebar_build_check = make_icon_checkbutton(
+        features, sidebar_build_checked, toggle_sidebar_build, "sidebar_build"
+    )
+
     build_panel = create_build_panel(
         root, language, select_build, CACHE / "build-history.json",
         unlocked_path=unlocked_path, on_build_aspects=select_build_aspects,
@@ -934,6 +1187,7 @@ def main():
     register_feature(hover_inspect_cell, hover_inspect_check, lambda strings: strings["hover_inspect"])
     register_feature(bag_grid_cell, bag_grid_check, lambda strings: strings["bag_grid"])
     register_feature(loot_alert_cell, loot_alert_check, lambda strings: strings["loot_alert"])
+    register_feature(sidebar_build_cell, sidebar_build_check, lambda strings: strings["sidebar_build"])
 
     layers_frame = ttk.LabelFrame(main_panel, padding=(10, 8))
     layers_frame.pack(fill="x", padx=14, pady=(8, 0))
@@ -1014,6 +1268,7 @@ def main():
                 hover_inspect_enabled=hover_inspect_enabled,
                 bag_grid_enabled=bag_grid_enabled,
                 loot_alert_enabled=loot_alert_enabled,
+                sidebar_build_enabled=sidebar_build_enabled,
             )
         except Exception:
             logging.exception("Overlay stopped")
@@ -1091,7 +1346,7 @@ def main():
                             )
                             if entries:
                                 filtered.append((mark[0], mark[1], mark[2], ("timers", mark[3][1], entries)))
-                    elif tag in {"tooltip_badge", "bag_grey", "bag_badge", "loot"}:
+                    elif tag in {"tooltip_badge", "bag_grey", "bag_badge", "loot", "sidebar_build"}:
                         filtered.append(mark)
                     elif hud_enabled.is_set():
                         filtered.append(mark)
@@ -1120,7 +1375,7 @@ def main():
                         legend_items.append(("dungeon", strings["dungeon_aspects"]))
                 if legend_items:
                     scale = bounds[3] / 720
-                    legend_size = max(9, min(26, round(9.5 * scale)))
+                    legend_size = max(9, min(32, round(9.5 * scale)))
                     legend_y = round(bounds[3] * .015)
                     filtered.append((
                         round(8 * scale),
@@ -1131,7 +1386,7 @@ def main():
             markers = filtered
         if bounds and build_info and build_info.get("duplicates"):
             scale = bounds[3] / 720
-            alert_size = max(11, min(22, round(11.5 * scale)))
+            alert_size = max(11, min(32, round(11.5 * scale)))
             prefix = "⚠ Duplicate aspect: " if english else "⚠ 威能重复冲突："
             markers = list(markers) + [(
                 round(18 * scale), round(18 * scale), alert_size,

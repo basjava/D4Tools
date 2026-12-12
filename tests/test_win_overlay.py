@@ -1,7 +1,10 @@
 import ctypes as ct
 import importlib
+from pathlib import Path
 import sys
 import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
 for _mod in ("cv2", "numpy"):
     if _mod in sys.modules and not hasattr(sys.modules[_mod], "__file__"):
@@ -9,9 +12,11 @@ for _mod in ("cv2", "numpy"):
 
 import builds
 import cv2
+import d2core
 import numpy as np
 import overlay
 import paragon_highlight
+import settings
 import skill_highlight
 if not hasattr(skill_highlight.cv2, "resize"):
     skill_highlight = importlib.reload(skill_highlight)
@@ -139,29 +144,100 @@ class WinOverlayTests(unittest.TestCase):
         self.assertEqual(
             builds.format_paragon_plan(d2core_boards, english=False),
             (
-                "解锁顺序1：静电奔涌 · 旋转3次",
-                "解锁顺序2：附魔大师 · 旋转3次",
-                "解锁顺序3：元能释放 · 旋转0次",
-                "解锁顺序4：冰冷命运 · 旋转3次",
+                "1、静电奔涌 · 旋转3次",
+                "2、附魔大师 · 旋转3次",
+                "3、元能释放 · 旋转0次",
+                "4、冰冷命运 · 旋转3次",
             ),
         )
         self.assertEqual(
             builds.format_paragon_plan(d2core_boards, english=True),
             (
-                "Order 1: Static Surge · Rotate 3x",
-                "Order 2: Enchantment Master · Rotate 3x",
-                "Order 3: Elemental Summoner · Rotate 0x",
-                "Order 4: Frigid Fate · Rotate 3x",
+                "1. Static Surge · Rotate 3x",
+                "2. Enchantment Master · Rotate 3x",
+                "3. Elemental Summoner · Rotate 0x",
+                "4. Frigid Fate · Rotate 3x",
             ),
         )
         maxroll_boards = [
-            {"id": "Starter", "rotation": 0},
-            {"id": "Second", "rotation": 5},
+            {"id": "Starter", "rotation": 0, "glyphs": ["Tactician"]},
+            {"id": "Second", "rotation": 5, "legendary": ["Static Surge"], "glyphs": ["Eliminator"]},
         ]
         self.assertEqual(
             builds.format_paragon_plan(maxroll_boards, english=False),
-            ("解锁顺序1：Second · 旋转1次",),
+            (
+                "1、Second · 旋转1次",
+                "1、开始节点 - Tactician",
+                "2、Static Surge - Eliminator",
+            ),
         )
+        full_boards = [
+            {"id": "0", "index": 0, "rotation": 0, "name_zh": "开始", "name_en": "Starter",
+             "glyphs_zh": ("战术家",), "glyphs_en": ("Tactician",)},
+            {"id": "1", "index": 1, "rotation": 3, "name_zh": "静电奔涌", "name_en": "Static Surge",
+             "legendary_zh": ("静电奔涌",), "legendary_en": ("Static Surge",),
+             "glyphs_zh": ("灭除者",), "glyphs_en": ("Eliminator",)},
+            {"id": "2", "index": 2, "rotation": 3, "name_zh": "附魔大师", "name_en": "Enchantment Master",
+             "legendary_zh": ("附魔大师",), "legendary_en": ("Enchantment Master",),
+             "glyphs_zh": ("元素使",), "glyphs_en": ("Elementalist",)},
+        ]
+        self.assertEqual(
+            builds.format_paragon_plan(full_boards, english=False),
+            (
+                "1、静电奔涌 · 旋转3次",
+                "2、附魔大师 · 旋转3次",
+                "1、开始节点 - 战术家",
+                "2、静电奔涌 - 灭除者",
+                "3、附魔大师 - 元素使",
+            ),
+        )
+        self.assertEqual(
+            builds.format_paragon_plan(full_boards, english=True),
+            (
+                "1. Static Surge · Rotate 3x",
+                "2. Enchantment Master · Rotate 3x",
+                "1. Starter Node - Tactician",
+                "2. Static Surge - Eliminator",
+                "3. Enchantment Master - Elementalist",
+            ),
+        )
+
+        # Verify 1-column Paragon overlay drawing left-aligns both sections and fits sidebar zone
+        ov = overlay.Overlay()
+        try:
+            drawn_texts = []
+            drawn_rects = []
+            orig_text = ov.surface.draw_text
+            orig_rect = ov.surface.draw_rect
+            ov.surface.draw_text = lambda x, y, text, *a, **kw: (
+                drawn_texts.append((round(x, 1), round(y, 1), text)),
+                orig_text(x, y, text, *a, **kw),
+            )
+            ov.surface.draw_rect = lambda x0, y0, x1, y1, *a, **kw: (
+                drawn_rects.append((round(x0, 1), round(y0, 1), round(x1, 1), round(y1, 1))),
+                orig_rect(x0, y0, x1, y1, *a, **kw),
+            )
+            ov.surface.ensure_surface(1280, 720)
+            ov._draw_paragon_plan(round(1280 * .635), round(720 * .012), 10, builds.format_paragon_plan(full_boards, english=False))
+            rot1 = [item for item in drawn_texts if item[2].startswith("1、静电奔涌")]
+            p1 = [item for item in drawn_texts if item[2] == "1、开始节点"]
+            p2 = [item for item in drawn_texts if item[2] == "2、静电奔涌"]
+            p3 = [item for item in drawn_texts if item[2] == "3、附魔大师"]
+            g1 = [item for item in drawn_texts if item[2] == "战术家"]
+            g2 = [item for item in drawn_texts if item[2] == "灭除者"]
+            g3 = [item for item in drawn_texts if item[2] == "元素使"]
+            self.assertEqual(p1[0][0], rot1[0][0])  # left-aligned with rotation section above divider
+            self.assertEqual(p1[0][0], p2[0][0])
+            self.assertEqual(p2[0][0], p3[0][0])
+            self.assertEqual(g1[0][0], g2[0][0])
+            self.assertEqual(g2[0][0], g3[0][0])
+            self.assertLess(p1[0][1], p2[0][1])
+            self.assertLess(p2[0][1], p3[0][1])
+            bx0, by0, bx1, by1 = drawn_rects[0]
+            self.assertLessEqual(bx1, round(1280 * .636))
+            self.assertLessEqual(by1, round(720 * .235))
+        finally:
+            ov.close()
 
     def test_skill_and_paragon_keep_highlights_under_tooltip_occlusion(self):
         rng = np.random.default_rng(7)
@@ -269,6 +345,131 @@ class WinOverlayTests(unittest.TestCase):
         activity[round(720 * .019):round(720 * .057), round(1280 * .45):round(1280 * .50)] = (25, 28, 138)
         self.assertFalse(skill_highlight.skill_tab_active(activity, sidebar=False))
         self.assertFalse(paragon_highlight.paragon_tab_active(activity, sidebar=False))
+
+    def test_right_sidebar_detection_hides_timers_on_character_panel(self):
+        import hud_readout
+
+        # Normal open-world gameplay frame -> not a sidebar
+        gameplay = np.full((720, 1280, 3), (110, 115, 120), dtype=np.uint8)
+        self.assertFalse(hud_readout.right_sidebar_open(gameplay))
+
+        # Character / Inventory right-sidebar panel (x >= 0.64) -> detected as sidebar
+        char_panel = np.full((720, 1280, 3), (110, 115, 120), dtype=np.uint8)
+        char_panel[:, round(1280 * .640):] = (24, 24, 24)
+        char_panel[round(720 * .005):round(720 * .045), round(1280 * .65):round(1280 * .97)] = (38, 38, 40)
+        # Highlighted Character icon in header (~9% red pixels)
+        char_panel[round(720 * .010):round(720 * .040), round(1280 * .87):round(1280 * .90)] = (22, 24, 145)
+        self.assertTrue(hud_readout.right_sidebar_open(char_panel))
+        self.assertEqual(hud_readout.read_hud(char_panel), [])
+
+    def test_sidebar_build_panel_data_and_overlay_render(self):
+        self.assertIn("sidebar_build", ui_icons.ICON_SPECS)
+        self.assertIn("sidebar_build", translations.TEXT["简体中文"])
+        self.assertIn("sidebar_build", translations.TEXT["English"])
+        self.assertTrue(settings.DEFAULTS["sidebar_build_enabled"])
+
+        names = {
+            "Item_Gem_Topaz_07": "巨型黄宝石",
+            "Item_Gem_Ruby_07": "巨型红宝石",
+            "Rune_Condition_OnStutterStep": "莫尼",
+            "Rune_Effect_MobilityBuff": "夸",
+        }
+        self.assertEqual(
+            d2core._format_sockets(
+                [{"key": "Item_Gem_Topaz_07", "type": "gem"}, {"key": "Item_Gem_Topaz_07", "type": "gem"}],
+                names,
+            ),
+            "巨型黄宝石×2",
+        )
+        self.assertEqual(
+            d2core._format_sockets(
+                [{"key": "Rune_Condition_OnStutterStep", "type": "rune"}, {"key": "Rune_Effect_MobilityBuff", "type": "rune"}],
+                names,
+            ),
+            "莫尼 + 夸",
+        )
+
+        items = {
+            "2:0": {"id": "a0", "name": "汹涌风暴威能", "itemType": "Helm", "rarity": "legendary", "sockets_zh": "巨型黄宝石×2", "sockets_en": "Grand Topaz x2"},
+            "2:1": {"id": "u1", "name": "苍海法衣", "itemType": "ChestArmor", "rarity": "unique", "sockets_zh": "巨型黄宝石×2", "sockets_en": "Grand Topaz x2"},
+            "2:2": {"id": "a2", "name": "风暴分裂者的威能", "itemType": "Gloves", "rarity": "legendary", "sockets_zh": "", "sockets_en": ""},
+            "2:3": {"id": "a3", "name": "法师领主的威能", "itemType": "Legs", "rarity": "legendary", "sockets_zh": "莫尼 + 夸", "sockets_en": "Moni + Qua"},
+            "2:4": {"id": "a4", "name": "碎切刀锋之威能", "itemType": "Boots", "rarity": "legendary", "sockets_zh": "", "sockets_en": ""},
+            "2:5": {"id": "a5", "name": "分裂能量之威能", "itemType": "Staff", "rarity": "legendary", "sockets_zh": "巨型黄宝石×2", "sockets_en": "Grand Topaz x2"},
+            "2:8": {"id": "a8", "name": "傲慢之威能", "itemType": "Amulet", "rarity": "legendary", "sockets_zh": "巨型黄宝石", "sockets_en": "Grand Topaz"},
+            "2:9": {"id": "a9", "name": "优势大师的威能", "itemType": "Ring", "rarity": "legendary", "sockets_zh": "巨型红宝石", "sockets_en": "Grand Ruby"},
+            "2:10": {"id": "u10", "name": "流电石青", "itemType": "Ring", "rarity": "unique", "sockets_zh": "巨型红宝石", "sockets_en": "Grand Ruby"},
+        }
+        profile = {
+            "items": {k.split(":")[1]: k for k in items},
+            "talismans_data": (
+                {"slot": 0, "zh": "传奇赫拉迪姆封印", "en": "Legendary Seal", "quality": "Legendary"},
+                {"slot": 1, "zh": "狂野奔雷之斐尔", "en": "Charm 1", "quality": "Set"},
+                {"slot": 2, "zh": "狂野奔雷之贝鲁", "en": "Charm 2", "quality": "Set"},
+                {"slot": 3, "zh": "狂野奔雷之凌塔", "en": "Charm 3", "quality": "Set"},
+                {"slot": 4, "zh": "三重道法之弗巴", "en": "Charm 4", "quality": "Set"},
+                {"slot": 5, "zh": "三重道法之贝鲁", "en": "Charm 5", "quality": "Set"},
+                {"slot": 6, "zh": "雷神之赐", "en": "Charm 6", "quality": "Unique"},
+            ),
+        }
+        panel = builds.build_sidebar_panel_data(profile, items, english=False)
+        self.assertIsNotNone(panel)
+        self.assertEqual(len(panel["left"]), 6)
+        self.assertEqual(len(panel["right"]), 4)
+        self.assertEqual(panel["left"][0], ("头盔", "汹涌风暴威能", "头盔 · 巨型黄宝石×2", "legendary"))
+        self.assertEqual(panel["left"][3], ("裤子", "法师领主的威能", "裤子 · 莫尼 + 夸", "legendary"))
+        self.assertEqual(panel["right"][2], ("戒指", "流电石青", "戒指 · 巨型红宝石", "unique"))
+        self.assertEqual(panel["right"][3], ("副手", "空槽位", "副手", "empty"))
+        self.assertEqual(len(panel["talismans"]), 7)
+        self.assertEqual(panel["talismans"][0], ("传奇赫拉迪姆封印", "Legendary"))
+        self.assertEqual(panel["talismans"][6], ("雷神之赐", "Unique"))
+
+        ov = overlay.Overlay()
+        try:
+            ov.render((0, 0, 1280, 720), [(1280, 720, 10, ("sidebar_build", "equip", panel, None))])
+            self.assertTrue(ov.visible)
+            ov.render((0, 0, 1280, 720), [(1280, 720, 10, ("sidebar_build", "talisman", panel, None))])
+            self.assertTrue(ov.visible)
+        finally:
+            ov.close()
+
+        import hud_readout
+        tal_frame = np.full((720, 1280, 3), (110, 115, 120), dtype=np.uint8)
+        tal_frame[:, round(1280 * .640):] = (24, 24, 24)
+        tal_frame[round(720 * .005):round(720 * .045), round(1280 * .65):round(1280 * .97)] = (38, 38, 40)
+        tal_frame[round(720 * .010):round(720 * .045), round(1280 * .87):round(1280 * .91)] = (22, 24, 145)
+        self.assertEqual(hud_readout.character_sidebar_tab(tal_frame), "equip")
+        tal_frame[round(720 * .620):round(720 * .645), round(1280 * .882):round(1280 * .904)] = (22, 24, 145)
+        self.assertEqual(hud_readout.character_sidebar_tab(tal_frame), "talisman")
+
+    def test_build_window_4k_treeview_rowheight_and_d2core_slot_labels(self):
+        import tkinter as tk
+        from tkinter import font as tkfont, ttk
+        import build_window
+
+        self.assertEqual(build_window.format_slot_name("0", False), "头盔")
+        self.assertEqual(build_window.format_slot_name("8", False), "护符")
+        self.assertEqual(build_window.format_slot_name("9", True), "Ring 1")
+
+        entries, _dups = builds.gear_audit(
+            {"items": {"8": "2:8"}},
+            {"2:8": {"id": "Affix_S05_BSK_Sorcerer_002_x2", "name": "傲慢之威能", "rarity": "legendary"}},
+        )
+        self.assertEqual(len(entries), 1)
+        self.assertTrue(entries[0]["is_legendary"])
+        self.assertEqual(entries[0]["zh_name"], "傲慢之威能")
+
+        root = tk.Tk()
+        root.withdraw()
+        try:
+            lang = tk.StringVar(master=root, value="简体中文")
+            frame = build_window.create_build_panel(root, lang, lambda _b: None, Path(overlay.CACHE) / "test-history.json")
+            self.assertIsNotNone(frame)
+            linespace = tkfont.nametofont("TkDefaultFont", root=root).metrics("linespace")
+            rowheight = ttk.Style(root).lookup("Treeview", "rowheight")
+            self.assertGreaterEqual(int(float(rowheight)), linespace + 8)
+        finally:
+            root.destroy()
 
 
 if __name__ == "__main__":

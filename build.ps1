@@ -2,6 +2,8 @@ $ErrorActionPreference = 'Stop'
 
 $project = (Resolve-Path -LiteralPath $PSScriptRoot).ProviderPath
 $python = Join-Path $project '.venv\Scripts\python.exe'
+$src = Join-Path $project 'src'
+$entry = Join-Path $src 'overlay.py'
 $dist = Join-Path $project 'dist'
 $exe = Join-Path $dist 'D4Tools.exe'
 $icon = Join-Path $project 'assets\logo.ico'
@@ -24,24 +26,24 @@ if (Test-Path -LiteralPath $dist) {
     if ($links) {
         throw "Remove symbolic links or junctions from $dist before building."
     }
-    foreach ($entry in Get-ChildItem -LiteralPath $dist -Force) {
-        if ((Split-Path -LiteralPath $entry.FullName) -ne $resolvedDist) {
-            throw "Build cleanup entry is outside dist: $($entry.FullName)"
+    foreach ($item in Get-ChildItem -LiteralPath $dist -Force) {
+        if ((Split-Path -LiteralPath $item.FullName) -ne $resolvedDist) {
+            throw "Build cleanup entry is outside dist: $($item.FullName)"
         }
-        Remove-Item -LiteralPath $entry.FullName -Force -Recurse
+        Remove-Item -LiteralPath $item.FullName -Force -Recurse
     }
 }
 
 Push-Location -LiteralPath $project
 try {
-    $pyInstallerArgs = @('--noconfirm', '--noupx', '--onefile', '--windowed', '--name', 'D4Tools', '--distpath', $dist)
+    $pyInstallerArgs = @('--noconfirm', '--noupx', '--onefile', '--windowed', '--name', 'D4Tools', '--paths', $src, '--distpath', $dist)
     if (Test-Path -LiteralPath $icon) {
         $pyInstallerArgs += @('--icon', $icon)
     }
     if (Test-Path -LiteralPath $assets) {
         $pyInstallerArgs += @('--add-data', "${assets};assets")
     }
-    $pyInstallerArgs += 'overlay.py'
+    $pyInstallerArgs += $entry
     & $python -m PyInstaller @pyInstallerArgs
     if ($LASTEXITCODE -ne 0) {
         throw 'PyInstaller failed to build D4Tools.exe.'

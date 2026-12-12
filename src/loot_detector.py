@@ -27,7 +27,7 @@ def detect_ground_loot(pixels):
 
     min_w, max_w = round(55 * scale), round(290 * scale)
     min_h, max_h = round(12 * scale), round(34 * scale)
-    font_size = max(9, min(20, round(9.5 * scale)))
+    font_size = max(9, min(30, round(9.5 * scale)))
 
     markers = []
     for kind, mask, color in (

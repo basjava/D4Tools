@@ -67,10 +67,11 @@ def gear_audit(profile, items):
         power_nid = power.get("nid")
         power_name = power.get("name") or ""
         item_name = item.get("name") or base
-        is_unique = "unique" in base.lower()
+        rarity = str(item.get("rarity") or "").lower()
+        is_unique = "unique" in base.lower() or rarity in {"unique", "mythic"}
         is_legendary = (
             not is_unique
-            and (base.lower().startswith("affix_legendary") or bool(power_nid) or bool(power_name))
+            and (rarity == "legendary" or base.lower().startswith("affix_legendary") or bool(power_nid) or bool(power_name))
         )
         matched = None
         if is_legendary:
@@ -110,8 +111,31 @@ def gear_audit(profile, items):
     return entries, duplicates
 
 
+def _board_list_field(board, key_en, key_zh, fallback_keys, english):
+    raw = board.get(key_en if english else key_zh) or board.get(key_zh if english else key_en)
+    if not raw:
+        for fk in fallback_keys:
+            if board.get(fk):
+                raw = board[fk]
+                break
+    if isinstance(raw, dict):
+        raw = raw.values()
+    elif isinstance(raw, str):
+        raw = (raw,)
+    out = []
+    for item in raw or ():
+        if isinstance(item, dict):
+            name = item.get("name") or item.get("id") or ""
+        else:
+            name = str(item or "")
+        name = name.strip()
+        if name:
+            out.append(name)
+    return out
+
+
 def format_paragon_plan(board_data, english=False):
-    """Return formatted (unlock order + rotation) lines for Paragon boards beyond the starter board."""
+    """Return unlock/rotation lines followed by numbered Board/Legendary - Glyph pairs."""
     if not isinstance(board_data, list):
         return ()
     entries = [(idx, b) for idx, b in enumerate(board_data) if isinstance(b, dict)]
@@ -120,20 +144,38 @@ def format_paragon_plan(board_data, english=False):
         item[1].get("index") if isinstance(item[1].get("index"), int) else item[0],
     ))
     lines = []
+    board_rows = []
+    has_specials = False
     for pos, (_idx, board) in enumerate(entries):
         order = board.get("index") if isinstance(board.get("index"), int) else pos
-        if order <= 0:
-            continue
-        rot = int(board.get("rotation") or 0) % 4
         name = (
             (board.get("name_en") if english else board.get("name_zh"))
             or board.get("name")
             or str(board.get("id") or "")
         )
-        if english:
-            lines.append(f"Order {order}: {name} · Rotate {rot}x")
+        legends = _board_list_field(board, "legendary_en", "legendary_zh", ("legendary", "legendaryNodes"), english)
+        glyphs = _board_list_field(board, "glyphs_en", "glyphs_zh", ("glyphs", "glyph"), english)
+        if legends or glyphs:
+            has_specials = True
+        if order <= 0:
+            left_label = "Starter Node" if english else "开始节点"
         else:
-            lines.append(f"解锁顺序{order}：{name} · 旋转{rot}次")
+            left_label = "、".join(legends) if legends else (name or f"Board {order}")
+            if english and legends:
+                left_label = ", ".join(legends)
+        right_label = (", ".join(glyphs) if english else "、".join(glyphs)) if glyphs else ("None" if english else "无")
+        board_rows.append((order, left_label, right_label))
+        if order <= 0:
+            continue
+        rot = int(board.get("rotation") or 0) % 4
+        if english:
+            lines.append(f"{order}. {name} · Rotate {rot}x")
+        else:
+            lines.append(f"{order}、{name} · 旋转{rot}次")
+    if has_specials:
+        for num, (_order, left_label, right_label) in enumerate(board_rows, 1):
+            sep = ". " if english else "、"
+            lines.append(f"{num}{sep}{left_label} - {right_label}")
     return tuple(lines)
 
 
@@ -147,7 +189,7 @@ _SLOT_CANON = {
     "6": "offhand", "offhand": "offhand",
     "7": "ring", "ring1": "ring", "ring2": "ring", "ring": "ring",
     "8": "amulet", "neck": "amulet", "amulet": "amulet",
-    "9": "weapon", "10": "weapon", "11": "offhand",
+    "9": "weapon", "10": "weapon", "11": "offhand", "12": "offhand",
 }
 
 
@@ -195,6 +237,119 @@ def build_gear_targets(profile, items):
         {k: tuple(v) for k, v in slot_en.items()},
         uniques,
     )
+
+
+def _sidebar_gear_entry(item, english=False):
+    key = (item.get("id") or "").strip()
+    power = item.get("legendaryPower") or {}
+    power_nid = power.get("nid")
+    power_name = (power.get("name") or "").strip()
+    raw_name = (item.get("name") or "").strip()
+    rarity = (item.get("rarity") or "").strip().lower()
+    low_key = key.lower()
+    if not rarity:
+        if "mythic" in low_key:
+            rarity = "mythic"
+        elif "unique" in low_key:
+            rarity = "unique"
+    matched = None
+    if rarity not in {"unique", "mythic"}:
+        matched = lookup_aspect(key=key, nid=power_nid, name=power_name or raw_name)
+    m_zh = matched[2] if matched else ""
+    m_en = matched[3] if matched else ""
+    name = (m_en if english else m_zh) or (power_name if english else raw_name) or raw_name or power_name
+    sockets = (item.get("sockets_en") if english else item.get("sockets_zh")) or ""
+    if not rarity and (matched or low_key.startswith("affix_legendary") or power_nid or power_name):
+        rarity = "legendary"
+    return name, sockets, rarity
+
+
+def _format_sidebar_slot(slot_label, entry, english=False):
+    if entry is None:
+        empty_power = "Empty" if english else "空槽位"
+        return (slot_label, empty_power, slot_label, "empty")
+    name, sockets, rarity = entry
+    power_line = name or slot_label
+    gem_line = f"{slot_label} · {sockets}" if sockets else f"{slot_label} · {'No gem' if english else '无镶嵌'}"
+    return (slot_label, power_line, gem_line, rarity)
+
+
+def build_sidebar_panel_data(profile, items, english=False):
+    """Build 2-column (Aspect + Gem) gear rows and 7-node talisman wheel data for sidebar overlay."""
+    if not isinstance(profile, dict):
+        return None
+    buckets = {}
+    rings = []
+    extra_weapons = []
+    for slot, item_id in (profile.get("items") or {}).items():
+        item = (items or {}).get(str(item_id))
+        if not isinstance(item, dict):
+            continue
+        entry = _sidebar_gear_entry(item, english=english)
+        if not entry[0] and not entry[1]:
+            continue
+        raw_slot = str(slot or "").strip()
+        canon = canonical_slot(item.get("itemType") or raw_slot)
+        if canon == "ring":
+            rings.append(entry)
+        elif canon == "weapon":
+            if "weapon" not in buckets:
+                buckets["weapon"] = entry
+            else:
+                extra_weapons.append(entry)
+        elif canon not in buckets:
+            buckets[canon] = entry
+    if rings:
+        buckets["ring1"] = rings[0]
+    if len(rings) > 1:
+        buckets["ring2"] = rings[1]
+    if "offhand" not in buckets and extra_weapons:
+        buckets["offhand"] = extra_weapons[0]
+
+    if english:
+        left_specs = (("helm", "Helm"), ("chest", "Chest"), ("gloves", "Gloves"),
+                      ("legs", "Legs"), ("boots", "Boots"), ("weapon", "Weapon"))
+        right_specs = (("amulet", "Amulet"), ("ring1", "Ring 1"),
+                       ("ring2", "Ring 2"), ("offhand", "Offhand"))
+    else:
+        left_specs = (("helm", "头盔"), ("chest", "胸部"), ("gloves", "手套"),
+                      ("legs", "裤子"), ("boots", "靴子"), ("weapon", "武器"))
+        right_specs = (("amulet", "护符"), ("ring1", "戒指"),
+                       ("ring2", "戒指"), ("offhand", "副手"))
+
+    left_rows = tuple(_format_sidebar_slot(lbl, buckets.get(k), english=english) for k, lbl in left_specs)
+    right_rows = tuple(_format_sidebar_slot(lbl, buckets.get(k), english=english) for k, lbl in right_specs)
+
+    raw_tals = profile.get("talismans_data") or ()
+    talisman_nodes = []
+    has_talisman = False
+    if raw_tals:
+        for i in range(min(7, len(raw_tals))):
+            entry = raw_tals[i] if isinstance(raw_tals[i], dict) else {}
+            tname = (entry.get("en") if english else entry.get("zh")) or ""
+            qual = str(entry.get("quality") or "").strip()
+            if tname:
+                has_talisman = True
+            talisman_nodes.append((tname, qual))
+        while len(talisman_nodes) < 7 and has_talisman:
+            talisman_nodes.append(("", ""))
+    elif profile.get("talismans"):
+        for i, key in enumerate((profile.get("talismans") or [])[:7]):
+            tname = str(key or "").strip()
+            if tname:
+                has_talisman = True
+            talisman_nodes.append((tname, "Legendary" if i == 0 else ""))
+        while len(talisman_nodes) < 7 and has_talisman:
+            talisman_nodes.append(("", ""))
+
+    has_gear = bool(buckets)
+    if not has_gear and not has_talisman:
+        return None
+    return {
+        "left": left_rows if has_gear else (),
+        "right": right_rows if has_gear else (),
+        "talismans": tuple(talisman_nodes) if has_talisman else (),
+    }
 
 
 def build_aspect_targets(profile, items):
