@@ -37,7 +37,7 @@ from ui_icons import build_legend_icons
 from win_overlay import LayeredCanvas, ScreenCapture
 from world_data import REGION_SCALE
 
-VERSION = "0.5.0"
+VERSION = "0.6.0"
 FRAME_INTERVAL = 1 / 60
 WORLD_DETAIL_MIN_ZOOM = 0.38
 DUNGEON_MIN_ZOOM = 0.38
@@ -152,6 +152,8 @@ def work(
     bag_grid = BagGridTracker()
     last_loot_scan = 0.0
     cached_loot = []
+    last_sidebar_tab = None
+    sidebar_tab_streak = 0
     with (closing(skill_tracking), closing(MinimapTracker(maps)) as minimap,
           closing(ParagonTracking()) as paragon_tracking,
           closing(tooltip_inspector), ScreenCapture() as capture):
@@ -173,6 +175,8 @@ def work(
                 tooltip_inspector.reset()
                 bag_grid.reset()
                 cached_loot = []
+                last_sidebar_tab = None
+                sidebar_tab_streak = 0
                 previous_bounds = bounds
             enabled = map_enabled.is_set()
             inspect_on = bool(hover_inspect_enabled and hover_inspect_enabled.is_set())
@@ -264,7 +268,7 @@ def work(
                     publish(window, bounds, [], "skill_targets", 0)
                 stopping.wait(max(0, FRAME_INTERVAL - (time.monotonic() - started)))
                 continue
-            def collect_screen_helpers(hud_active, sidebar_open=False):
+            def collect_screen_helpers(hud_active, sidebar_open=False, minimap_matched=False):
                 extra_marks = []
                 active_box = None
                 if inspect_on or bag_on:
@@ -287,11 +291,18 @@ def work(
                             ))
                 if bag_on:
                     extra_marks.extend(bag_grid.markers(full, tooltip_box=active_box))
-                if sidebar_open and sidebar_build_on and build_info_now:
+                nonlocal last_sidebar_tab, sidebar_tab_streak
+                if sidebar_open and sidebar_build_on and build_info_now and not minimap_matched:
                     sidebar_tab = character_sidebar_tab(pixels)
+                    if sidebar_tab:
+                        sidebar_tab_streak = sidebar_tab_streak + 1 if sidebar_tab == last_sidebar_tab else 1
+                        last_sidebar_tab = sidebar_tab
+                    else:
+                        sidebar_tab_streak = 0
+                        last_sidebar_tab = None
                     panel_key = "sidebar_panel_en" if english_enabled() else "sidebar_panel_zh"
                     panel_data = build_info_now.get(panel_key) or build_info_now.get("sidebar_panel")
-                    if sidebar_tab and panel_data:
+                    if sidebar_tab and sidebar_tab_streak >= 2 and panel_data:
                         scale = height / 720
                         extra_marks.append((
                             width,
@@ -299,6 +310,9 @@ def work(
                             max(8, min(26, round(8.0 * scale))),
                             ("sidebar_build", sidebar_tab, panel_data, active_box),
                         ))
+                else:
+                    sidebar_tab_streak = 0
+                    last_sidebar_tab = None
                 nonlocal last_loot_scan, cached_loot
                 if loot_on and hud_active:
                     if started - last_loot_scan >= 0.18:
@@ -316,7 +330,9 @@ def work(
                 markers = list(hud_marks) if hud_enabled.is_set() and not sidebar_open else []
                 if timers_enabled.is_set() and not sidebar_open and hud_marks:
                     markers.append(timer_marker(width, height))
-                markers.extend(collect_screen_helpers(bool(hud_marks) and not sidebar_open, sidebar_open=sidebar_open))
+                markers.extend(collect_screen_helpers(
+                    bool(hud_marks) and not sidebar_open, sidebar_open=sidebar_open, minimap_matched=False,
+                ))
                 publish(window, bounds, markers, "worms_disabled", count)
                 stopping.wait(max(0, FRAME_INTERVAL - (time.monotonic() - started)))
                 continue
@@ -366,7 +382,12 @@ def work(
                     markers.extend(hud_marks)
                 if timers_enabled.is_set() and not sidebar_open and (hud_marks or match):
                     markers.append(timer_marker(width, height))
-                markers.extend(collect_screen_helpers(bool(hud_marks) and not sidebar_open, sidebar_open=sidebar_open))
+                markers.extend(collect_screen_helpers(
+                    bool(hud_marks) and not sidebar_open, sidebar_open=sidebar_open, minimap_matched=bool(match),
+                ))
+            else:
+                sidebar_tab_streak = 0
+                last_sidebar_tab = None
             publish(window, bounds, markers, status, count, map_count)
             stopping.wait(max(0, FRAME_INTERVAL - (time.monotonic() - started)))
 

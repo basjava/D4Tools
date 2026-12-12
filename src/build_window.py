@@ -33,6 +33,7 @@ SLOT_LABELS = {
     "helm": ("头盔", "Helm"),
     "torso": ("胸甲", "Chest"),
     "chest": ("胸甲", "Chest"),
+    "chestarmor": ("胸部", "Chest"),
     "hands": ("手套", "Gloves"),
     "gloves": ("手套", "Gloves"),
     "legs": ("裤子", "Pants"),
@@ -41,12 +42,20 @@ SLOT_LABELS = {
     "boots": ("靴子", "Boots"),
     "neck": ("项链", "Amulet"),
     "amulet": ("项链", "Amulet"),
+    "ring": ("戒指", "Ring"),
     "ring1": ("戒指 1", "Ring 1"),
     "ring2": ("戒指 2", "Ring 2"),
     "ringleft": ("戒指 1", "Ring 1"),
     "ringright": ("戒指 2", "Ring 2"),
     "mainhand": ("主手", "Main Hand"),
+    "weapon": ("武器", "Weapon"),
     "offhand": ("副手", "Off-Hand"),
+    "focus": ("副手", "Off-Hand"),
+    "1hfocus": ("副手", "Off-Hand"),
+    "focusbookoffhand": ("副手", "Off-Hand"),
+    "1hwand": ("武器", "Weapon"),
+    "wand": ("武器", "Weapon"),
+    "staff": ("武器", "Weapon"),
     "ranged": ("远程", "Ranged"),
     "2h": ("双手武器", "2H Weapon"),
     "2hslash": ("双手武器", "2H Weapon"),
@@ -136,7 +145,7 @@ def create_build_panel(root, language, select_highlight, history_path,
 
     frame.columnconfigure(1, weight=1)
     frame.rowconfigure(5, weight=1)
-    ttk.Label(frame, text="D2Core / Maxroll").grid(row=0, column=0, sticky="w")
+    ttk.Label(frame, text="D2Core / Maxroll / D4Builds").grid(row=0, column=0, sticky="w")
     try:
         saved = json.loads(history_path.read_text(encoding="utf-8"))
         history = {url: title for url, title in saved.items()
@@ -450,7 +459,7 @@ def create_build_panel(root, language, select_highlight, history_path,
             iid = f"slot-{idx}"
             gear_tree.insert(
                 "", "end", iid=iid,
-                values=(format_slot_name(entry["slot"], english), disp_name, kind_lbl, status_lbl, search_kw),
+                values=(format_slot_name(entry.get("itemType") or entry["slot"], english), disp_name, kind_lbl, status_lbl, search_kw),
                 tags=tag,
             )
             row_meta[iid] = {"aspect_key": aspect_key if entry["is_legendary"] else "", "search": search_kw}
@@ -552,7 +561,7 @@ def create_build_panel(root, language, select_highlight, history_path,
         for widget, zh, en in localized:
             widget.configure(text=tr(zh, en))
         if not profiles and pending_callback is None:
-            title.set(tr("粘贴暗黑核或 Maxroll 构筑链接", "Paste a D2Core or Maxroll planner link"))
+            title.set(tr("粘贴暗黑核、Maxroll 或 D4Builds 构筑链接", "Paste a D2Core, Maxroll or D4Builds link"))
         render()
 
     trace = language.trace_add("write", refresh_language)
@@ -592,7 +601,8 @@ def create_build_panel(root, language, select_highlight, history_path,
             names = tuple(variant.cget("values"))
             restored = last_build.get("variant") if url == last_build.get("url") else None
             active_url = url
-            variant.current(names.index(restored) if restored in names else 0)
+            default_idx = next((i for i, profile in enumerate(profiles) if profile.get("_default")), 0)
+            variant.current(names.index(restored) if restored in names else default_idx)
             select_variant()
 
         pending_callback = frame.after(80, finish)

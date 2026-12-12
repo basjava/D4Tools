@@ -456,6 +456,9 @@ def _overlay_wnd_proc(hwnd, msg, wparam, lparam):
     return _def_window_proc(hwnd, msg, wparam, lparam)
 
 
+_OVERLAY_WND_PROC = WNDPROC(_overlay_wnd_proc)
+
+
 class LayeredCanvas:
     """Pure Win32 WS_EX_LAYERED + UpdateLayeredWindow + GDI+ PARGB drawing surface."""
 
@@ -465,11 +468,10 @@ class LayeredCanvas:
         if _gdip_startup(ct.byref(self._token), ct.byref(startup), None) != 0:
             raise RuntimeError("Failed to initialize GDI+")
 
-        self._wnd_proc = WNDPROC(_overlay_wnd_proc)
         hinst = _get_module_handle(None)
         wc = WNDCLASSEXW(
             cbSize=ct.sizeof(WNDCLASSEXW),
-            lpfnWndProc=self._wnd_proc,
+            lpfnWndProc=_OVERLAY_WND_PROC,
             hInstance=hinst,
             lpszClassName=OVERLAY_CLASS_NAME,
         )

@@ -44,6 +44,12 @@ def _region_stats(frame, x0, y0, x1, y1):
     return red, float(lum.mean()), float(np.percentile(lum, 90))
 
 
+def _box_red(frame, width, height, x0_h, y0, x1_h, y1):
+    px0 = max(0, round(width - height * x0_h))
+    px1 = max(px0 + 1, round(width - height * x1_h))
+    return _region_stats(frame, px0, round(height * y0), px1, round(height * y1))[0]
+
+
 def right_sidebar_open(frame):
     """Return True when a right-side Diablo IV panel (Character, Inventory, Abilities, etc.) is open."""
     if frame is None or getattr(frame, "ndim", 0) < 3 or frame.shape[0] < 60 or frame.shape[1] < 100:
@@ -55,6 +61,8 @@ def right_sidebar_open(frame):
     hdr_red, hdr_lum, hdr_p90 = _region_stats(
         frame, round(width * .65), round(height * .005), round(width * .97), round(height * .045),
     )
+    # Require the crimson sidebar close (X) button just under the top-right header bar.
+    close_red = _box_red(frame, width, height, .042, .056, .004, .088)
     # Probe just inside the sidebar's dark inner vertical column (past the outer frame/level badge at ~0.64).
     edge_x0 = max(round(width * .640), round(width - height * .618))
     edge_x1 = max(edge_x0 + 2, round(width - height * .597))
@@ -66,6 +74,7 @@ def right_sidebar_open(frame):
     )
     return (
         .03 <= hdr_red <= .35 and hdr_lum <= 58 and hdr_p90 <= 85
+        and close_red >= .12
         and edge_red <= .08 and edge_lum <= 48 and edge_p90 <= 85
         and bot_lum <= 42 and bot_p90 <= 58
     )
@@ -78,23 +87,22 @@ def character_sidebar_tab(frame):
     if skill_tab_active(frame, sidebar=True) or paragon_tab_active(frame, sidebar=True):
         return None
     height, width = frame.shape[:2]
-    char_red, _lum, _p90 = _region_stats(
-        frame,
-        max(0, round(width - height * .231)),
-        round(height * .008),
-        max(1, round(width - height * .156)),
-        round(height * .052),
-    )
-    if char_red < .08:
+    # Top-right Character helm icon must be active crimson while the adjacent Abilities icon stays gray.
+    top_slot1 = _box_red(frame, width, height, .225, .008, .170, .048)
+    top_slot2 = _box_red(frame, width, height, .155, .008, .105, .048)
+    if top_slot1 < .16 or top_slot2 > .05:
         return None
-    talisman_red, _tlum, _tp90 = _region_stats(
-        frame,
-        max(0, round(width - height * .213)),
-        round(height * .615),
-        max(1, round(width - height * .169)),
-        round(height * .648),
-    )
-    return "talisman" if talisman_red >= .10 else "equip"
+    # Bag category bar (Equipment, Talisman, Gems/Sockets, Consumables, Keys): require exactly one active tab.
+    tab1 = _box_red(frame, width, height, .262, .616, .218, .648)
+    tab2 = _box_red(frame, width, height, .213, .616, .169, .648)
+    tab3 = _box_red(frame, width, height, .164, .616, .120, .648)
+    tab4 = _box_red(frame, width, height, .115, .616, .071, .648)
+    tab5 = _box_red(frame, width, height, .066, .616, .022, .648)
+    if tab2 >= .20 and tab1 <= .06:
+        return "talisman"
+    if max(tab1, tab3, tab4, tab5) >= .20 and tab2 <= .06:
+        return "equip"
+    return None
 
 
 def read_hud(frame):

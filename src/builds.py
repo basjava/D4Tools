@@ -6,27 +6,24 @@ from urllib.request import Request, urlopen
 
 from aspects_data import clean_aspect_search, lookup_aspect
 from d2core import fetch_d2core
+from d4builds import fetch_d4builds_build
+from maxroll import fetch_maxroll_build
 
 
 def fetch_build(url):
     url = url.strip()
-    if urlsplit(url).hostname in {"d2core.com", "www.d2core.com"}:
+    host = (urlsplit(url).hostname or "").lower()
+    if host in {"d2core.com", "www.d2core.com"}:
         return fetch_d2core(url)
-    return fetch_maxroll(url)
+    if host in {"maxroll.gg", "www.maxroll.gg"}:
+        return fetch_maxroll_build(url)
+    if host in {"d4builds.gg", "www.d4builds.gg"}:
+        return fetch_d4builds_build(url)
+    raise ValueError("Unsupported build URL: currently supports D2Core, Maxroll, and D4Builds")
 
 
 def fetch_maxroll(url):
-    parsed = urlsplit(url.strip())
-    match = re.fullmatch(r"/d4/planner/([a-z0-9]{8})/?", parsed.path, re.IGNORECASE)
-    if (parsed.scheme != "https" or parsed.netloc.lower() not in {"maxroll.gg", "www.maxroll.gg"}
-            or match is None):
-        raise ValueError("https://maxroll.gg/d4/planner/<id>")
-    endpoint = f"https://planners.maxroll.gg/profiles/load/d4/{match[1]}"
-    with urlopen(Request(endpoint, headers={"User-Agent": "D4Tools/1.0"}), timeout=12) as response:
-        raw = response.read(8_000_001)
-    if len(raw) > 8_000_000:
-        raise ValueError("Maxroll response exceeds 8 MB")
-    return parse_profile(raw)
+    return fetch_maxroll_build(url)
 
 
 def parse_profile(raw):
@@ -67,6 +64,7 @@ def gear_audit(profile, items):
         power_nid = power.get("nid")
         power_name = power.get("name") or ""
         item_name = item.get("name") or base
+        item_name_en = item.get("name_en") or power_name or item_name
         rarity = str(item.get("rarity") or "").lower()
         is_unique = "unique" in base.lower() or rarity in {"unique", "mythic"}
         is_legendary = (
@@ -79,7 +77,7 @@ def gear_audit(profile, items):
         aspect_key = ""
         aspect_nid = int(power_nid) if power_nid else 0
         zh_name = item_name
-        en_name = power_name or item_name
+        en_name = item_name_en
         if matched:
             aspect_key, m_nid, m_zh, m_en, _ = matched
             aspect_nid = aspect_nid or m_nid
@@ -92,6 +90,7 @@ def gear_audit(profile, items):
             aspect_counts[canonical] = aspect_counts.get(canonical, 0) + 1
         entries.append({
             "slot": str(slot),
+            "itemType": str(item.get("itemType") or ""),
             "name": str(item_name),
             "base": base,
             "is_unique": is_unique,
@@ -245,6 +244,7 @@ def _sidebar_gear_entry(item, english=False):
     power_nid = power.get("nid")
     power_name = (power.get("name") or "").strip()
     raw_name = (item.get("name") or "").strip()
+    raw_en = (item.get("name_en") or power_name or "").strip()
     rarity = (item.get("rarity") or "").strip().lower()
     low_key = key.lower()
     if not rarity:
@@ -257,7 +257,7 @@ def _sidebar_gear_entry(item, english=False):
         matched = lookup_aspect(key=key, nid=power_nid, name=power_name or raw_name)
     m_zh = matched[2] if matched else ""
     m_en = matched[3] if matched else ""
-    name = (m_en if english else m_zh) or (power_name if english else raw_name) or raw_name or power_name
+    name = (m_en if english else m_zh) or (raw_en if english else raw_name) or raw_name or raw_en
     sockets = (item.get("sockets_en") if english else item.get("sockets_zh")) or ""
     if not rarity and (matched or low_key.startswith("affix_legendary") or power_nid or power_name):
         rarity = "legendary"

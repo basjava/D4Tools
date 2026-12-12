@@ -357,10 +357,17 @@ class WinOverlayTests(unittest.TestCase):
         char_panel = np.full((720, 1280, 3), (110, 115, 120), dtype=np.uint8)
         char_panel[:, round(1280 * .640):] = (24, 24, 24)
         char_panel[round(720 * .005):round(720 * .045), round(1280 * .65):round(1280 * .97)] = (38, 38, 40)
-        # Highlighted Character icon in header (~9% red pixels)
-        char_panel[round(720 * .010):round(720 * .040), round(1280 * .87):round(1280 * .90)] = (22, 24, 145)
+        # Highlighted Character icon in header + crimson Close (X) button
+        char_panel[round(720 * .010):round(720 * .042), round(1280 * .875):round(1280 * .902)] = (22, 24, 145)
+        char_panel[round(720 * .060):round(720 * .084), round(1280 * .979):round(1280 * .995)] = (22, 24, 155)
         self.assertTrue(hud_readout.right_sidebar_open(char_panel))
         self.assertEqual(hud_readout.read_hud(char_panel), [])
+
+        # Dark Helltide/dungeon open-world frame with red effects in top-right must NOT trigger sidebar
+        combat_dark = np.full((720, 1280, 3), (20, 18, 18), dtype=np.uint8)
+        combat_dark[round(720 * .010):round(720 * .042), round(1280 * .875):round(1280 * .905)] = (20, 22, 140)
+        self.assertFalse(hud_readout.right_sidebar_open(combat_dark))
+        self.assertIsNone(hud_readout.character_sidebar_tab(combat_dark))
 
     def test_sidebar_build_panel_data_and_overlay_render(self):
         self.assertIn("sidebar_build", ui_icons.ICON_SPECS)
@@ -437,8 +444,15 @@ class WinOverlayTests(unittest.TestCase):
         tal_frame = np.full((720, 1280, 3), (110, 115, 120), dtype=np.uint8)
         tal_frame[:, round(1280 * .640):] = (24, 24, 24)
         tal_frame[round(720 * .005):round(720 * .045), round(1280 * .65):round(1280 * .97)] = (38, 38, 40)
-        tal_frame[round(720 * .010):round(720 * .045), round(1280 * .87):round(1280 * .91)] = (22, 24, 145)
+        tal_frame[round(720 * .010):round(720 * .045), round(1280 * .875):round(1280 * .902)] = (22, 24, 145)
+        tal_frame[round(720 * .060):round(720 * .084), round(1280 * .979):round(1280 * .995)] = (22, 24, 155)
+        # No bag category tab lit -> not Character equip/talisman
+        self.assertIsNone(hud_readout.character_sidebar_tab(tal_frame))
+        # Bag Equipment tab 1 lit -> "equip"
+        tal_frame[round(720 * .620):round(720 * .645), round(1280 * .854):round(1280 * .876)] = (22, 24, 145)
         self.assertEqual(hud_readout.character_sidebar_tab(tal_frame), "equip")
+        # Clear tab 1 and light Talisman tab 2 -> "talisman"
+        tal_frame[round(720 * .620):round(720 * .645), round(1280 * .854):round(1280 * .876)] = (24, 24, 24)
         tal_frame[round(720 * .620):round(720 * .645), round(1280 * .882):round(1280 * .904)] = (22, 24, 145)
         self.assertEqual(hud_readout.character_sidebar_tab(tal_frame), "talisman")
 
@@ -470,6 +484,196 @@ class WinOverlayTests(unittest.TestCase):
             self.assertGreaterEqual(int(float(rowheight)), linespace + 8)
         finally:
             root.destroy()
+
+    def test_maxroll_s16_parsing_and_fragment_variant(self):
+        import maxroll
+
+        board_cells = [None] * 441
+        board_cells[10] = "Generic_Gate"
+        board_cells[220] = "Sorc_Legendary_003"
+        fake_game = {
+            "min": {
+                "classes": {"0": {"tree": "Sorcerer"}},
+                "skillTrees": {"Sorcerer": {"nodes": [
+                    {"id": 603, "pos": {"x": 2371.26, "y": -2667.32}, "rewardId": "Sorc_Unlock_FlameShield"},
+                ]}},
+                "paragonBoards": {
+                    "Paragon_Sorc_00": {"width": 21, "nodes": board_cells},
+                    "Paragon_Sorc_03": {"width": 21, "nodes": board_cells},
+                },
+                "items": {
+                    "Helm_Legendary_Generic_053": {"type": "Helm", "magicType": 1},
+                    "Chest_Unique_Sorc_002": {"type": "ChestArmor", "magicType": 2},
+                    "Talisman_Seal_Legendary": {"type": "HoradricSeal", "magicType": 1},
+                    "Talisman_Charm_Set_Sorc_04_02": {"type": "Charm", "magicType": 3},
+                },
+                "affixes": {"S04_Armor": {"id": 1829554}},
+            },
+            "zh": {
+                "items": {
+                    "Chest_Unique_Sorc_002": {"name": "无限法衣"},
+                    "Rune_Condition_OnStutterStep": {"name": "莫尼"},
+                    "Rune_Effect_CritBuff": {"name": "迦"},
+                    "Talisman_Seal_Legendary": {"name": "传奇赫拉迪姆封印"},
+                    "Talisman_Charm_Set_Sorc_04_02": {"name": "三重道法之斐尔"},
+                },
+                "paragonBoards": {"Paragon_Sorc_00": {"name": "开始"}, "Paragon_Sorc_03": {"name": "静电奔涌"}},
+                "paragonNodes": {"Sorc_Legendary_003": {"name": "静电奔涌"}},
+                "paragonGlyphs": {"Rare_010_Dexterity_Main": {"name": "战术家"}},
+                "affixes": {},
+            },
+            "en": {
+                "items": {
+                    "Chest_Unique_Sorc_002": {"name": "Raiment of the Infinite"},
+                    "Rune_Condition_OnStutterStep": {"name": "Moni"},
+                    "Rune_Effect_CritBuff": {"name": "Gar"},
+                    "Talisman_Seal_Legendary": {"name": "Legendary Horadric Seal"},
+                    "Talisman_Charm_Set_Sorc_04_02": {"name": "Vyr's Charm"},
+                },
+                "paragonBoards": {"Paragon_Sorc_00": {"name": "Starter"}, "Paragon_Sorc_03": {"name": "Static Surge"}},
+                "paragonNodes": {"Sorc_Legendary_003": {"name": "Static Surge"}},
+                "paragonGlyphs": {"Rare_010_Dexterity_Main": {"name": "Tactician"}},
+                "affixes": {},
+            },
+            "affix_id_to_key": {1829554: "S04_Armor"},
+            "affix_desc_zh": {1829554: "护甲值"},
+            "affix_desc_en": {1829554: "Armor"},
+        }
+        payload = {
+            "name": "S16 Ball",
+            "data": {
+                "activeProfile": 0,
+                "items": {
+                    "100": {
+                        "id": "Helm_Legendary_Generic_053",
+                        "aspects": [{"nid": 2576064, "values": [45]}],
+                        "explicits": [{"nid": 1829554, "values": [1500]}],
+                        "sockets": ["Rune_Condition_OnStutterStep", "Rune_Effect_CritBuff"],
+                    },
+                    "101": {"id": "Chest_Unique_Sorc_002"},
+                    "102": {"id": "Talisman_Seal_Legendary"},
+                    "103": {"id": "Talisman_Charm_Set_Sorc_04_02"},
+                },
+                "profiles": [
+                    {"name": "Leveling", "items": {}},
+                    {
+                        "name": "Pre CoL",
+                        "class": 0,
+                        "items": {"4": "100", "5": "101", "20": "102", "21": "103"},
+                        "skillTree": {"steps": [{"name": "1", "data": [603, 603]}]},
+                        "paragon": {"steps": [{"name": "1", "data": {"boards": [
+                            {"id": "Paragon_Sorc_00", "rotation": 0, "glyph": "Rare_010_Dexterity_Main", "nodes": {"10": 1}},
+                            {"id": "Paragon_Sorc_03", "rotation": 3, "glyph": "Rare_010_Dexterity_Main", "nodes": {"10": 1, "220": 1}},
+                        ]}}]},
+                    },
+                ],
+            },
+        }
+        title, profiles, items = maxroll.parse_maxroll_profile(payload, fragment="2", game_data=fake_game)
+        self.assertEqual(title, "S16 Ball")
+        self.assertFalse(profiles[0]["_default"])
+        self.assertTrue(profiles[1]["_default"])
+        self.assertEqual(profiles[1]["skillTree"]["steps"][0]["data"], {"603": 2})
+        self.assertTrue(profiles[1]["screenNodes"])
+
+        sidebar = builds.build_sidebar_panel_data(profiles[1], items, english=False)
+        self.assertEqual(sidebar["left"][0], ("头盔", "法师领主的威能", "头盔 · 莫尼 + 迦", "legendary"))
+        self.assertEqual(sidebar["left"][1], ("胸部", "无限法衣", "胸部 · 无镶嵌", "unique"))
+        self.assertEqual(sidebar["talismans"][0], ("传奇赫拉迪姆封印", "Legendary"))
+        self.assertEqual(sidebar["talismans"][1], ("三重道法之斐尔", "Set"))
+
+        plan = builds.format_paragon_plan(profiles[1]["paragon"]["steps"][0]["data"], english=False)
+        self.assertTrue(any("静电奔涌 - 战术家" in line for line in plan))
+        self.assertTrue("screenBoard" in profiles[1]["paragon"]["steps"][0]["data"][0])
+
+    def test_d4builds_parsing_variants_skill_paragon_and_localization(self):
+        import d4builds
+
+        board_cells = [None] * 441
+        board_cells[10] = "Generic_Gate"
+        board_cells[220] = "Sorc_Legendary_003"
+        d4b_nodes = [
+            {"id": 1, "name": "Spark", "type": "skill", "large": True, "total_rank": 15, "left": 759, "top": 532},
+            {"id": 2, "name": "Flame Shield", "type": "skill", "large": True, "total_rank": 15, "left": 1182, "top": 1240},
+            {"id": 3, "name": "Ball Lightning", "type": "skill", "large": True, "total_rank": 15, "left": 744, "top": 2407},
+        ]
+        static_data = {
+            "skill_trees": {"Sorcerer": d4b_nodes},
+            "maxroll": {
+                "min": {
+                    "skillTrees": {"Sorcerer": {"nodes": [
+                        {"id": 601, "pos": {"x": -1380.0, "y": -5400.0}, "rewardId": "Sorc_Unlock_Spark"},
+                        {"id": 603, "pos": {"x": 2371.26, "y": -2667.32}, "rewardId": "Sorc_Unlock_FlameShield"},
+                        {"id": 614, "pos": {"x": -1571.11, "y": 2894.1}, "rewardId": "Sorc_Unlock_BallLightning"},
+                    ]}},
+                    "paragonBoards": {
+                        "Paragon_Sorc_00": {"width": 21, "nodes": board_cells},
+                        "Paragon_Sorc_03": {"width": 21, "nodes": board_cells},
+                    },
+                },
+                "zh": {
+                    "paragonBoards": {"Paragon_Sorc_00": {"name": "开始"}, "Paragon_Sorc_03": {"name": "静电奔涌"}},
+                    "paragonNodes": {"Sorc_Legendary_003": {"name": "静电奔涌"}},
+                },
+                "en": {
+                    "paragonBoards": {"Paragon_Sorc_00": {"name": "Starter"}, "Paragon_Sorc_03": {"name": "Static Surge"}},
+                    "paragonNodes": {"Sorc_Legendary_003": {"name": "Static Surge"}},
+                },
+            },
+            "item_by_en": {
+                "raimentoftheinfinite": ("Chest_Unique_Sorc_002", "无限法衣", "Raiment of the Infinite", "unique"),
+                "banishedlordstalisman": ("Amulet_Unique_Generic_003", "放逐领主的护身符", "Banished Lord's Talisman", "unique"),
+            },
+            "rune_by_en": {
+                "poc": ("Rune_Condition_Poc", "珀克", "Poc"),
+                "lac": ("Rune_Effect_Lac", "拉克", "Lac"),
+            },
+            "talisman_by_en": {
+                "lintaofwildlightning": ("Talisman_Charm_Set_Sorc_03_04", "狂野奔雷之凌塔", "Linta of Wild Lightning", "Set"),
+                "beruofthethreefold": ("Talisman_Charm_Set_Sorc_04_03", "三重道法之贝鲁", "Beru of the Threefold", "Set"),
+            },
+            "board_by_en": {"startingboard": "Paragon_Sorc_00", "staticsurge": "Paragon_Sorc_03"},
+            "glyph_by_en": {"tactician": ("Rare_010_Dexterity_Main", "战术家", "Tactician")},
+            "affix_zh_by_en": {"attackspeed": "攻击速度"},
+        }
+        doc = {
+            "name": "Ball Lightning Sorc (S16)",
+            "variantName": "Endgame Lazy",
+            "class": "Sorcerer",
+            "gear": {"Helm": "Aspect of Splintering Energy", "Chest Armor": "Raiment of the Infinite"},
+            "newGems": {"Helm": ["Topaz", "Topaz"], "Chest Armor": ["Poc", "Lac"]},
+            "newStats": {"Helm": ["Attack Speed"]},
+            "temperingStats": {},
+            "seal": {"name": "Seal", "value": ["Damage"]},
+            "charms": ["Linta of Wild Lightning", "Berú of the Threefold", "Banished Lord's Talisman"],
+            "mythicCharms": ["Banished Lord's Talisman"],
+            "skills": ["Ball Lightning"],
+            "skillTree": "01f",
+            "paragon": {
+                "boards": [
+                    {"boardNumber": 1, "name": "Starting Board", "rotation": 0, "glyph": "Tactician"},
+                    {"boardNumber": 2, "name": "Static Surge", "rotation": 270, "glyph": "Tactician"},
+                ],
+                "selectedTiles": ["startingboard_r1c11", "staticsurge_r1c11", "staticsurge_r11c11"],
+            },
+            "variants": [{"variantName": "Starter (P200)", "gear": {"Helm": "Crown of Lucion"}}],
+        }
+        title, profiles, items = d4builds.parse_d4builds_profile(doc, var_index=1, static_data=static_data)
+        self.assertEqual(title, "Ball Lightning Sorc (S16)")
+        self.assertEqual(len(profiles), 2)
+        self.assertFalse(profiles[0]["_default"])
+        self.assertTrue(profiles[1]["_default"])
+        self.assertEqual(profiles[0]["skillTree"]["steps"][0]["data"], {"2": 1, "3": 15})
+        sidebar = builds.build_sidebar_panel_data(profiles[0], items, english=False)
+        self.assertEqual(sidebar["left"][0], ("头盔", "分裂能量之威能", "头盔 · 黄宝石×2", "legendary"))
+        self.assertEqual(sidebar["left"][1], ("胸部", "无限法衣", "胸部 · 珀克 + 拉克", "unique"))
+        self.assertEqual(sidebar["talismans"][1], ("狂野奔雷之凌塔", "Set"))
+        self.assertEqual(sidebar["talismans"][2], ("三重道法之贝鲁", "Set"))
+        self.assertEqual(sidebar["talismans"][3], ("放逐领主的护身符", "Mythic"))
+        plan = builds.format_paragon_plan(profiles[0]["paragon"]["steps"][0]["data"], english=False)
+        self.assertTrue(any("静电奔涌 · 旋转3次" in line for line in plan))
+        self.assertTrue(any("静电奔涌 - 战术家" in line for line in plan))
+        self.assertTrue("screenBoard" in profiles[0]["paragon"]["steps"][0]["data"][1])
 
 
 if __name__ == "__main__":
