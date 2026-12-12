@@ -5,6 +5,19 @@ import cv2
 import numpy as np
 
 
+def unchanged_fraction(first, second):
+    """Return the fraction of textured 12x12 tiles that stayed pixel-aligned."""
+    diff = cv2.absdiff(first, second).astype(np.float32)
+    base = first.astype(np.float32)
+    detail = np.abs(base - cv2.GaussianBlur(base, (5, 5), 0))
+    tile_diff = cv2.resize(diff, (12, 12), interpolation=cv2.INTER_AREA)
+    tile_detail = cv2.resize(detail, (12, 12), interpolation=cv2.INTER_AREA)
+    textured = tile_detail > 2.0
+    if int(textured.sum()) < 8:
+        textured = np.ones_like(tile_diff, dtype=bool)
+    return float((tile_diff[textured] < 3.5).mean())
+
+
 class SkillTracking:
     """Keep a verified alignment through momentary icon occlusion."""
 
@@ -62,6 +75,8 @@ class SkillTracking:
                 if np.linalg.norm(movement) < 1.5:
                     return self.transform
                 return quality, scale, offset + movement
+            if unchanged_fraction(self.reference, current) >= .14:
+                return self.transform
             if now - self.last_match <= .8:
                 return self.transform
             self.transform = None

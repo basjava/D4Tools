@@ -55,9 +55,13 @@ def read_hud(frame):
         return []
     experience = experience_fill(bar)
     size = max(11, min(32, round(13 * scale)))
+    xp_size = max(10, min(26, round(10 * scale)))
     markers = []
-    for x, y, kind, value in ((404, 662, "life", life), (872, 662, "resource", resource),
-                              (646, 621, "experience", experience)):
+    for x, y, item_size, kind, value in (
+        (round(origin + 404 * scale), round(662 * scale), size, "life", life),
+        (round(origin + 872 * scale), round(662 * scale), size, "resource", resource),
+        (round(origin + 528 * scale), round(height - 82 * scale), xp_size, "experience", experience),
+    ):
         if value is not None:
-            markers.append((round(origin+x*scale), round(y*scale), size, (kind, value)))
+            markers.append((x, y, item_size, (kind, value)))
     return markers

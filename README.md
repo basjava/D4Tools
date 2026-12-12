@@ -1,5 +1,9 @@
 # D4Tools
 
+<p align="center">
+  <img src="assets/logo.png" width="180" alt="D4Tools Logo" />
+</p>
+
 简体中文 · [English](README.en.md)
 
 [![GitHub release](https://img.shields.io/github/v/release/basjava/D4Tools)](https://github.com/basjava/D4Tools/releases/latest)

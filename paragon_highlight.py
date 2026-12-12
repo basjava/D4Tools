@@ -4,6 +4,8 @@ from concurrent.futures import ThreadPoolExecutor
 import cv2
 import numpy as np
 
+from skill_highlight import unchanged_fraction
+
 
 class ParagonTracking:
     def __init__(self):
@@ -25,17 +27,26 @@ class ParagonTracking:
         if first is None:
             return False
         x, y, right, bottom = board_bounds(first.shape, sidebar)
-        diff = cv2.absdiff(first[y:bottom, x:right], second[y:bottom, x:right])
-        tiles = cv2.resize(diff.astype(np.float32), (8, 8), interpolation=cv2.INTER_AREA)
-        return float(np.percentile(tiles, 75)) < 2.6
+        return unchanged_fraction(first[y:bottom, x:right], second[y:bottom, x:right]) >= .72
+
+    @staticmethod
+    def still_aligned(first, second, sidebar):
+        if first is None:
+            return False
+        x, y, right, bottom = board_bounds(first.shape, sidebar)
+        return unchanged_fraction(first[y:bottom, x:right], second[y:bottom, x:right]) >= .14
 
     def update(self, image, boards, now, sidebar):
         if self.pending is not None and self.pending[0].done():
             future, generation, reference = self.pending
             self.pending = None
             marks = future.result()
-            if generation is self.generation and self.same_view(reference, image, sidebar):
-                self.image, self.markers = reference, marks
+            if generation is self.generation and (
+                self.same_view(reference, image, sidebar)
+                or (marks and self.still_aligned(reference, image, sidebar))
+            ):
+                if marks or not self.still_aligned(self.image, image, sidebar):
+                    self.image, self.markers = reference, marks
         displayed = self.markers
         changed = bool(self.markers and not self.same_view(self.image, image, sidebar))
         if changed:
@@ -48,6 +59,8 @@ class ParagonTracking:
                              for px, py, radius in self.markers
                              if x+radius < px+shift[0] < right-radius
                              and y+radius < py+shift[1] < bottom-radius]
+            elif self.still_aligned(self.image, image, sidebar):
+                changed = False
             else:
                 self.image, self.markers = None, []
                 displayed = []

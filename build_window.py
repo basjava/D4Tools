@@ -13,7 +13,7 @@ from aspects_data import (
     lookup_aspect,
     save_unlocked_aspects,
 )
-from builds import build_aspect_targets, fetch_build, gear_audit, gear_targets, steps
+from builds import build_aspect_targets, fetch_build, format_paragon_plan, gear_audit, gear_targets, steps
 
 SLOT_LABELS = {
     "head": ("头盔", "Helm"),
@@ -383,12 +383,13 @@ def create_build_panel(root, language, select_highlight, history_path,
         ranks = steps(profile, "skillTree")
         targets = ranks[skill.current()].get("data") if skill.current() >= 0 else None
         skill_targets = targets if highlight.get() and nodes and isinstance(targets, dict) else {}
-        boards = []
+        boards, board_plan = [], ()
         if highlight_paragon.get() and paragon.current() >= 0:
             board_data = steps(profile, "paragon")[paragon.current()].get("data")
             if isinstance(board_data, list):
                 boards = [b["screenBoard"] for b in board_data if isinstance(b, dict) and "screenBoard" in b]
-        select_highlight((nodes, skill_targets, boards) if skill_targets or boards else None)
+                board_plan = format_paragon_plan(board_data, english=english)
+        select_highlight((nodes, skill_targets, boards, board_plan) if skill_targets or boards or board_plan else None)
 
         entries, duplicates = gear_audit(profile, items)
         keys, nids, names = build_aspect_targets(profile, items)
@@ -480,6 +481,9 @@ def create_build_panel(root, language, select_highlight, history_path,
             if field == "skillTree" and isinstance(data, dict):
                 lines.append(", ".join(f"{node} × {rank}" for node, rank in data.items() if rank))
             elif field == "paragon" and isinstance(data, list):
+                plan_lines = format_paragon_plan(data, english=english)
+                if plan_lines:
+                    lines.extend(plan_lines)
                 for board in data:
                     if isinstance(board, dict):
                         nodes = board.get("nodes") or {}

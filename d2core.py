@@ -109,7 +109,7 @@ def fetch_d2core(url):
         except (OSError, KeyError, ValueError, TypeError):
             logging.warning("Could not load D2Core skill tree data for %s", version, exc_info=True)
     profiles, items = [], {}
-    board_layouts = {}
+    board_layouts, board_layouts_en = {}, {}
     if version:
         try:
             paragon = json.loads(read(
@@ -118,6 +118,13 @@ def fetch_d2core(url):
             board_layouts = paragon[build["char"]]["board"]
         except (OSError, KeyError, ValueError, TypeError):
             logging.warning("Could not load D2Core Paragon layout data", exc_info=True)
+        try:
+            paragon_en = json.loads(read(
+                f"https://cloudstorage.d2core.com/data/d4/{version}/paragon_enUS.json?env=prod"
+            ))
+            board_layouts_en = paragon_en[build["char"]]["board"]
+        except (OSError, KeyError, ValueError, TypeError):
+            logging.debug("Could not load D2Core English Paragon board names", exc_info=True)
     for index, variant in enumerate(build["variants"]):
         gear = {}
         for slot, item in (variant.get("gear") or {}).items():
@@ -133,10 +140,21 @@ def fetch_d2core(url):
                     "name": item.get("name"),
                     "tracked": is_tracked,
                 }
-        boards = [
-            {"id": board_id, "nodes": board.get("data") or [], "rotation": board.get("rotate")}
-            for board_id, board in (variant.get("paragon") or {}).items() if not board.get("deleted")
-        ]
+        boards = sorted(
+            (
+                {
+                    "id": board_id,
+                    "nodes": board.get("data") or [],
+                    "rotation": board.get("rotate"),
+                    "index": board.get("index"),
+                    "name_zh": (board_layouts.get(board_id) or {}).get("name") or board_id,
+                    "name_en": (board_layouts_en.get(board_id) or {}).get("name") or board_id,
+                }
+                for board_id, board in (variant.get("paragon") or {}).items()
+                if not board.get("deleted")
+            ),
+            key=lambda entry: (entry["index"] is None, entry["index"] or 0),
+        )
         for board in boards:
             layout = board_layouts.get(board["id"])
             if layout:

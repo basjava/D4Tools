@@ -8,15 +8,14 @@ import math
 import os
 from pathlib import Path
 import queue
+import sys
 import threading
 import time
 import tkinter as tk
-from tkinter import font as tkfont
 from tkinter import ttk
 import webbrowser
 
 import cv2
-import mss
 import numpy as np
 
 from aspects_data import load_unlocked_aspects
@@ -29,8 +28,9 @@ from skill_highlight import SkillTracking, skill_tab_active, target_markers
 from paragon_highlight import ParagonTracking, paragon_tab_active
 from settings import load_settings, save_settings
 from tracker import MapTracker
-from rune_window import LABELS as RUNE_LABELS, open_rune_window
 from translations import COPYRIGHT, REPOSITORY, TEXT
+from ui_icons import build_legend_icons
+from win_overlay import LayeredCanvas, ScreenCapture
 from world_data import REGION_SCALE
 
 VERSION = "0.5.0-preview.1"
@@ -52,7 +52,6 @@ def bind(library, name, result, *arguments):
 
 
 foreground = bind(USER32, "GetForegroundWindow", wt.HWND)
-get_ancestor = bind(USER32, "GetAncestor", wt.HWND, wt.HWND, wt.UINT)
 window_pid = bind(USER32, "GetWindowThreadProcessId", wt.DWORD, wt.HWND, ct.POINTER(wt.DWORD))
 client_rect = bind(USER32, "GetClientRect", wt.BOOL, wt.HWND, ct.POINTER(wt.RECT))
 client_screen = bind(USER32, "ClientToScreen", wt.BOOL, wt.HWND, ct.POINTER(wt.POINT))
@@ -60,13 +59,7 @@ open_process = bind(KERNEL32, "OpenProcess", wt.HANDLE, wt.DWORD, wt.BOOL, wt.DW
 close_handle = bind(KERNEL32, "CloseHandle", wt.BOOL, wt.HANDLE)
 process_path = bind(KERNEL32, "QueryFullProcessImageNameW", wt.BOOL, wt.HANDLE, wt.DWORD,
                     wt.LPWSTR, ct.POINTER(wt.DWORD))
-get_style = bind(USER32, "GetWindowLongW", wt.LONG, wt.HWND, ct.c_int)
-set_style = bind(USER32, "SetWindowLongW", wt.LONG, wt.HWND, ct.c_int, wt.LONG)
-set_pos = bind(USER32, "SetWindowPos", wt.BOOL, wt.HWND, wt.HWND,
-               ct.c_int, ct.c_int, ct.c_int, ct.c_int, wt.UINT)
-affinity = bind(USER32, "SetWindowDisplayAffinity", wt.BOOL, wt.HWND, wt.DWORD)
 set_dpi = bind(USER32, "SetProcessDpiAwarenessContext", wt.BOOL, wt.HANDLE)
-show_window = bind(USER32, "ShowWindow", wt.BOOL, wt.HWND, ct.c_int)
 begin_timer_period = bind(WINMM, "timeBeginPeriod", wt.UINT, wt.UINT)
 end_timer_period = bind(WINMM, "timeEndPeriod", wt.UINT, wt.UINT)
 
@@ -107,8 +100,8 @@ def world_marker_radius(locks):
 def timer_marker(width, height):
     x0, _y0, x1, y1 = minimap_bounds(width, height)
     scale = height / 720
-    size = max(10, min(26, round(10.5 * scale)))
-    return x0, y1 + round(22 * scale), size, ("timers", x1 - x0)
+    size = max(8, min(22, round(8.5 * scale)))
+    return x0, y1 + max(1, round(2 * scale)), size, ("timers", x1 - x0)
 
 
 def work(publish, stopping, selected_build, map_enabled, hud_enabled, timers_enabled):
@@ -128,7 +121,7 @@ def work(publish, stopping, selected_build, map_enabled, hud_enabled, timers_ena
     paragon_layout = None
     tracking_maps = False
     with (closing(skill_tracking), closing(MinimapTracker(maps)) as minimap,
-          closing(ParagonTracking()) as paragon_tracking, mss.MSS() as capture):
+          closing(ParagonTracking()) as paragon_tracking, ScreenCapture() as capture):
         while not stopping.is_set():
             started = time.monotonic()
             window = foreground()
@@ -153,7 +146,7 @@ def work(publish, stopping, selected_build, map_enabled, hud_enabled, timers_ena
                 tracking_maps = enabled
             build = selected_build()
             if not enabled and not build and not hud_enabled.is_set() and not timers_enabled.is_set():
-                publish(None, None, [], "worms_disabled")
+                publish(None, None, [], "worms_disabled", count)
                 stopping.wait(.15)
                 continue
             if not bounds:
@@ -161,29 +154,47 @@ def work(publish, stopping, selected_build, map_enabled, hud_enabled, timers_ena
                 stopping.wait(.15)
                 continue
             left, top, width, height = bounds
-            shot = capture.grab(dict(left=left, top=top, width=width, height=height))
-            pixels = np.asarray(shot)
+            pixels = capture.grab(left, top, width, height)
+            if pixels is None:
+                stopping.wait(.15)
+                continue
             full = cv2.cvtColor(pixels, cv2.COLOR_BGRA2GRAY)
             if build is not last_build:
                 skill_tracking.reset()
                 last_skill_tab = float("-inf")
                 paragon_tracking.reset()
                 last_build = build
-            nodes, ranks, boards = build if build else ((), {}, ())
-            paragon_side = bool(boards and paragon_tab_active(pixels, sidebar=True))
-            paragon_open = paragon_side or bool(boards and paragon_tab_active(pixels))
+            nodes, ranks, boards, *extra = build if build else ((), {}, (), ())
+            board_plan = extra[0] if extra else ()
+            paragon_side = bool((boards or board_plan) and paragon_tab_active(pixels, sidebar=True))
+            paragon_open = paragon_side or bool((boards or board_plan) and paragon_tab_active(pixels))
             if paragon_open:
                 if paragon_layout != paragon_side:
                     skill_tracking.reset()
                     last_skill_tab = float("-inf")
                     paragon_tracking.reset()
                 paragon_layout = paragon_side
-                board_view = cv2.resize(full, (640, round(height / width * 640)),
-                                        interpolation=cv2.INTER_AREA)
-                sx, sy = width / board_view.shape[1], height / board_view.shape[0]
-                markers = [(x*sx, y*sy, radius*min(sx, sy), "paragon")
-                           for x, y, radius in paragon_tracking.update(board_view, boards, started, paragon_side)]
-                publish(window, bounds, markers, "paragon_targets", len(markers))
+                if boards:
+                    board_view = cv2.resize(full, (640, round(height / width * 640)),
+                                            interpolation=cv2.INTER_AREA)
+                    sx, sy = width / board_view.shape[1], height / board_view.shape[0]
+                    markers = [(x*sx, y*sy, radius*min(sx, sy), "paragon")
+                               for x, y, radius in paragon_tracking.update(board_view, boards, started, paragon_side)]
+                else:
+                    markers = []
+                node_count = len(markers)
+                if board_plan:
+                    scale = height / 720
+                    if paragon_side:
+                        px = round(width * .985)
+                        py = round(height * .222)
+                        psize = max(10, min(26, round(10.5 * scale)))
+                    else:
+                        px = round(width * .988)
+                        py = round(height * .098)
+                        psize = max(11, min(30, round(11.5 * scale)))
+                    markers.append((px, py, psize, ("paragon_plan", tuple(board_plan))))
+                publish(window, bounds, markers, "paragon_targets", node_count)
                 stopping.wait(max(0, FRAME_INTERVAL - (time.monotonic() - started)))
                 continue
             if paragon_layout is not None:
@@ -215,7 +226,7 @@ def work(publish, stopping, selected_build, map_enabled, hud_enabled, timers_ena
                 markers = list(hud_marks) if hud_enabled.is_set() else []
                 if timers_enabled.is_set() and hud_marks:
                     markers.append(timer_marker(width, height))
-                publish(window, bounds, markers, "worms_disabled")
+                publish(window, bounds, markers, "worms_disabled", count)
                 stopping.wait(max(0, FRAME_INTERVAL - (time.monotonic() - started)))
                 continue
             gray = full
@@ -268,38 +279,16 @@ def work(publish, stopping, selected_build, map_enabled, hud_enabled, timers_ena
 
 
 class Overlay:
-    KEY = "#000001"
-
-    def __init__(self, root):
-        self.window = tk.Toplevel(root, bg=self.KEY)
-        self.window.withdraw()
-        self.window.overrideredirect(True)
-        self.window.attributes("-transparentcolor", self.KEY)
-        self.canvas = tk.Canvas(self.window, bg=self.KEY, bd=0, highlightthickness=0)
-        self.canvas.pack(fill="both", expand=True)
-        self.window.update_idletasks()
-        self.handle = get_ancestor(self.window.winfo_id(), 2)
-        # WS_EX_TRANSPARENT, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW.
-        set_style(self.handle, -20, get_style(self.handle, -20) | 0x080800A0)
+    def __init__(self, _root=None):
+        self.surface = LayeredCanvas()
         self.bounds = None
         self.visible = False
-        self._timer_fonts = {}
+        self._has_content = False
 
-    def _timer_font(self, size):
-        font = self._timer_fonts.get(size)
-        if font is None:
-            font = tkfont.Font(self.window, family="Segoe UI", size=-size, weight="bold")
-            self._timer_fonts[size] = font
-        return font
+    def close(self):
+        self.surface.close()
 
     def _draw_timers(self, x, y, size, max_width, entries):
-        font_obj = self._timer_font(size)
-        font_spec = ("Segoe UI", -size, "bold")
-        pad_x = max(5, round(size * .45))
-        pad_y = max(2, round(size * .22))
-        gap_x = max(5, round(size * .45))
-        gap_y = max(3, round(size * .25))
-        line_height = size + 2 * pad_y + 4
         colors = {
             ("helltide", "active"): "#ff846b",
             ("helltide", "urgent"): "#ffb86c",
@@ -311,76 +300,80 @@ class Overlay:
             ("legion", "urgent"): "#7be3ff",
             ("legion", "normal"): "#c5d8e8",
         }
-        cursor_x, cursor_y = x, y
+        # Shrink font slightly if needed so all badges stay on one tight row above the difficulty icon.
+        fit_size = size
+        while fit_size > 7:
+            pad_x = max(3, round(fit_size * .35))
+            gap_x = max(3, round(fit_size * .35))
+            widths = [self.surface.measure_text(text, fit_size)[0] + 2 * pad_x for _k, text, _s in entries]
+            total_w = sum(widths) + gap_x * max(0, len(widths) - 1)
+            if total_w <= max_width:
+                break
+            fit_size -= 1
+        pad_x = max(3, round(fit_size * .35))
+        pad_y = max(1, round(fit_size * .14))
+        gap_x = max(3, round(fit_size * .35))
+        line_height = fit_size + 2 * pad_y + 2
+        cursor_x = x
         for kind, text, state in entries:
-            badge_w = font_obj.measure(text) + 2 * pad_x
-            if cursor_x > x and cursor_x - x + badge_w > max_width:
-                cursor_x = x
-                cursor_y += line_height + gap_y
+            text_w, _ = self.surface.measure_text(text, fit_size)
+            badge_w = text_w + 2 * pad_x
             color = "#8f857c" if state == "muted" else colors.get((kind, state), "#e8d8be")
             outline = "#7d5533" if state in {"active", "urgent"} else "#4c3e32"
-            self.canvas.create_rectangle(
-                cursor_x, cursor_y, cursor_x + badge_w, cursor_y + line_height,
-                fill="#141010", outline=outline, width=1, tags="worm",
+            self.surface.draw_rect(
+                cursor_x, y, cursor_x + badge_w, y + line_height,
+                fill="#141010", outline=outline, width=1,
             )
-            tx, ty = cursor_x + pad_x, cursor_y + pad_y + 1
-            self.canvas.create_text(tx + 1, ty + 1, anchor="nw", text=text,
-                                    fill="#0f0b0a", font=font_spec, tags="worm")
-            self.canvas.create_text(tx, ty, anchor="nw", text=text,
-                                    fill=color, font=font_spec, tags="worm")
+            tx, ty = cursor_x + pad_x, y + pad_y + 1
+            self.surface.draw_text(tx + 1, ty + 1, text, "#0f0b0a", fit_size, anchor="nw")
+            self.surface.draw_text(tx, ty, text, color, fit_size, anchor="nw")
             cursor_x += badge_w + gap_x
 
     def _draw_map_marker(self, x, y, radius, kind):
         if kind == "chest_mystery":
             pts = (x, y - radius, x + radius, y, x, y + radius, x - radius, y)
-            self.canvas.create_polygon(pts, fill="", outline="#332005", width=4, tags="worm")
-            self.canvas.create_polygon(pts, fill="", outline="#ffd24d", width=2, tags="worm")
-            self.canvas.create_oval(x - 2, y - 2, x + 2, y + 2, fill="#fff7cc", outline="", tags="worm")
+            self.surface.draw_polygon(pts, outline="#332005", width=4)
+            self.surface.draw_polygon(pts, outline="#ffd24d", width=2)
+            self.surface.draw_oval(x - 2, y - 2, x + 2, y + 2, fill="#fff7cc")
             return
         if kind == "chest_steel":
             r = radius * .85
-            self.canvas.create_rectangle(x - r, y - r, x + r, y + r, outline="#2b1203", width=4, tags="worm")
-            self.canvas.create_rectangle(x - r, y - r, x + r, y + r, outline="#ff8c38", width=2, tags="worm")
-            self.canvas.create_oval(x - 2, y - 2, x + 2, y + 2, fill="#ffe0c2", outline="", tags="worm")
+            self.surface.draw_rect(x - r, y - r, x + r, y + r, outline="#2b1203", width=4)
+            self.surface.draw_rect(x - r, y - r, x + r, y + r, outline="#ff8c38", width=2)
+            self.surface.draw_oval(x - 2, y - 2, x + 2, y + 2, fill="#ffe0c2")
             return
         if kind == "helltide_event":
             r = radius * .95
             pts = (x, y - radius, x + r, y + radius * .8, x - r, y + radius * .8)
-            self.canvas.create_polygon(pts, fill="", outline="#072430", width=4, tags="worm")
-            self.canvas.create_polygon(pts, fill="", outline="#54d6ff", width=2, tags="worm")
+            self.surface.draw_polygon(pts, outline="#072430", width=4)
+            self.surface.draw_polygon(pts, outline="#54d6ff", width=2)
             return
         if kind == "ritual":
             pts = (x, y - radius, x + radius, y, x, y + radius, x - radius, y)
-            self.canvas.create_polygon(pts, fill="", outline="#2e060a", width=4, tags="worm")
-            self.canvas.create_polygon(pts, fill="", outline="#ff4d5a", width=2, tags="worm")
+            self.surface.draw_polygon(pts, outline="#2e060a", width=4)
+            self.surface.draw_polygon(pts, outline="#ff4d5a", width=2)
             dot = max(2, round(radius * .28))
-            self.canvas.create_oval(x - dot, y - dot, x + dot, y + dot, fill="#ffd6d9", outline="", tags="worm")
+            self.surface.draw_oval(x - dot, y - dot, x + dot, y + dot, fill="#ffd6d9")
             return
         if kind == "world_event":
             inner = max(2, radius - 1)
-            self.canvas.create_oval(x - radius, y - radius, x + radius, y + radius,
-                                    outline="#102330", width=4, tags="worm")
-            self.canvas.create_oval(x - inner, y - inner, x + inner, y + inner,
-                                    outline="#7cb8ff", width=2, tags="worm")
+            self.surface.draw_oval(x - radius, y - radius, x + radius, y + radius, outline="#102330", width=4)
+            self.surface.draw_oval(x - inner, y - inner, x + inner, y + inner, outline="#7cb8ff", width=2)
             return
         if kind == "cellar":
             r = radius * .78
-            self.canvas.create_rectangle(x - r, y - r, x + r, y + r, outline="#0b261d", width=4, tags="worm")
-            self.canvas.create_rectangle(x - r, y - r, x + r, y + r, outline="#5ce0a8", width=2, tags="worm")
+            self.surface.draw_rect(x - r, y - r, x + r, y + r, outline="#0b261d", width=4)
+            self.surface.draw_rect(x - r, y - r, x + r, y + r, outline="#5ce0a8", width=2)
             return
         inner = radius - 1
-        self.canvas.create_oval(x - radius, y - radius, x + radius, y + radius,
-                                outline="#220b26", width=4, tags="worm")
-        self.canvas.create_oval(x - inner, y - inner, x + inner, y + inner,
-                                outline="#ef76ff", width=2, tags="worm")
-        self.canvas.create_oval(x - 2, y - 2, x + 2, y + 2, fill="#fff4ff", outline="", tags="worm")
+        self.surface.draw_oval(x - radius, y - radius, x + radius, y + radius, outline="#220b26", width=4)
+        self.surface.draw_oval(x - inner, y - inner, x + inner, y + inner, outline="#ef76ff", width=2)
+        self.surface.draw_oval(x - 2, y - 2, x + 2, y + 2, fill="#fff4ff")
 
     def _draw_dungeon_aspect(self, x, y, size, label, highlighted):
-        font_obj = self._timer_font(size)
-        font_spec = ("Segoe UI", -size, "bold")
         pad_x = max(4, round(size * .35))
         pad_y = max(2, round(size * .18))
-        text_w = font_obj.measure(label)
+        text_w, _ = self.surface.measure_text(label, size)
         box_w = text_w + 2 * pad_x
         box_h = size + 2 * pad_y + 3
         top_y = y + max(8, round(size * .9))
@@ -389,54 +382,84 @@ class Overlay:
             fill, outline, width, fg = "#172613", "#76e86b", 2, "#a3ff94"
         else:
             fill, outline, width, fg = "#141110", "#4b4238", 1, "#d8cfc4"
-        self.canvas.create_rectangle(
-            left_x, top_y, left_x + box_w, top_y + box_h,
-            fill=fill, outline=outline, width=width, tags="worm",
-        )
-        self.canvas.create_text(
-            x + 1, top_y + pad_y + 2, anchor="n", text=label,
-            fill="#0d0a09", font=font_spec, tags="worm",
-        )
-        self.canvas.create_text(
-            x, top_y + pad_y + 1, anchor="n", text=label,
-            fill=fg, font=font_spec, tags="worm",
-        )
+        self.surface.draw_rect(left_x, top_y, left_x + box_w, top_y + box_h, fill=fill, outline=outline, width=width)
+        self.surface.draw_text(x + 1, top_y + pad_y + 2, label, "#0d0a09", size, anchor="n")
+        self.surface.draw_text(x, top_y + pad_y + 1, label, fg, size, anchor="n")
 
     def _draw_conflict_banner(self, x, y, size, text):
-        font_obj = self._timer_font(size)
-        font_spec = ("Segoe UI", -size, "bold")
         pad_x = max(6, round(size * .5))
         pad_y = max(3, round(size * .25))
-        box_w = font_obj.measure(text) + 2 * pad_x
+        text_w, _ = self.surface.measure_text(text, size)
+        box_w = text_w + 2 * pad_x
         box_h = size + 2 * pad_y + 4
-        self.canvas.create_rectangle(
-            x, y, x + box_w, y + box_h,
-            fill="#2b0e10", outline="#ff5c5c", width=2, tags="worm",
-        )
-        self.canvas.create_text(
-            x + pad_x + 1, y + pad_y + 2, anchor="nw", text=text,
-            fill="#120607", font=font_spec, tags="worm",
-        )
-        self.canvas.create_text(
-            x + pad_x, y + pad_y + 1, anchor="nw", text=text,
-            fill="#ff9e9e", font=font_spec, tags="worm",
-        )
+        self.surface.draw_rect(x, y, x + box_w, y + box_h, fill="#2b0e10", outline="#ff5c5c", width=2)
+        self.surface.draw_text(x + pad_x + 1, y + pad_y + 2, text, "#120607", size, anchor="nw")
+        self.surface.draw_text(x + pad_x, y + pad_y + 1, text, "#ff9e9e", size, anchor="nw")
+
+    def _draw_paragon_plan(self, x_right, y_top, size, lines):
+        pad_x = max(8, round(size * .7))
+        pad_y = max(6, round(size * .5))
+        row_gap = max(4, round(size * .35))
+        max_w = max(self.surface.measure_text(line, size)[0] for line in lines)
+        line_h = round(size * 1.25)
+        box_w = pad_x * 2 + max_w
+        box_h = pad_y * 2 + len(lines) * line_h + max(0, len(lines) - 1) * row_gap
+        left = x_right - box_w
+        self.surface.draw_rect(left, y_top, x_right, y_top + box_h, fill="#D8141010", outline="#7d5533", width=1)
+        tx = left + pad_x
+        for idx, line in enumerate(lines):
+            ty = y_top + pad_y + idx * (line_h + row_gap)
+            self.surface.draw_text(tx + 1, ty + 1, line, "#0f0b0a", size, anchor="nw")
+            self.surface.draw_text(tx, ty, line, "#ffb347", size, anchor="nw")
+
+    def _draw_world_legend(self, x, y, size, entries):
+        pad_x = max(8, round(size * .68))
+        pad_y = max(6, round(size * .50))
+        row_gap = max(4, round(size * .36))
+        icon_r = max(5.0, size * .46)
+        icon_col_w = round(icon_r * 2 + max(7, size * .55))
+        row_h = max(round(size * 1.25), round(icon_r * 2 + 3))
+        max_label_w = max(self.surface.measure_text(label, size)[0] for _kind, label in entries)
+        box_w = pad_x * 2 + icon_col_w + max_label_w
+        box_h = pad_y * 2 + len(entries) * row_h + max(0, len(entries) - 1) * row_gap
+        self.surface.draw_rect(x, y, x + box_w, y + box_h, fill="#D8141010", outline="#6E5A46", width=1)
+        for idx, (kind, label) in enumerate(entries):
+            cy = y + pad_y + idx * (row_h + row_gap) + row_h * 0.5
+            cx = x + pad_x + icon_r
+            if kind in {"dungeon", "dungeon_build"}:
+                bw, bh = icon_r * 2.1, icon_r * 1.35
+                if kind == "dungeon_build":
+                    fill, outline, bar = "#172613", "#76e86b", "#a3ff94"
+                else:
+                    fill, outline, bar = "#141110", "#4b4238", "#d8cfc4"
+                self.surface.draw_rect(cx - bw * .5, cy - bh * .5, cx + bw * .5, cy + bh * .5,
+                                       fill=fill, outline=outline, width=1.5)
+                self.surface.draw_rect(cx - bw * .3, cy - bh * .14, cx + bw * .3, cy + bh * .14, fill=bar)
+            else:
+                self._draw_map_marker(cx, cy, icon_r, kind)
+            tx = x + pad_x + icon_col_w
+            self.surface.draw_text(tx + 1, cy + 1, label, "#0f0b0a", size, anchor="w")
+            self.surface.draw_text(tx, cy, label, "#efe7dc", size, anchor="w")
 
     def render(self, bounds, markers):
-        if not bounds or not markers:
+        if not bounds:
             if self.visible:
-                show_window(self.handle, 0)
+                self.surface.hide()
                 self.visible = False
+            self._has_content = False
+            self.bounds = None
             return
-        if bounds != self.bounds or not self.visible:
-            if not self.window.winfo_ismapped():
-                self.window.deiconify()
-            set_pos(self.handle, -1, *bounds, 0x0010 | 0x0040)
-            if not affinity(self.handle, 0x11):
-                logging.debug("Windows screen capture exclusion unavailable")
+        self.surface.ensure_surface(bounds[2], bounds[3])
+        if not markers:
+            if self.visible and (self._has_content or bounds != self.bounds):
+                self.surface.clear()
+                self.surface.present(*bounds)
+                if bounds != self.bounds:
+                    self.surface.ensure_topmost()
+            self._has_content = False
             self.bounds = bounds
-            self.visible = True
-        self.canvas.delete("worm")
+            return
+        self.surface.clear()
         for x, y, radius, *rank in markers:
             if rank:
                 if isinstance(rank[0], tuple):
@@ -449,43 +472,77 @@ class Overlay:
                     if rank[0][0] == "conflict":
                         self._draw_conflict_banner(x, y, radius, rank[0][1])
                         continue
+                    if rank[0][0] == "legend":
+                        entries = rank[0][1]
+                        if entries:
+                            self._draw_world_legend(x, y, radius, entries)
+                        continue
+                    if rank[0][0] == "paragon_plan":
+                        lines = rank[0][1]
+                        if lines:
+                            self._draw_paragon_plan(x, y, radius, lines)
+                        continue
                     if rank[0][0] == "timers":
                         _, max_width, entries = rank[0]
                         if entries:
                             self._draw_timers(x, y, radius, max_width, entries)
                         continue
                     kind, value = rank[0]
-                    color = {"life": "#ffb0aa", "resource": "#d2eaff", "experience": "#ffe3a3"}[kind]
                     if kind == "experience":
-                        length = radius * 5
-                        bar_y = y - radius - 4
-                        self.canvas.create_rectangle(x-length, bar_y-3, x+length, bar_y+3,
-                                                     fill="#251d1b", outline="#8e7862", tags="worm")
-                        if value:
-                            self.canvas.create_rectangle(x-length+1, bar_y-2,
-                                                         x-length+1+(2*length-2)*value/100, bar_y+2,
-                                                         fill="#eac079", outline="", tags="worm")
-                    text = f"≈{value}%" if kind != "experience" else f"XP ≈{value}%"
-                    font = ("Segoe UI", -radius, "bold")
-                    self.canvas.create_text(x+1, y+2, text=text, fill="#151013", font=font, tags="worm")
-                    self.canvas.create_text(x, y, text=text, fill=color, font=font, tags="worm")
+                        text = f"{value} %"
+                        self.surface.draw_text(x + 1, y + 1, text, "#0d0a09", radius, anchor="w")
+                        self.surface.draw_text(x, y, text, "#f0ede6", radius, anchor="w")
+                        continue
+                    color = {"life": "#ffb0aa", "resource": "#d2eaff"}[kind]
+                    text = f"{value}%"
+                    self.surface.draw_text(x + 1, y + 2, text, "#151013", radius)
+                    self.surface.draw_text(x, y, text, color, radius)
                     continue
                 if rank[0] == "paragon":
-                    self.canvas.create_rectangle(x-radius, y-radius, x+radius, y+radius,
-                                                 outline="#65e5ff", width=3, tags="worm")
+                    self.surface.draw_rect(x - radius, y - radius, x + radius, y + radius, outline="#65e5ff", width=3)
                     continue
-                self.canvas.create_rectangle(x-radius, y-radius, x+radius, y+radius,
-                                             outline="#ffca65", width=3, tags="worm")
-                self.canvas.create_text(x+radius+5, y-radius, anchor="w",
-                                        text=str(rank[0]), fill="#ffca65",
-                                        font=("Segoe UI", 12, "bold"), tags="worm")
+                self.surface.draw_rect(x - radius, y - radius, x + radius, y + radius, outline="#ffca65", width=3)
+                self.surface.draw_text(x + radius + 5, y - radius, str(rank[0]), "#ffca65", 16, anchor="w")
                 continue
             inner = radius - 1
-            self.canvas.create_oval(x-radius, y-radius, x+radius, y+radius,
-                                    outline="#220b26", width=4, tags="worm")
-            self.canvas.create_oval(x-inner, y-inner, x+inner, y+inner,
-                                    outline="#ef76ff", width=2, tags="worm")
-            self.canvas.create_oval(x-2, y-2, x+2, y+2, fill="#fff4ff", outline="", tags="worm")
+            self.surface.draw_oval(x - radius, y - radius, x + radius, y + radius, outline="#220b26", width=4)
+            self.surface.draw_oval(x - inner, y - inner, x + inner, y + inner, outline="#ef76ff", width=2)
+            self.surface.draw_oval(x - 2, y - 2, x + 2, y + 2, fill="#fff4ff")
+        self.surface.present(*bounds)
+        if not self.visible:
+            self.surface.show()
+            self.visible = True
+        elif bounds != self.bounds:
+            self.surface.ensure_topmost()
+        self.bounds = bounds
+        self._has_content = True
+
+
+def asset_path(name):
+    """Return the path to a bundled asset file."""
+    base = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
+    return base / "assets" / name
+
+
+def apply_window_icon(root):
+    """Set the application window icon and return the UI logo image if available."""
+    ico = asset_path("logo.ico")
+    if ico.is_file():
+        try:
+            root.iconbitmap(str(ico))
+        except tk.TclError:
+            logging.warning("Could not apply window iconbitmap", exc_info=True)
+    ui_png = asset_path("logo-ui.png")
+    if not ui_png.is_file():
+        return None
+    try:
+        photo = tk.PhotoImage(master=root, file=str(ui_png))
+        root.iconphoto(True, photo)
+        root._icon_photo = photo
+        return photo
+    except tk.TclError:
+        logging.warning("Could not apply window iconphoto", exc_info=True)
+        return None
 
 
 def main():
@@ -517,6 +574,10 @@ def main():
 
     set_dpi(-4)
     root = tk.Tk()
+    apply_window_icon(root)
+    dpi_scale = max(1.0, root.winfo_fpixels("1i") / 96.0)
+    legend_icons = build_legend_icons(root, size=max(22, round(20 * dpi_scale)))
+    root._legend_icons = legend_icons
     settings_path = CACHE / "settings.json"
     prefs = load_settings(settings_path)
     preference = CACHE / "language.txt"
@@ -538,12 +599,8 @@ def main():
     language_label.pack(side="left", padx=(0, 8))
     selector = ttk.Combobox(row, textvariable=language, values=tuple(TEXT), state="readonly", width=12)
     selector.pack(side="left")
-    status = tk.StringVar()
-    tk.Label(main_panel, textvariable=status, width=52, wraplength=380, padx=14, pady=14).pack()
-    hint = tk.Label(footer, wraplength=380, padx=14, justify="center")
-    hint.pack()
     free = ttk.Label(footer)
-    free.pack(pady=(6, 0))
+    free.pack(pady=(2, 0))
     version_label = ttk.Label(footer)
     version_label.pack()
     ttk.Label(footer, text=COPYRIGHT).pack()
@@ -581,9 +638,11 @@ def main():
         prefs["timer_legion"] = bool(timer_legion.get())
         save_settings(settings_path, prefs)
 
-    features = ttk.LabelFrame(main_panel, padding=8)
+    col_gap = round(24 * dpi_scale)
+    features = ttk.LabelFrame(main_panel, padding=(10, 8))
     features.pack(fill="x", padx=14, pady=(12, 0))
-    features.columnconfigure((0, 1), weight=1, uniform="feature")
+    features.columnconfigure((0, 2), weight=1, uniform="feature")
+    features.columnconfigure(1, minsize=col_gap)
     map_enabled = threading.Event()
     worms_checked = tk.BooleanVar(value=bool(prefs.get("worms_enabled", True)))
     chest_mystery_checked = tk.BooleanVar(value=bool(prefs.get("chest_mystery_enabled", True)))
@@ -617,8 +676,28 @@ def main():
         persist_settings()
 
     sync_map_enabled()
-    worms = ttk.Checkbutton(features, variable=worms_checked, command=toggle_map_layer)
-    worms.grid(row=0, column=0, sticky="w", padx=6, pady=4)
+
+    def make_icon_checkbutton(parent, variable, command, icon_key=None):
+        cell = ttk.Frame(parent)
+        check = ttk.Checkbutton(cell, variable=variable, command=command)
+        check.pack(side="left")
+        icon = legend_icons.get(icon_key) if icon_key else None
+        if icon is not None:
+            badge = ttk.Label(cell, image=icon, cursor="hand2")
+            badge.pack(side="left", padx=(4, 0))
+            badge.bind("<Button-1>", lambda _e, target=check: target.invoke())
+        return cell, check
+
+    feature_entries = []
+
+    def register_feature(cell_widget, text_widget, text_builder, sticky="nw"):
+        idx = len(feature_entries)
+        cell_widget.grid(row=idx // 2, column=2 if idx % 2 else 0, sticky=sticky, padx=6, pady=4)
+        feature_entries.append((idx + 1, text_widget, text_builder))
+
+    worms_cell, worms = make_icon_checkbutton(features, worms_checked, toggle_map_layer, "worm")
+    register_feature(worms_cell, worms, lambda strings: strings["worms"])
+
     hud_enabled = threading.Event()
     hud_checked = tk.BooleanVar(value=bool(prefs.get("hud_enabled", True)))
     if hud_checked.get():
@@ -631,8 +710,8 @@ def main():
             hud_enabled.clear()
         persist_settings()
 
-    hud_toggle = ttk.Checkbutton(features, variable=hud_checked, command=toggle_hud)
-    hud_toggle.grid(row=1, column=0, sticky="w", padx=6, pady=4)
+    hud_cell, hud_toggle = make_icon_checkbutton(features, hud_checked, toggle_hud, "hud")
+
     timers_enabled = threading.Event()
     timers_checked = tk.BooleanVar(value=bool(prefs.get("timers_enabled", True)))
     if timers_checked.get():
@@ -645,19 +724,14 @@ def main():
             timers_enabled.clear()
         persist_settings()
 
-    timers_toggle = ttk.Checkbutton(features, variable=timers_checked, command=toggle_timers)
-    timers_toggle.grid(row=2, column=0, sticky="w", padx=6, pady=4)
-    timer_filters = ttk.Frame(features)
-    timer_filters.grid(row=2, column=1, sticky="w", padx=6, pady=4)
+    timers_cell, timers_toggle = make_icon_checkbutton(features, timers_checked, toggle_timers, "timers")
     timer_helltide = tk.BooleanVar(value=bool(prefs.get("timer_helltide", True)))
     timer_boss = tk.BooleanVar(value=bool(prefs.get("timer_boss", True)))
     timer_legion = tk.BooleanVar(value=bool(prefs.get("timer_legion", True)))
-    timer_ht_check = ttk.Checkbutton(timer_filters, variable=timer_helltide, command=persist_settings)
-    timer_ht_check.pack(side="left")
-    timer_boss_check = ttk.Checkbutton(timer_filters, variable=timer_boss, command=persist_settings)
-    timer_boss_check.pack(side="left", padx=(4, 0))
-    timer_legion_check = ttk.Checkbutton(timer_filters, variable=timer_legion, command=persist_settings)
-    timer_legion_check.pack(side="left", padx=(4, 0))
+    timer_ht_cell, timer_ht_check = make_icon_checkbutton(features, timer_helltide, persist_settings, "timer_helltide")
+    timer_boss_cell, timer_boss_check = make_icon_checkbutton(features, timer_boss, persist_settings, "timer_boss")
+    timer_legion_cell, timer_legion_check = make_icon_checkbutton(features, timer_legion, persist_settings, "timer_legion")
+
     build_panel = create_build_panel(
         root, language, select_build, CACHE / "build-history.json",
         unlocked_path=unlocked_path, on_build_aspects=select_build_aspects,
@@ -673,43 +747,44 @@ def main():
         refresh_language()
         root.geometry("")
 
-    build_button = ttk.Button(features, command=toggle_build_panel)
-    build_button.grid(row=0, column=1, sticky="ew", padx=6, pady=4)
-    rune_window = None
+    build_button = ttk.Button(
+        features,
+        image=legend_icons.get("builds", ""),
+        compound="right",
+        padding=(12, 3),
+        command=toggle_build_panel,
+    )
 
-    def show_runes():
-        nonlocal rune_window
-        if rune_window is None or not rune_window.winfo_exists():
-            rune_window = open_rune_window(root, language, CACHE / "watched-runes.json")
-        else:
-            rune_window.deiconify()
-            rune_window.lift()
-            rune_window.focus_set()
+    # Register features in strict 2-column incremental numbering order (1, 2 / 3, 4 / 5, 6 / 7, ...).
+    register_feature(build_button, build_button, lambda strings: strings["builds_close" if build_panel.winfo_manager() else "builds"])
+    register_feature(hud_cell, hud_toggle, lambda strings: strings["hud"])
+    register_feature(timers_cell, timers_toggle, lambda strings: strings["timers"])
+    register_feature(timer_ht_cell, timer_ht_check, lambda strings: strings["timer_helltide"])
+    register_feature(timer_boss_cell, timer_boss_check, lambda strings: strings["timer_boss"])
+    register_feature(timer_legion_cell, timer_legion_check, lambda strings: strings["timer_legion"])
 
-    rune_button = ttk.Button(features, command=show_runes)
-    rune_button.grid(row=1, column=1, sticky="ew", padx=6, pady=4)
-    helltide_layers = ttk.Frame(features)
-    helltide_layers.grid(row=3, column=0, columnspan=2, sticky="ew", padx=6, pady=(4, 2))
-    chest_mystery_toggle = ttk.Checkbutton(helltide_layers, variable=chest_mystery_checked, command=toggle_map_layer)
-    chest_mystery_toggle.grid(row=0, column=0, sticky="w", padx=(0, 8))
-    chest_steel_toggle = ttk.Checkbutton(helltide_layers, variable=chest_steel_checked, command=toggle_map_layer)
-    chest_steel_toggle.grid(row=0, column=1, sticky="w", padx=(0, 8))
-    events_toggle = ttk.Checkbutton(helltide_layers, variable=events_checked, command=toggle_map_layer)
-    events_toggle.grid(row=0, column=2, sticky="w", padx=(0, 8))
-    rituals_toggle = ttk.Checkbutton(helltide_layers, variable=rituals_checked, command=toggle_map_layer)
-    rituals_toggle.grid(row=1, column=0, sticky="w", padx=(0, 8), pady=(2, 0))
-    active_zone_toggle = ttk.Checkbutton(helltide_layers, variable=active_zone_checked, command=persist_settings)
-    active_zone_toggle.grid(row=1, column=1, columnspan=2, sticky="w", pady=(2, 0))
-    world_events_toggle = ttk.Checkbutton(helltide_layers, variable=world_events_checked, command=toggle_map_layer)
-    world_events_toggle.grid(row=2, column=0, sticky="w", padx=(0, 8), pady=(2, 0))
-    cellars_toggle = ttk.Checkbutton(helltide_layers, variable=cellars_checked, command=toggle_map_layer)
-    cellars_toggle.grid(row=2, column=1, sticky="w", padx=(0, 8), pady=(2, 0))
-    dungeon_aspects_toggle = ttk.Checkbutton(helltide_layers, variable=dungeon_aspects_checked, command=toggle_map_layer)
-    dungeon_aspects_toggle.grid(row=3, column=0, sticky="w", padx=(0, 8), pady=(2, 0))
-    only_build_aspects_toggle = ttk.Checkbutton(helltide_layers, variable=only_build_aspects_checked, command=persist_settings)
-    only_build_aspects_toggle.grid(row=3, column=1, sticky="w", padx=(0, 8), pady=(2, 0))
-    hide_unlocked_toggle = ttk.Checkbutton(helltide_layers, variable=hide_unlocked_checked, command=persist_settings)
-    hide_unlocked_toggle.grid(row=3, column=2, sticky="w", pady=(2, 0))
+    layers_frame = ttk.LabelFrame(main_panel, padding=(10, 8))
+    layers_frame.pack(fill="x", padx=14, pady=(8, 0))
+    layers_frame.columnconfigure((0, 2), weight=1, uniform="layer")
+    layers_frame.columnconfigure(1, minsize=col_gap)
+
+    layer_specs = (
+        (chest_mystery_checked, "chest_mystery", toggle_map_layer, "chest_mystery"),
+        (chest_steel_checked, "chest_steel", toggle_map_layer, "chest_steel"),
+        (events_checked, "helltide_events", toggle_map_layer, "helltide_event"),
+        (rituals_checked, "rituals", toggle_map_layer, "ritual"),
+        (world_events_checked, "world_events", toggle_map_layer, "world_event"),
+        (cellars_checked, "cellars", toggle_map_layer, "cellar"),
+        (dungeon_aspects_checked, "dungeon_aspects", toggle_map_layer, "dungeon_aspects"),
+        (active_zone_checked, "active_zone_only", persist_settings, None),
+        (only_build_aspects_checked, "only_build_aspects", persist_settings, None),
+        (hide_unlocked_checked, "hide_unlocked_aspects", persist_settings, None),
+    )
+    layer_widgets = []
+    for idx, (var, text_key, cmd, icon_key) in enumerate(layer_specs):
+        cell, check = make_icon_checkbutton(layers_frame, var, cmd, icon_key)
+        cell.grid(row=idx // 2, column=2 if idx % 2 else 0, sticky="w", padx=6, pady=3)
+        layer_widgets.append((check, text_key))
     exit_button = ttk.Button(footer, command=root.destroy)
     exit_button.pack(pady=(8, 0))
     overlay = Overlay(root)
@@ -722,32 +797,16 @@ def main():
         strings = TEXT[language.get()]
         root.title(strings["title"])
         language_label.configure(text=strings["language"])
-        hint.configure(text=strings["hint"])
         free.configure(text=strings["free"])
         version_label.configure(text=strings["version"].format(VERSION))
         exit_button.configure(text=strings["exit"])
         features.configure(text=strings["features"])
-        worms.configure(text=f"1. {strings['worms']}")
-        chest_mystery_toggle.configure(text=strings["chest_mystery"])
-        chest_steel_toggle.configure(text=strings["chest_steel"])
-        events_toggle.configure(text=strings["helltide_events"])
-        rituals_toggle.configure(text=strings["rituals"])
-        active_zone_toggle.configure(text=strings["active_zone_only"])
-        world_events_toggle.configure(text=strings["world_events"])
-        cellars_toggle.configure(text=strings["cellars"])
-        dungeon_aspects_toggle.configure(text=strings["dungeon_aspects"])
-        only_build_aspects_toggle.configure(text=strings["only_build_aspects"])
-        hide_unlocked_toggle.configure(text=strings["hide_unlocked_aspects"])
-        hud_toggle.configure(text=f"3. {strings['hud']}")
-        timers_toggle.configure(text=f"4. {strings['timers']}")
-        timer_ht_check.configure(text=strings["timer_helltide"])
-        timer_boss_check.configure(text=strings["timer_boss"])
-        timer_legion_check.configure(text=strings["timer_legion"])
-        build_text = strings["builds_close" if build_panel.winfo_manager() else "builds"]
-        build_button.configure(text=f"2. {build_text}")
-        rune_button.configure(text=RUNE_LABELS[language.get()]["title"])
-        key, *values = message[3:]
-        status.set(strings[key].format(*values))
+        layers_frame.configure(text=strings["map_layers"])
+        for number, widget, text_builder in feature_entries:
+            suffix = " " if widget is build_button else ""
+            widget.configure(text=f"{number}. {text_builder(strings)}{suffix}")
+        for check, text_key in layer_widgets:
+            check.configure(text=strings[text_key])
         root.update_idletasks()
         root.minsize(root.winfo_reqwidth(), root.winfo_reqheight())
 
@@ -854,6 +913,37 @@ def main():
                     filtered.append(mark)
             if key in {"world", "mini"} and len(values) >= 2:
                 values = (values[0], map_visible_count, *values[2:])
+            if key == "world" and bounds:
+                strings = TEXT[language.get()]
+                legend_items = []
+                for kind, label_key in (
+                    ("worm", "worms"),
+                    ("chest_mystery", "chest_mystery"),
+                    ("chest_steel", "chest_steel"),
+                    ("helltide_event", "helltide_events"),
+                    ("ritual", "rituals"),
+                    ("world_event", "world_events"),
+                    ("cellar", "cellars"),
+                ):
+                    if enabled_map_kinds.get(kind):
+                        legend_items.append((kind, strings[label_key]))
+                if dungeon_aspects_checked.get():
+                    if build_info:
+                        legend_items.append(("dungeon_build", strings["build_aspects"]))
+                    if not only_build_aspects_checked.get():
+                        legend_items.append(("dungeon", strings["dungeon_aspects"]))
+                if legend_items:
+                    scale = bounds[3] / 720
+                    legend_size = max(11, min(32, round(11.5 * scale)))
+                    legend_y = round(bounds[3] * .065)
+                    if build_info and build_info.get("duplicates"):
+                        legend_y = max(legend_y, round(48 * scale))
+                    filtered.append((
+                        round(14 * scale),
+                        legend_y,
+                        legend_size,
+                        ("legend", tuple(legend_items)),
+                    ))
             markers = filtered
         if bounds and build_info and build_info.get("duplicates"):
             scale = bounds[3] / 720
@@ -863,13 +953,9 @@ def main():
                 round(18 * scale), round(18 * scale), alert_size,
                 ("conflict", prefix + ", ".join(build_info["duplicates"])),
             )]
-        if overlay.bounds != bounds or markers != poll.markers or overlay.visible != bool(markers):
+        if overlay.bounds != bounds or markers != poll.markers:
             overlay.render(bounds, markers)
             poll.markers = markers
-        display_status = TEXT[language.get()][key].format(*values)
-        if display_status != poll.status:
-            status.set(display_status)
-            poll.status = display_status
         next_frame += FRAME_INTERVAL
         now = time.monotonic()
         if next_frame <= now:
@@ -877,7 +963,6 @@ def main():
         root.after(max(1, round((next_frame - now) * 1000)), poll)
 
     poll.markers = []
-    poll.status = None
     high_resolution_timer = begin_timer_period(1) == 0
     timer_store.start()
     threading.Thread(target=run, daemon=True).start()
@@ -887,6 +972,7 @@ def main():
     finally:
         stopping.set()
         timer_store.close()
+        overlay.close()
         if high_resolution_timer:
             end_timer_period(1)
 

@@ -4,6 +4,8 @@ $project = (Resolve-Path -LiteralPath $PSScriptRoot).ProviderPath
 $python = Join-Path $project '.venv\Scripts\python.exe'
 $dist = Join-Path $project 'dist'
 $exe = Join-Path $dist 'D4Tools.exe'
+$icon = Join-Path $project 'assets\logo.ico'
+$assets = Join-Path $project 'assets'
 
 & $python -m PyInstaller --version
 if ($LASTEXITCODE -ne 0) {
@@ -32,7 +34,15 @@ if (Test-Path -LiteralPath $dist) {
 
 Push-Location -LiteralPath $project
 try {
-    & $python -m PyInstaller --noconfirm --noupx --onefile --windowed --name D4Tools --distpath $dist overlay.py
+    $pyInstallerArgs = @('--noconfirm', '--noupx', '--onefile', '--windowed', '--name', 'D4Tools', '--distpath', $dist)
+    if (Test-Path -LiteralPath $icon) {
+        $pyInstallerArgs += @('--icon', $icon)
+    }
+    if (Test-Path -LiteralPath $assets) {
+        $pyInstallerArgs += @('--add-data', "${assets};assets")
+    }
+    $pyInstallerArgs += 'overlay.py'
+    & $python -m PyInstaller @pyInstallerArgs
     if ($LASTEXITCODE -ne 0) {
         throw 'PyInstaller failed to build D4Tools.exe.'
     }

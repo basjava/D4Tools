@@ -110,6 +110,33 @@ def gear_audit(profile, items):
     return entries, duplicates
 
 
+def format_paragon_plan(board_data, english=False):
+    """Return formatted (unlock order + rotation) lines for Paragon boards beyond the starter board."""
+    if not isinstance(board_data, list):
+        return ()
+    entries = [(idx, b) for idx, b in enumerate(board_data) if isinstance(b, dict)]
+    entries.sort(key=lambda item: (
+        not isinstance(item[1].get("index"), int),
+        item[1].get("index") if isinstance(item[1].get("index"), int) else item[0],
+    ))
+    lines = []
+    for pos, (_idx, board) in enumerate(entries):
+        order = board.get("index") if isinstance(board.get("index"), int) else pos
+        if order <= 0:
+            continue
+        rot = int(board.get("rotation") or 0) % 4
+        name = (
+            (board.get("name_en") if english else board.get("name_zh"))
+            or board.get("name")
+            or str(board.get("id") or "")
+        )
+        if english:
+            lines.append(f"Order {order}: {name} · Rotate {rot}x")
+        else:
+            lines.append(f"解锁顺序{order}：{name} · 旋转{rot}次")
+    return tuple(lines)
+
+
 def build_aspect_targets(profile, items):
     """Return (aspect_keys, aspect_nids, names_lower) required by a build profile."""
     keys, nids, names = set(), set(), set()
