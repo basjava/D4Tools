@@ -201,6 +201,75 @@ class WinOverlayTests(unittest.TestCase):
         finally:
             paragon.close()
 
+    def test_locate_boards_sidebar_min_zoom(self):
+        board = np.full((360, 640), 22, dtype=np.uint8)
+        step = 7.0
+        ox, oy = 448.0, 96.0
+        cells = [(r, c) for r in range(11) for c in range(11) if abs(r - 5) + abs(c - 5) <= 6]
+        for r, c in cells:
+            cv2.circle(board, (round(ox + c * step), round(oy + r * step)), 2, 185, -1)
+        targets = [(2, 5), (5, 2), (5, 8), (8, 5)]
+        markers = paragon_highlight.locate_boards(board, [(cells, targets)], sidebar=True)
+        self.assertEqual(len(markers), len(targets))
+        for (x, y, _radius), (tr, tc) in zip(markers, targets):
+            self.assertLess(abs(x - (ox + tc * step)), 3.5)
+            self.assertLess(abs(y - (oy + tr * step)), 3.5)
+
+    def test_world_legend_fits_top_left_clear_zone(self):
+        ov = overlay.Overlay()
+        try:
+            rects = []
+            orig_draw_rect = ov.surface.draw_rect
+            ov.surface.draw_rect = lambda *args, **kwargs: (rects.append(args), orig_draw_rect(*args, **kwargs))
+            ov.surface.ensure_surface(1280, 720)
+            entries = tuple((f"k{i}", label) for i, label in enumerate((
+                "地狱狂潮蠕虫", "神秘宝箱", "钢铁宝箱", "狂潮事件",
+                "血之少女祭坛", "世界事件", "地窖", "构筑所需威能", "地下城威能",
+            )))
+            ov._draw_world_legend(round(8 * 1.0), round(720 * .015), max(9, min(26, round(9.5 * 1.0))), entries)
+            self.assertTrue(rects)
+            x0, y0, x1, y1 = rects[0][:4]
+            self.assertGreaterEqual(x0, 6)
+            self.assertLessEqual(x1, round(1280 * 0.185))
+            self.assertLessEqual(y1, round(720 * 0.140))
+        finally:
+            ov.close()
+
+    def test_tab_detection_rejects_minimap_and_activity_tree(self):
+        def make_abilities_frame(active_tab, sidebar):
+            frame = np.full((720, 1280, 3), (19, 19, 17), dtype=np.uint8)
+            y0, y1 = (round(720 * .079), round(720 * .120)) if sidebar else (round(720 * .019), round(720 * .057))
+            s0, s1 = (round(1280 * .776), round(1280 * .815)) if sidebar else (round(1280 * .460), round(1280 * .496))
+            p0, p1 = (round(1280 * .829), round(1280 * .860)) if sidebar else (round(1280 * .511), round(1280 * .540))
+            active_box = (s0, s1) if active_tab == "skill" else (p0, p1)
+            sibling_box = (p0, p1) if active_tab == "skill" else (s0, s1)
+            frame[y0:y1, active_box[0]:active_box[1]] = (20, 25, 130)
+            frame[y0:y1, sibling_box[0]:sibling_box[1]] = (60, 62, 64)
+            frame[y0 + 6:y1 - 6, sibling_box[0] + 6:sibling_box[1] - 6] = (145, 150, 152)
+            return frame
+
+        for sidebar in (False, True):
+            para = make_abilities_frame("paragon", sidebar)
+            self.assertTrue(paragon_highlight.paragon_tab_active(para, sidebar=sidebar))
+            self.assertFalse(skill_highlight.skill_tab_active(para, sidebar=sidebar))
+            skl = make_abilities_frame("skill", sidebar)
+            self.assertTrue(skill_highlight.skill_tab_active(skl, sidebar=sidebar))
+            self.assertFalse(paragon_highlight.paragon_tab_active(skl, sidebar=sidebar))
+
+        # Red Helltide minimap overlap in top-right must NOT activate sidebar paragon/skill
+        minimap = np.full((720, 1280, 3), (45, 42, 40), dtype=np.uint8)
+        minimap[round(720 * .03):round(720 * .24), round(1280 * .78):round(1280 * .99)] = (145, 155, 165)
+        minimap[round(720 * .075):round(720 * .13), round(1280 * .82):round(1280 * .87)] = (18, 22, 135)
+        self.assertFalse(paragon_highlight.paragon_tab_active(minimap, sidebar=True))
+        self.assertFalse(skill_highlight.skill_tab_active(minimap, sidebar=True))
+
+        # Top-nav / Activity Tree page with crimson header/tab near center must NOT activate skill highlights
+        activity = np.full((720, 1280, 3), (22, 22, 20), dtype=np.uint8)
+        activity[round(720 * .018):round(720 * .058), round(1280 * .26):round(1280 * .74)] = (65, 68, 70)
+        activity[round(720 * .019):round(720 * .057), round(1280 * .45):round(1280 * .50)] = (25, 28, 138)
+        self.assertFalse(skill_highlight.skill_tab_active(activity, sidebar=False))
+        self.assertFalse(paragon_highlight.paragon_tab_active(activity, sidebar=False))
+
 
 if __name__ == "__main__":
     unittest.main()

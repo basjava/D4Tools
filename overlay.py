@@ -19,21 +19,24 @@ import cv2
 import numpy as np
 
 from aspects_data import load_unlocked_aspects
+from bag_grid import BagGridTracker
 from build_window import create_build_panel
 from event_timers import EventTimerStore
 from helltides_data import CACHE, load_maps, read_image
 from hud_readout import read_hud
+from loot_detector import detect_ground_loot
 from minimap import MinimapTracker, minimap_bounds, terrain_patch
 from skill_highlight import SkillTracking, skill_tab_active, target_markers
 from paragon_highlight import ParagonTracking, paragon_tab_active
 from settings import load_settings, save_settings
+from tooltip_inspector import TooltipInspector
 from tracker import MapTracker
 from translations import COPYRIGHT, REPOSITORY, TEXT
 from ui_icons import build_legend_icons
 from win_overlay import LayeredCanvas, ScreenCapture
 from world_data import REGION_SCALE
 
-VERSION = "0.5.0-preview.1"
+VERSION = "0.5.0"
 FRAME_INTERVAL = 1 / 60
 WORLD_DETAIL_MIN_ZOOM = 0.38
 DUNGEON_MIN_ZOOM = 0.38
@@ -52,6 +55,7 @@ def bind(library, name, result, *arguments):
 
 
 foreground = bind(USER32, "GetForegroundWindow", wt.HWND)
+get_cursor_pos = bind(USER32, "GetCursorPos", wt.BOOL, ct.POINTER(wt.POINT))
 window_pid = bind(USER32, "GetWindowThreadProcessId", wt.DWORD, wt.HWND, ct.POINTER(wt.DWORD))
 client_rect = bind(USER32, "GetClientRect", wt.BOOL, wt.HWND, ct.POINTER(wt.RECT))
 client_screen = bind(USER32, "ClientToScreen", wt.BOOL, wt.HWND, ct.POINTER(wt.POINT))
@@ -104,7 +108,29 @@ def timer_marker(width, height):
     return x0, y1 + max(1, round(2 * scale)), size, ("timers", x1 - x0)
 
 
-def work(publish, stopping, selected_build, map_enabled, hud_enabled, timers_enabled):
+def cursor_client_pos(left, top, width, height):
+    pt = wt.POINT()
+    if not get_cursor_pos(ct.byref(pt)):
+        return None
+    cx, cy = pt.x - left, pt.y - top
+    if 0 <= cx < width and 0 <= cy < height:
+        return cx, cy
+    return None
+
+
+def work(
+    publish,
+    stopping,
+    selected_build,
+    map_enabled,
+    hud_enabled,
+    timers_enabled,
+    selected_build_aspects=lambda: None,
+    english_enabled=lambda: False,
+    hover_inspect_enabled=None,
+    bag_grid_enabled=None,
+    loot_alert_enabled=None,
+):
     publish(None, None, [], "loading")
     maps = load_maps()
     count = sum(
@@ -120,8 +146,13 @@ def work(publish, stopping, selected_build, map_enabled, hud_enabled, timers_ena
     last_skill_tab = float("-inf")
     paragon_layout = None
     tracking_maps = False
+    tooltip_inspector = TooltipInspector()
+    bag_grid = BagGridTracker()
+    last_loot_scan = 0.0
+    cached_loot = []
     with (closing(skill_tracking), closing(MinimapTracker(maps)) as minimap,
-          closing(ParagonTracking()) as paragon_tracking, ScreenCapture() as capture):
+          closing(ParagonTracking()) as paragon_tracking,
+          closing(tooltip_inspector), ScreenCapture() as capture):
         while not stopping.is_set():
             started = time.monotonic()
             window = foreground()
@@ -137,15 +168,24 @@ def work(publish, stopping, selected_build, map_enabled, hud_enabled, timers_ena
                 skill_tracking.reset()
                 last_skill_tab = float("-inf")
                 paragon_tracking.reset()
+                tooltip_inspector.reset()
+                bag_grid.reset()
+                cached_loot = []
                 previous_bounds = bounds
             enabled = map_enabled.is_set()
+            inspect_on = bool(hover_inspect_enabled and hover_inspect_enabled.is_set())
+            bag_on = bool(bag_grid_enabled and bag_grid_enabled.is_set())
+            loot_on = bool(loot_alert_enabled and loot_alert_enabled.is_set())
             if enabled != tracking_maps:
                 tracker.reset()
                 minimap.reset()
                 world_visible = False
                 tracking_maps = enabled
             build = selected_build()
-            if not enabled and not build and not hud_enabled.is_set() and not timers_enabled.is_set():
+            if (
+                not enabled and not build and not hud_enabled.is_set()
+                and not timers_enabled.is_set() and not inspect_on and not bag_on and not loot_on
+            ):
                 publish(None, None, [], "worms_disabled", count)
                 stopping.wait(.15)
                 continue
@@ -191,7 +231,7 @@ def work(publish, stopping, selected_build, map_enabled, hud_enabled, timers_ena
                         psize = max(10, min(26, round(10.5 * scale)))
                     else:
                         px = round(width * .988)
-                        py = round(height * .098)
+                        py = round(height * .145)
                         psize = max(11, min(30, round(11.5 * scale)))
                     markers.append((px, py, psize, ("paragon_plan", tuple(board_plan))))
                 publish(window, bounds, markers, "paragon_targets", node_count)
@@ -220,12 +260,46 @@ def work(publish, stopping, selected_build, map_enabled, hud_enabled, timers_ena
                     publish(window, bounds, [], "skill_targets", 0)
                 stopping.wait(max(0, FRAME_INTERVAL - (time.monotonic() - started)))
                 continue
+            def collect_screen_helpers(hud_active):
+                extra_marks = []
+                active_box = None
+                if inspect_on or bag_on:
+                    cursor_xy = cursor_client_pos(left, top, width, height)
+                    res = tooltip_inspector.update(
+                        pixels, cursor_xy, started, selected_build_aspects(), None, english_enabled(),
+                    )
+                    if res is not None:
+                        active_box, evaluation, eval_cursor = res
+                        if bag_on:
+                            bag_grid.record(full, eval_cursor, evaluation)
+                        if inspect_on and evaluation:
+                            scale = height / 720
+                            badge_size = max(10, min(26, round(10.5 * scale)))
+                            bx, by, _bw, _bh = active_box
+                            badge_y = max(4, by - round(badge_size * 1.9))
+                            extra_marks.append((
+                                bx, badge_y, badge_size,
+                                ("tooltip_badge", evaluation["badge"], evaluation["color"]),
+                            ))
+                if bag_on:
+                    extra_marks.extend(bag_grid.markers(full, tooltip_box=active_box))
+                nonlocal last_loot_scan, cached_loot
+                if loot_on and hud_active:
+                    if started - last_loot_scan >= 0.18:
+                        cached_loot = detect_ground_loot(pixels)
+                        last_loot_scan = started
+                    extra_marks.extend(cached_loot)
+                else:
+                    cached_loot = []
+                return extra_marks
+
             if not enabled:
-                need_hud = hud_enabled.is_set() or timers_enabled.is_set()
+                need_hud = hud_enabled.is_set() or timers_enabled.is_set() or loot_on
                 hud_marks = read_hud(pixels) if need_hud else []
                 markers = list(hud_marks) if hud_enabled.is_set() else []
                 if timers_enabled.is_set() and hud_marks:
                     markers.append(timer_marker(width, height))
+                markers.extend(collect_screen_helpers(bool(hud_marks)))
                 publish(window, bounds, markers, "worms_disabled", count)
                 stopping.wait(max(0, FRAME_INTERVAL - (time.monotonic() - started)))
                 continue
@@ -268,12 +342,13 @@ def work(publish, stopping, selected_build, map_enabled, hud_enabled, timers_ena
             world_visible = bool(tracker.locks)
             map_count = len(markers)
             if not world_visible:
-                need_hud = hud_enabled.is_set() or timers_enabled.is_set()
+                need_hud = hud_enabled.is_set() or timers_enabled.is_set() or loot_on
                 hud_marks = read_hud(pixels) if need_hud else []
                 if hud_enabled.is_set():
                     markers.extend(hud_marks)
                 if timers_enabled.is_set() and (hud_marks or match):
                     markers.append(timer_marker(width, height))
+                markers.extend(collect_screen_helpers(bool(hud_marks)))
             publish(window, bounds, markers, status, count, map_count)
             stopping.wait(max(0, FRAME_INTERVAL - (time.monotonic() - started)))
 
@@ -413,19 +488,34 @@ class Overlay:
             self.surface.draw_text(tx, ty, line, "#ffb347", size, anchor="nw")
 
     def _draw_world_legend(self, x, y, size, entries):
-        pad_x = max(8, round(size * .68))
-        pad_y = max(6, round(size * .50))
-        row_gap = max(4, round(size * .36))
-        icon_r = max(5.0, size * .46)
-        icon_col_w = round(icon_r * 2 + max(7, size * .55))
-        row_h = max(round(size * 1.25), round(icon_r * 2 + 3))
-        max_label_w = max(self.surface.measure_text(label, size)[0] for _kind, label in entries)
-        box_w = pad_x * 2 + icon_col_w + max_label_w
-        box_h = pad_y * 2 + len(entries) * row_h + max(0, len(entries) - 1) * row_gap
+        cols = 2 if len(entries) > 2 else 1
+        rows = (len(entries) + cols - 1) // cols
+        pad_x = max(6, round(size * .58))
+        pad_y = max(4, round(size * .40))
+        row_gap = max(2, round(size * .22))
+        col_gap = max(7, round(size * .72))
+        icon_r = max(4.0, size * .42)
+        icon_col_w = round(icon_r * 2 + max(5, size * .45))
+        row_h = max(round(size * 1.25), round(icon_r * 2 + 2))
+        col_widths = []
+        for col in range(cols):
+            col_entries = [entries[idx] for idx in range(len(entries)) if idx // rows == col]
+            max_label_w = max((self.surface.measure_text(label, size)[0] for _kind, label in col_entries), default=0)
+            col_widths.append(icon_col_w + max_label_w)
+        col_offsets = []
+        cursor_x = x + pad_x
+        for col_w in col_widths:
+            col_offsets.append(cursor_x)
+            cursor_x += col_w + col_gap
+        box_w = pad_x * 2 + sum(col_widths) + col_gap * max(0, cols - 1)
+        box_h = pad_y * 2 + rows * row_h + max(0, rows - 1) * row_gap
         self.surface.draw_rect(x, y, x + box_w, y + box_h, fill="#D8141010", outline="#6E5A46", width=1)
         for idx, (kind, label) in enumerate(entries):
-            cy = y + pad_y + idx * (row_h + row_gap) + row_h * 0.5
-            cx = x + pad_x + icon_r
+            col = idx // rows
+            row = idx % rows
+            col_x = col_offsets[col]
+            cy = y + pad_y + row * (row_h + row_gap) + row_h * 0.5
+            cx = col_x + icon_r
             if kind in {"dungeon", "dungeon_build"}:
                 bw, bh = icon_r * 2.1, icon_r * 1.35
                 if kind == "dungeon_build":
@@ -437,7 +527,7 @@ class Overlay:
                 self.surface.draw_rect(cx - bw * .3, cy - bh * .14, cx + bw * .3, cy + bh * .14, fill=bar)
             else:
                 self._draw_map_marker(cx, cy, icon_r, kind)
-            tx = x + pad_x + icon_col_w
+            tx = col_x + icon_col_w
             self.surface.draw_text(tx + 1, cy + 1, label, "#0f0b0a", size, anchor="w")
             self.surface.draw_text(tx, cy, label, "#efe7dc", size, anchor="w")
 
@@ -481,6 +571,34 @@ class Overlay:
                         lines = rank[0][1]
                         if lines:
                             self._draw_paragon_plan(x, y, radius, lines)
+                        continue
+                    if rank[0][0] == "tooltip_badge":
+                        _, text, color = rank[0]
+                        pad_x = max(6, round(radius * .55))
+                        pad_y = max(3, round(radius * .28))
+                        text_w, _ = self.surface.measure_text(text, radius)
+                        box_w = text_w + 2 * pad_x
+                        box_h = radius + 2 * pad_y + 4
+                        self.surface.draw_rect(x, y, x + box_w, y + box_h, fill="#E4141010", outline=color, width=2)
+                        self.surface.draw_text(x + pad_x + 1, y + pad_y + 2, text, "#0f0b0a", radius, anchor="nw")
+                        self.surface.draw_text(x + pad_x, y + pad_y + 1, text, color, radius, anchor="nw")
+                        continue
+                    if rank[0][0] == "bag_grey":
+                        _, bw, bh = rank[0]
+                        self.surface.draw_rect(x, y, x + bw, y + bh, fill="#AD060608", outline="#5a504a", width=1)
+                        continue
+                    if rank[0][0] == "bag_badge":
+                        _, bw, bh, color, short = rank[0]
+                        self.surface.draw_rect(x, y, x + bw, y + bh, outline=color, width=2)
+                        tw, _ = self.surface.measure_text(short, radius)
+                        pill_w = tw + 6
+                        pill_h = radius + 4
+                        self.surface.draw_rect(x, y, x + pill_w, y + pill_h, fill="#DC141010", outline=color, width=1)
+                        self.surface.draw_text(x + 3, y + 1, short, color, radius, anchor="nw")
+                        continue
+                    if rank[0][0] == "loot":
+                        _, bw, bh, color, _kind = rank[0]
+                        self.surface.draw_rect(x, y, x + bw, y + bh, outline=color, width=2)
                         continue
                     if rank[0][0] == "timers":
                         _, max_width, entries = rank[0]
@@ -636,6 +754,9 @@ def main():
         prefs["timer_helltide"] = bool(timer_helltide.get())
         prefs["timer_boss"] = bool(timer_boss.get())
         prefs["timer_legion"] = bool(timer_legion.get())
+        prefs["hover_inspect_enabled"] = bool(hover_inspect_checked.get())
+        prefs["bag_grid_enabled"] = bool(bag_grid_checked.get())
+        prefs["loot_alert_enabled"] = bool(loot_alert_checked.get())
         save_settings(settings_path, prefs)
 
     col_gap = round(24 * dpi_scale)
@@ -732,6 +853,54 @@ def main():
     timer_boss_cell, timer_boss_check = make_icon_checkbutton(features, timer_boss, persist_settings, "timer_boss")
     timer_legion_cell, timer_legion_check = make_icon_checkbutton(features, timer_legion, persist_settings, "timer_legion")
 
+    hover_inspect_enabled = threading.Event()
+    hover_inspect_checked = tk.BooleanVar(value=bool(prefs.get("hover_inspect_enabled", True)))
+    if hover_inspect_checked.get():
+        hover_inspect_enabled.set()
+
+    def toggle_hover_inspect():
+        if hover_inspect_checked.get():
+            hover_inspect_enabled.set()
+        else:
+            hover_inspect_enabled.clear()
+        persist_settings()
+
+    hover_inspect_cell, hover_inspect_check = make_icon_checkbutton(
+        features, hover_inspect_checked, toggle_hover_inspect, "inspector"
+    )
+
+    bag_grid_enabled = threading.Event()
+    bag_grid_checked = tk.BooleanVar(value=bool(prefs.get("bag_grid_enabled", True)))
+    if bag_grid_checked.get():
+        bag_grid_enabled.set()
+
+    def toggle_bag_grid():
+        if bag_grid_checked.get():
+            bag_grid_enabled.set()
+        else:
+            bag_grid_enabled.clear()
+        persist_settings()
+
+    bag_grid_cell, bag_grid_check = make_icon_checkbutton(
+        features, bag_grid_checked, toggle_bag_grid, "bag_grid"
+    )
+
+    loot_alert_enabled = threading.Event()
+    loot_alert_checked = tk.BooleanVar(value=bool(prefs.get("loot_alert_enabled", True)))
+    if loot_alert_checked.get():
+        loot_alert_enabled.set()
+
+    def toggle_loot_alert():
+        if loot_alert_checked.get():
+            loot_alert_enabled.set()
+        else:
+            loot_alert_enabled.clear()
+        persist_settings()
+
+    loot_alert_cell, loot_alert_check = make_icon_checkbutton(
+        features, loot_alert_checked, toggle_loot_alert, "loot_alert"
+    )
+
     build_panel = create_build_panel(
         root, language, select_build, CACHE / "build-history.json",
         unlocked_path=unlocked_path, on_build_aspects=select_build_aspects,
@@ -762,6 +931,9 @@ def main():
     register_feature(timer_ht_cell, timer_ht_check, lambda strings: strings["timer_helltide"])
     register_feature(timer_boss_cell, timer_boss_check, lambda strings: strings["timer_boss"])
     register_feature(timer_legion_cell, timer_legion_check, lambda strings: strings["timer_legion"])
+    register_feature(hover_inspect_cell, hover_inspect_check, lambda strings: strings["hover_inspect"])
+    register_feature(bag_grid_cell, bag_grid_check, lambda strings: strings["bag_grid"])
+    register_feature(loot_alert_cell, loot_alert_check, lambda strings: strings["loot_alert"])
 
     layers_frame = ttk.LabelFrame(main_panel, padding=(10, 8))
     layers_frame.pack(fill="x", padx=14, pady=(8, 0))
@@ -830,7 +1002,19 @@ def main():
 
     def run():
         try:
-            work(publish, stopping, lambda: active_build, map_enabled, hud_enabled, timers_enabled)
+            work(
+                publish,
+                stopping,
+                lambda: active_build,
+                map_enabled,
+                hud_enabled,
+                timers_enabled,
+                selected_build_aspects=lambda: active_build_aspects,
+                english_enabled=lambda: language.get() == "English",
+                hover_inspect_enabled=hover_inspect_enabled,
+                bag_grid_enabled=bag_grid_enabled,
+                loot_alert_enabled=loot_alert_enabled,
+            )
         except Exception:
             logging.exception("Overlay stopped")
             publish(None, None, [], "failed", CACHE / "overlay.log")
@@ -907,6 +1091,8 @@ def main():
                             )
                             if entries:
                                 filtered.append((mark[0], mark[1], mark[2], ("timers", mark[3][1], entries)))
+                    elif tag in {"tooltip_badge", "bag_grey", "bag_badge", "loot"}:
+                        filtered.append(mark)
                     elif hud_enabled.is_set():
                         filtered.append(mark)
                 elif worms_checked.get():
@@ -934,12 +1120,10 @@ def main():
                         legend_items.append(("dungeon", strings["dungeon_aspects"]))
                 if legend_items:
                     scale = bounds[3] / 720
-                    legend_size = max(11, min(32, round(11.5 * scale)))
-                    legend_y = round(bounds[3] * .065)
-                    if build_info and build_info.get("duplicates"):
-                        legend_y = max(legend_y, round(48 * scale))
+                    legend_size = max(9, min(26, round(9.5 * scale)))
+                    legend_y = round(bounds[3] * .015)
                     filtered.append((
-                        round(14 * scale),
+                        round(8 * scale),
                         legend_y,
                         legend_size,
                         ("legend", tuple(legend_items)),

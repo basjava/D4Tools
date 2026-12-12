@@ -1,4 +1,4 @@
-# D4Tools
+# D4Tools · 暗黑4工具箱
 
 <p align="center">
   <img src="assets/logo.png" width="180" alt="D4Tools Logo" />
@@ -10,42 +10,55 @@
 [![Platform: Windows x64](https://img.shields.io/badge/platform-Windows%20x64-0078D4)](#系统要求)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
-《暗黑破坏神 IV》地狱狂潮蠕虫（Hellwyrm）地图浮窗。在世界大地图或右上角小地图查看视野内的可能生成点，紫色圆环会随地图移动与缩放更新。
+《暗黑破坏神 IV》纯外部视觉识别与开源免费辅助浮窗工具（零内存读取、零 DLL 注入）。当前已覆盖地图与世界事件倒计时、构筑与巅峰/技能树对照、血量与资源实时百分比、装备悬停 OCR 评分、背包格子置灰与地面掉落高亮，所有界面与数据均在 Win32 无闪烁分层穿透浮窗上绘制。
 
-**[下载 Windows EXE](https://github.com/basjava/D4Tools/releases/latest/download/D4HelltideOverlay.exe)** · [发行说明](https://github.com/basjava/D4Tools/releases) · [反馈问题](https://github.com/basjava/D4Tools/issues)
+**[下载 Windows EXE](https://github.com/basjava/D4Tools/releases/latest/download/D4Tools.exe)** · [发行说明](https://github.com/basjava/D4Tools/releases) · [功能路线图 PRD](docs/PRD.md) · [反馈问题](https://github.com/basjava/D4Tools/issues)
 
-## 功能
+## 功能概览
 
-- **大地图与小地图**：游戏在前台时自动识别世界大地图或右上角的小地图。切出游戏或定位失败时自动隐藏标记。
-- **实时跟随地图**：将 [Helltides.com](https://helltides.com/) 的坐标投影到对应地图。大地图标记随平移和缩放更新，圆环也会随缩放轻微改变大小。小地图标记随角色移动更新。
-- **鼠标穿透**：浮窗保留地图原有的点击、拖动和缩放操作。
-- **本地缓存**：首次运行下载参考地图和坐标。后续启动时，缓存超过 24 小时才尝试更新。
+控制窗内按双列递增编号管理所有模块，并在选项旁直观展示地图图示（形状与颜色）：
 
-首版已核对 7 个区域的 269 个可能生成点。实际生成情况取决于游戏的威胁等级、战策和当前实例。
+- **1. 地狱狂潮与地图点位增强**：自动识别大地图与右上角小地图并跟随缩放/平移，支持独立开关 **地狱狂潮蠕虫、神秘宝箱、钢铁宝箱、狂潮事件、血之少女祭坛、世界事件、地窖、地下城威能**，并提供「仅活跃区」筛选与大地图左上角紧凑双列图例。
+- **2. 构筑对照（D2Core / Maxroll）**：
+  - 导入构筑链接后，在**技能树**与**巅峰盘**（含全屏与右侧小面板最小缩放）自动高亮目标节点，鼠标悬停提示框短暂遮挡后仍保持高亮；
+  - 在巅峰面板旁自动显示导入构筑的**解锁顺序与旋转次数**（如 `解锁顺序1：xxx · 旋转3次`）；
+  - 全槽位装备/威能核对清单、大地图**地下城威能名称与构筑高亮**（支持仅看构筑所需、隐藏已解锁），以及**重复传奇威能冲突红字告警**。
+- **3. 血量与资源百分比**：紧贴血球与主资源球直接显示直观百分比（如 `85%`），并在打开技能树、巅峰盘或世界地图时自动避让隐藏。
+- **4~7. 世界事件倒计时（狂潮 / 首领 / 军团）**：紧贴右上角小地图外侧下沿显示倒计时且不遮挡折磨度标识；狂潮倒计时同时追踪**本体整点狂潮（`:00`）与资料片半点狂潮（`:30`，纳汉图 / 斯科沃斯）**，支持各自独立开关与离线周期兜底。
+- **8. 装备悬停评分（Tooltip OCR）**：悬停装备弹出 Tooltip 时，通过 Windows 原生 WinRT OCR 异步识别装备品质、物品强度、太古星标与词缀，实时对比导入构筑给出命中评分与建议。
+- **9. 背包网格辅助**：追踪 `3×11` 背包格子像素指纹，将低匹配装备格半透明置灰，高匹配装备格保留亮色并显示角标；格子内容变动时自动失效旧遮罩。
+- **10. 地面高价值掉落提醒**：战斗画面降频检测地面神话暗金/传奇/太古星标文字条带，在对应标签旁绘制高亮提示框。
+- **无闪烁鼠标穿透浮窗**：采用 Win32 `UpdateLayeredWindow` + GDI+ 分层渲染，保留游戏内点击、拖动与缩放手感，不引起鼠标闪烁。
+
+## 开发进度（对照 [PRD](docs/PRD.md)）
+
+- **前置架构与渲染引擎**：✅ 已完成（Win32 无闪烁分层浮窗、`settings.json` 持久化、双语 UI 与双列编号控制窗）
+- **Phase 1 — 地图与世界事件**（`F-01` ~ `F-03`）：✅ 已完成（含本体 `:00` + 资料片 `:30` 双狂潮周期、宝箱/事件/祭坛/世界事件/地窖与大地图图例）
+- **Phase 2 — 构筑、技能/巅峰与威能闭环**（`F-04`, `F-05`, `F-07`）：✅ 已完成（含侧边栏小巅峰盘最小缩放高亮、巅峰解锁/旋转指示与重复威能告警）
+- **Phase 3 — 战利品与背包视觉智能**（`F-06`, `F-08`, `F-09`）：✅ 核心已完成（WinRT Tooltip OCR 评分、地面掉落高亮、背包网格置灰/角标；`F-10` 独立图鉴窗口已按实用性反馈精简）
+- **Phase 4 — 生态与扩展打磨**（`F-11`, `F-12`）：⏳ 规划中（商人排查、可插拔赛季点位层、全局热键等）
 
 ## 系统要求
 
-- Windows x64 和《暗黑破坏神 IV》PC 版。
+- Windows x64 与《暗黑破坏神 IV》PC 版（推荐安装 Windows 中文/英文 OCR 语言包以使用悬停评分）。
 - 游戏显示模式设为「窗口化全屏」或「窗口化」。
-- 首次下载参考地图和坐标需要联网。EXE 已打包运行环境。
+- 首次拉取参考地图、事件时间或构筑链接需要联网；离线也可复用本地缓存。
 
 ## 快速开始
 
-1. 从 [GitHub Releases](https://github.com/basjava/D4Tools/releases/latest) 下载并双击 `D4HelltideOverlay.exe`。
-2. 等待控制窗载入坐标后，切回游戏。保留默认位于右上角的矩形小地图，或打开世界地图。
-3. 在地图上查看紫色圆环。小地图只显示当前视野内的点。结束时，回到控制窗点击「退出浮窗」。
+1. 从 [GitHub Releases](https://github.com/basjava/D4Tools/releases/latest) 下载或自行构建 `D4Tools.exe`。
+2. 在控制窗按需勾选 `1~10` 项功能与地图筛选图层，也可点击「2. 构筑对照」导入 D2Core / Maxroll 构筑链接。
+3. 切回《暗黑破坏神 IV》即可使用；结束时在控制窗点击「退出浮窗」。
 
-控制窗可切换简体中文和英文，软件会记住上次的选择。本工具完全免费，源码采用 MIT 协议。
-
-发行页提供 `SHA256SUMS.txt`。如需校验下载文件，运行以下命令，并对照其中的 SHA-256 值。
+控制窗支持随时切换「简体中文」与「English」，设置会自动保存。本工具完全免费，源码采用 MIT 协议。
 
 ```powershell
-Get-FileHash .\D4HelltideOverlay.exe -Algorithm SHA256
+Get-FileHash .\D4Tools.exe -Algorithm SHA256
 ```
 
 ## 原理与隐私
 
-浮窗捕获前台游戏的客户区，用 OpenCV 匹配游戏地图和参考地图的地形。大地图用特征匹配和光流跟踪，小地图用多尺度地形匹配定位，再跟踪附近地形。截图只在本机内存中处理。应用获取地图和坐标时会访问 Helltides.com，本地数据和日志目录为 `%LOCALAPPDATA%\D4HelltideOverlay`。
+浮窗仅捕获前台游戏客户区并在本机内存中运行 OpenCV 视觉匹配与 Windows 原生 `Windows.Media.Ocr`，绝不读取游戏内存或注入 DLL。联网仅用于访问 [Helltides.com](https://helltides.com/)（地图与事件时间）及你主动粘贴的构筑链接（D2Core / Maxroll）；本地缓存、配置与日志存放在 `%LOCALAPPDATA%\D4HelltideOverlay`。
 
 ## 从源码运行和构建
 
@@ -59,6 +72,12 @@ py -3.12 -m venv .venv
 .\.venv\Scripts\python.exe overlay.py
 ```
 
+运行单元测试：
+
+```powershell
+.\.venv\Scripts\python.exe -m unittest discover -s tests -v
+```
+
 如需生成独立 EXE：
 
 ```powershell
@@ -66,21 +85,19 @@ py -3.12 -m venv .venv
 .\build.ps1
 ```
 
-构建脚本每次都会清空 `dist`，再生成 `dist\D4Tools.exe`。
-
-发布新版本时更新 `overlay.py` 中的 `VERSION`。版本号显示在控制窗内，应用标题和 EXE 文件名固定。
+构建脚本会生成带有自定义图标的 `dist\D4Tools.exe`。
 
 ## 排查与反馈
 
 | 现象 | 处理方法 |
 | --- | --- |
-| 首次启动加载失败 | 确认可以访问 Helltides.com，并查看本地日志 `overlay.log`。 |
-| 打开大地图后没有标记 | 确认游戏位于前台。试着放大地图、把狂潮区域移到中央，或收起任务面板。 |
-| 小地图没有标记 | 确认游戏使用默认的右上角矩形小地图。附近没有已记录的生成点时，小地图上没有紫色标记。城镇、地城及地形被遮挡时可能无法定位。 |
-| 标记在拖动时短暂消失 | 地形匹配丢失时，浮窗会隐藏标记，重新定位后会自动恢复。 |
+| 首次启动地图加载失败 | 确认可以访问 Helltides.com，并查看 `%LOCALAPPDATA%\D4HelltideOverlay\overlay.log`。 |
+| 打开大地图后没有标记 | 确认游戏位于前台且为窗口化/窗口化全屏，适当缩放或移动狂潮区域到视野中央。 |
+| 装备悬停评分无文字识别结果 | 确认系统已启用对应语言（简体中文/英文）的 Windows OCR 功能包。 |
+| 小地图没有标记 | 确认游戏使用默认的右上角矩形小地图；城镇或地形遮挡严重时可能暂无法定位。 |
 
-欢迎提交 [Issue](https://github.com/basjava/D4Tools/issues) 或 Pull Request。报告定位问题时，请附上发行版本、游戏分辨率、显示模式及可复现的地图区域。公开截图或日志前，请检查是否包含个人信息。
+欢迎提交 [Issue](https://github.com/basjava/D4Tools/issues) 或 Pull Request。报告识别或定位问题时，请附上版本、分辨率、显示模式及可复现截图。
 
 ## 许可与致谢
 
-本仓库源码采用 [MIT License](LICENSE)。蠕虫坐标和参考地图由 [Helltides.com](https://helltides.com/) 提供；发行页附有打包依赖的第三方许可说明。《暗黑破坏神 IV》及相关商标归其权利人所有。本项目是独立的社区工具。
+本仓库源码采用 [MIT License](LICENSE)。地图坐标与事件数据由 [Helltides.com](https://helltides.com/) 等社区站点提供。《暗黑破坏神 IV》及相关商标归其权利人所有，本项目为独立社区工具。

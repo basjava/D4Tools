@@ -137,6 +137,66 @@ def format_paragon_plan(board_data, english=False):
     return tuple(lines)
 
 
+_SLOT_CANON = {
+    "0": "helm", "head": "helm", "helm": "helm",
+    "1": "chest", "torso": "chest", "chest": "chest", "chestarmor": "chest",
+    "2": "gloves", "hands": "gloves", "gloves": "gloves",
+    "3": "legs", "legs": "legs", "pants": "legs",
+    "4": "boots", "feet": "boots", "boots": "boots",
+    "5": "weapon", "mainhand": "weapon", "weapon": "weapon", "2hweapon": "weapon",
+    "6": "offhand", "offhand": "offhand",
+    "7": "ring", "ring1": "ring", "ring2": "ring", "ring": "ring",
+    "8": "amulet", "neck": "amulet", "amulet": "amulet",
+    "9": "weapon", "10": "weapon", "11": "offhand",
+}
+
+
+def canonical_slot(raw_slot):
+    """Map D2Core/Maxroll slot names or numeric keys to canonical gear categories."""
+    text = str(raw_slot or "").strip().lower()
+    if text in _SLOT_CANON:
+        return _SLOT_CANON[text]
+    for prefix, target in (
+        ("helm", "helm"), ("chest", "chest"), ("glove", "gloves"),
+        ("pant", "legs"), ("leg", "legs"), ("boot", "boots"),
+        ("amulet", "amulet"), ("neck", "amulet"), ("ring", "ring"),
+        ("offhand", "offhand"), ("focus", "offhand"), ("shield", "offhand"),
+        ("totem", "offhand"),
+    ):
+        if prefix in text:
+            return target
+    if any(w in text for w in ("weapon", "staff", "wand", "sword", "axe", "mace", "bow", "scythe", "polearm", "glaive")):
+        return "weapon"
+    return text or "other"
+
+
+def build_gear_targets(profile, items):
+    """Return (slot_affixes_zh, slot_affixes_en, uniques_lower) for hover tooltip scoring."""
+    slot_zh, slot_en, uniques = {}, {}, set()
+    for slot, item_id in (profile.get("items") or {}).items():
+        item = items.get(str(item_id), {})
+        if not isinstance(item, dict):
+            continue
+        base = (item.get("id") or "").lower()
+        name = (item.get("name") or "").strip()
+        if "unique" in base and name:
+            uniques.add(name.lower())
+        canon = canonical_slot(item.get("itemType") or slot)
+        zh_list = slot_zh.setdefault(canon, [])
+        for aff in item.get("affixes_zh") or ():
+            if aff and aff not in zh_list:
+                zh_list.append(aff)
+        en_list = slot_en.setdefault(canon, [])
+        for aff in item.get("affixes_en") or ():
+            if aff and aff not in en_list:
+                en_list.append(aff)
+    return (
+        {k: tuple(v) for k, v in slot_zh.items()},
+        {k: tuple(v) for k, v in slot_en.items()},
+        uniques,
+    )
+
+
 def build_aspect_targets(profile, items):
     """Return (aspect_keys, aspect_nids, names_lower) required by a build profile."""
     keys, nids, names = set(), set(), set()

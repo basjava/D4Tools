@@ -13,7 +13,7 @@ from aspects_data import (
     lookup_aspect,
     save_unlocked_aspects,
 )
-from builds import build_aspect_targets, fetch_build, format_paragon_plan, gear_audit, gear_targets, steps
+from builds import build_aspect_targets, build_gear_targets, fetch_build, format_paragon_plan, gear_audit, gear_targets, steps
 
 SLOT_LABELS = {
     "head": ("头盔", "Helm"),
@@ -393,6 +393,7 @@ def create_build_panel(root, language, select_highlight, history_path,
 
         entries, duplicates = gear_audit(profile, items)
         keys, nids, names = build_aspect_targets(profile, items)
+        slot_zh, slot_en, unique_names = build_gear_targets(profile, items)
         dup_names = []
         remaining_names = []
         for idx, entry in enumerate(entries):
@@ -457,6 +458,9 @@ def create_build_panel(root, language, select_highlight, history_path,
                 "keys": keys,
                 "nids": nids,
                 "names": names,
+                "slot_affixes_zh": slot_zh,
+                "slot_affixes_en": slot_en,
+                "uniques": unique_names,
                 "unlocked": set(unlocked_aspects),
                 "duplicates": tuple(dup_names),
                 "remaining": tuple(remaining_names),

@@ -56,6 +56,27 @@ def public_client(planner):
     return config.groups(), versions.groups() if versions else (None, None)
 
 
+def _clean_affix_desc(desc):
+    text = re.sub(r"[+\-]?\s*\[[^\]]*\]\s*%?", "", str(desc or ""))
+    text = re.sub(r"\s{2,}", " ", text).strip()
+    return text
+
+
+def _load_affix_names(version, lang):
+    if not version:
+        return {}
+    try:
+        raw = json.loads(read(f"https://cloudstorage.d2core.com/data/d4/{version}/affix_{lang}.json?env=prod"))
+        return {
+            entry["key"]: _clean_affix_desc(entry.get("desc"))
+            for entry in raw.get("affix") or []
+            if isinstance(entry, dict) and entry.get("key") and entry.get("desc")
+        }
+    except (OSError, KeyError, ValueError, TypeError):
+        logging.debug("Could not load D2Core affix names (%s)", lang, exc_info=True)
+        return {}
+
+
 def fetch_d2core(url):
     parsed = urlsplit(url)
     ids = parse_qs(parsed.query).get("bd", [])
@@ -125,6 +146,8 @@ def fetch_d2core(url):
             board_layouts_en = paragon_en[build["char"]]["board"]
         except (OSError, KeyError, ValueError, TypeError):
             logging.debug("Could not load D2Core English Paragon board names", exc_info=True)
+    affixes_zh = _load_affix_names(version, "zhCN")
+    affixes_en = _load_affix_names(version, "enUS")
     for index, variant in enumerate(build["variants"]):
         gear = {}
         for slot, item in (variant.get("gear") or {}).items():
@@ -132,13 +155,21 @@ def fetch_d2core(url):
                 continue
             key = item.get("key", "")
             is_tracked = "unique" in key.lower() or key.lower().startswith("affix_legendary")
-            if is_tracked or item.get("name"):
+            mods = item.get("mods") or []
+            mod_zh = [affixes_zh.get(m.get("name", ""), "") for m in mods if isinstance(m, dict)]
+            mod_en = [affixes_en.get(m.get("name", ""), "") for m in mods if isinstance(m, dict)]
+            mod_zh = [m for m in mod_zh if m]
+            mod_en = [m for m in mod_en if m]
+            if is_tracked or item.get("name") or mod_zh or mod_en:
                 item_id = f"{index}:{slot}"
                 gear[slot] = item_id
                 items[item_id] = {
                     "id": key,
                     "name": item.get("name"),
                     "tracked": is_tracked,
+                    "itemType": item.get("itemType") or "",
+                    "affixes_zh": tuple(mod_zh),
+                    "affixes_en": tuple(mod_en),
                 }
         boards = sorted(
             (

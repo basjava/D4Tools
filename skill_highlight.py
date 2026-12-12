@@ -117,12 +117,69 @@ def bounds(width, height, sidebar):
     return int(left * width), int(top * height), int(right * width), int(bottom * height)
 
 
-def skill_tab_active(frame, sidebar):
+def _red_fraction(patch):
+    blue, green, red = (patch[:, :, i].astype(np.int16) for i in range(3))
+    return float(np.mean((red > 55) & (red > green * 1.65) & (red > blue * 1.65)))
+
+
+def _luma_stats(patch):
+    lum = patch[:, :, 2] * 0.299 + patch[:, :, 1] * 0.587 + patch[:, :, 0] * 0.114
+    return float(lum.mean()), float(np.percentile(lum, 90))
+
+
+def abilities_tab_active(frame, target, sidebar=False):
+    """Return True only when the Abilities panel's Skill/Paragon tab pair is visible."""
+    if frame is None or getattr(frame, "ndim", 0) < 3 or frame.shape[0] < 40 or frame.shape[1] < 40:
+        return False
     height, width = frame.shape[:2]
-    x0, y0, x1, y1 = (.76, .079, .80, .12) if sidebar else (.442, .019, .48, .057)
-    tab = frame[round(height*y0):round(height*y1), round(width*x0):round(width*x1)]
-    blue, green, red = (tab[:, :, i].astype(np.int16) for i in range(3))
-    return np.mean((red > 55) & (red > green * 1.65) & (red > blue * 1.65)) > .28
+    if sidebar:
+        y0, y1 = .079, .120
+        boxes = {
+            "skill": (.776, y0, .815, y1),
+            "paragon": (.829, y0, .860, y1),
+            "gap": (.821, y0, .826, y1),
+            "left": (.670, y0, .745, y1),
+            "right": (.875, y0, .950, y1),
+        }
+    else:
+        y0, y1 = .019, .057
+        boxes = {
+            "skill": (.460, y0, .496, y1),
+            "paragon": (.511, y0, .540, y1),
+            "gap": (.499, y0, .506, y1),
+            "left": (.350, y0, .425, y1),
+            "right": (.565, y0, .640, y1),
+        }
+
+    def crop(box):
+        return frame[round(height * box[1]):round(height * box[3]),
+                     round(width * box[0]):round(width * box[2])]
+
+    active = crop(boxes[target])
+    sibling = crop(boxes["paragon" if target == "skill" else "skill"])
+    gap = crop(boxes["gap"])
+    left = crop(boxes["left"])
+    right = crop(boxes["right"])
+    if any(p.size == 0 for p in (active, sibling, gap, left, right)):
+        return False
+
+    if _red_fraction(active) <= .35:
+        return False
+    s_lum, s_p90 = _luma_stats(sibling)
+    if _red_fraction(sibling) >= .08 or not (30 <= s_lum <= 115) or s_p90 < 55:
+        return False
+    g_lum, _ = _luma_stats(gap)
+    if _red_fraction(gap) >= .08 or g_lum >= 55:
+        return False
+    for flank in (left, right):
+        f_lum, f_p90 = _luma_stats(flank)
+        if _red_fraction(flank) >= .06 or f_lum >= 34 or f_p90 >= 50:
+            return False
+    return True
+
+
+def skill_tab_active(frame, sidebar):
+    return abilities_tab_active(frame, "skill", sidebar)
 
 
 def register(image, nodes, previous=None, sidebar=False):

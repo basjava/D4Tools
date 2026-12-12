@@ -45,6 +45,15 @@ class EventTimersTests(unittest.TestCase):
         active, left, _ = event_timers.evaluate_helltide({}, 1700043600 + 37 * 60)
         self.assertFalse(active)
         self.assertEqual(int(left), 3 * 60)
+        # Expansion offset (+30m) at 10:04:00 UTC (active 09:30..10:25 -> 21m left)
+        now_1004 = 1700043600 - 16 * 60
+        exp_active, exp_left, _ = event_timers.evaluate_helltide(
+            {},
+            now_1004,
+            offset_seconds=event_timers.EXPANSION_HELLTIDE_OFFSET_SECONDS,
+        )
+        self.assertTrue(exp_active)
+        self.assertEqual(int(exp_left), 21 * 60)
 
     def test_evaluate_timed_event_windows(self):
         data = {
@@ -82,6 +91,7 @@ class EventTimersTests(unittest.TestCase):
             self.assertEqual(len(zh), 2)
             self.assertEqual(zh[0][0], "helltide")
             self.assertTrue(zh[0][1].startswith("狂潮 "))
+            self.assertIn(" / 资料片 ", zh[0][1])
             self.assertEqual(zh[0][2], "active")
             self.assertEqual(zh[1][0], "boss")
             self.assertTrue(zh[1][1].startswith("首领 "))
@@ -90,6 +100,7 @@ class EventTimersTests(unittest.TestCase):
             en = store.snapshot(english=True, show_helltide=True, show_boss=False, show_legion=True)
             self.assertEqual([item[0] for item in en], ["helltide", "legion"])
             self.assertTrue(en[0][1].startswith("HT "))
+            self.assertIn(" / Exp ", en[0][1])
             self.assertTrue(en[1][1].startswith("Legion "))
 
 

@@ -22,6 +22,7 @@ TIMERS_CACHE = CACHE / "event-timers.json"
 
 HELLTIDE_ACTIVE_SECONDS = 55 * 60
 HELLTIDE_PERIOD_SECONDS = 60 * 60
+EXPANSION_HELLTIDE_OFFSET_SECONDS = 30 * 60
 WORLD_BOSS_ACTIVE_SECONDS = 15 * 60
 LEGION_ACTIVE_SECONDS = 3 * 60
 URGENT_SECONDS = 5 * 60
@@ -63,13 +64,15 @@ def parse_iso_timestamp(value):
     return parsed.timestamp()
 
 
-def helltide_cycle_bounds(now):
-    """Compute the deterministic hourly Helltide window (55m active, 5m break)."""
-    hour_start = now - (now % HELLTIDE_PERIOD_SECONDS)
-    active_end = hour_start + HELLTIDE_ACTIVE_SECONDS
+def helltide_cycle_bounds(now, offset_seconds=0):
+    """Compute a deterministic hourly Helltide window (55m active, 5m break)."""
+    shifted = now - offset_seconds
+    cycle_start = (shifted - (shifted % HELLTIDE_PERIOD_SECONDS)) + offset_seconds
+    active_end = cycle_start + HELLTIDE_ACTIVE_SECONDS
     if now < active_end:
-        return True, hour_start, active_end
-    return False, hour_start + HELLTIDE_PERIOD_SECONDS, hour_start + HELLTIDE_PERIOD_SECONDS + HELLTIDE_ACTIVE_SECONDS
+        return True, cycle_start, active_end
+    next_start = cycle_start + HELLTIDE_PERIOD_SECONDS
+    return False, next_start, next_start + HELLTIDE_ACTIVE_SECONDS
 
 
 def format_countdown(seconds):
@@ -137,7 +140,7 @@ def fetch_remote_schedule():
     raise RuntimeError("No event schedule endpoint responded")
 
 
-def evaluate_helltide(data, now):
+def evaluate_helltide(data, now, offset_seconds=0):
     """Return (active, seconds_left, zone_id) for Helltide."""
     start = parse_iso_timestamp(data.get("startTime"))
     end = parse_iso_timestamp(data.get("endTime"))
@@ -146,7 +149,7 @@ def evaluate_helltide(data, now):
         if now >= start:
             return True, end - now, zone
         return False, start - now, zone
-    active, target_start, target_end = helltide_cycle_bounds(now)
+    active, target_start, target_end = helltide_cycle_bounds(now, offset_seconds=offset_seconds)
     remaining = (target_end - now) if active else (target_start - now)
     return active, remaining, ""
 
@@ -247,16 +250,21 @@ class EventTimerStore:
         stale = False
 
         if show_helltide:
-            active, secs, zone = evaluate_helltide(data.get("helltide") or {}, now)
+            active, secs, _zone = evaluate_helltide(data.get("helltide") or {}, now)
+            exp_active, exp_secs, _exp_zone = evaluate_helltide(
+                data.get("helltide_expansion") or {},
+                now,
+                offset_seconds=EXPANSION_HELLTIDE_OFFSET_SECONDS,
+            )
             prefix = "HT" if english else "狂潮"
-            if active:
-                text = f"{prefix} {format_countdown(secs)}"
+            exp_prefix = "Exp" if english else "资料片"
+            base_text = format_countdown(secs) if active else f"+{format_countdown(secs)}"
+            exp_text = format_countdown(exp_secs) if exp_active else f"+{format_countdown(exp_secs)}"
+            text = f"{prefix} {base_text} / {exp_prefix} {exp_text}"
+            if active or exp_active:
                 state = "active"
             else:
-                text = f"{prefix} +{format_countdown(secs)}"
-                state = "urgent" if secs <= URGENT_SECONDS else "normal"
-            if zone and not active:
-                pass
+                state = "urgent" if min(secs, exp_secs) <= URGENT_SECONDS else "normal"
             entries.append(("helltide", text, state))
 
         if show_boss:

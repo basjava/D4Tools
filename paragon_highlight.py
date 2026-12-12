@@ -4,7 +4,7 @@ from concurrent.futures import ThreadPoolExecutor
 import cv2
 import numpy as np
 
-from skill_highlight import unchanged_fraction
+from skill_highlight import abilities_tab_active, unchanged_fraction
 
 
 class ParagonTracking:
@@ -103,9 +103,10 @@ def locate_boards(gray, boards, sidebar=False):
     crop = gray[top:bottom, left:right]
     image = cv2.createCLAHE(clipLimit=2.5, tileGridSize=(8, 6)).apply(crop)
     smooth = cv2.medianBlur(image, 3)
-    circles = [cv2.HoughCircles(smooth, cv2.HOUGH_GRADIENT, 1, 7, param1=68,
+    passes = ((5, 2, 4, 6), (7, 3, 7, 8), (7, 6, 10, 12), (7, 9, 15, 12))
+    circles = [cv2.HoughCircles(smooth, cv2.HOUGH_GRADIENT, 1, min_dist, param1=68,
                                 param2=threshold, minRadius=lo, maxRadius=hi)
-               for lo, hi, threshold in ((3, 7, 8), (6, 10, 12), (9, 15, 12))]
+               for min_dist, lo, hi, threshold in passes]
     groups = [group[0] for group in circles if group is not None]
     if not groups:
         return []
@@ -117,19 +118,22 @@ def locate_boards(gray, boards, sidebar=False):
     delta = np.abs(points[:, None, :2] - points[None, :, :2])
     gaps = np.concatenate((delta[:, :, 0][delta[:, :, 1] < 2],
                            delta[:, :, 1][delta[:, :, 0] < 2]))
-    gaps = gaps[(gaps >= 10) & (gaps < 34)]
+    gaps = gaps[(gaps >= 6) & (gaps < 34)]
     if not len(gaps):
         return []
     weights = np.bincount(np.rint(gaps * 2).astype(int), minlength=70)
-    pitches = sorted(range(20, 68), key=lambda k: weights[k], reverse=True)[:7]
+    pitches = sorted(range(12, 68), key=lambda k: weights[k], reverse=True)[:7]
     steps = sorted({pitch/2 + offset for pitch in pitches for offset in (-.25, 0, .25)}
                    | {12.25, 12.5, 12.75, 13.0})
     for step in steps:
+        min_ratio, max_ratio = (.28, .52) if step < 9.5 else (.33, .49)
+        stamp_r = 2 if step < 9.5 else 3
+        min_scores = 90 if step < 9.5 else 150
         scores = np.zeros((ch + 2*pad, cw + 2*pad), dtype=np.float32)
         for x, y, radius in points:
-            if step*.33 <= radius <= step*.49:
-                cv2.circle(scores, (round(x)+pad, round(y)+pad), 3, 1, -1)
-        if np.count_nonzero(scores) < 150:
+            if step * min_ratio <= radius <= step * max_ratio:
+                cv2.circle(scores, (round(x)+pad, round(y)+pad), stamp_r, 1, -1)
+        if np.count_nonzero(scores) < min_scores:
             continue
         visible = np.zeros_like(scores)
         visible[pad:pad+ch, pad:pad+cw] = 1
@@ -177,8 +181,4 @@ def locate_boards(gray, boards, sidebar=False):
 
 
 def paragon_tab_active(frame, sidebar=False):
-    h, w = frame.shape[:2]
-    x, y, right, bottom = (.829, .079, .860, .12) if sidebar else (.512, .019, .543, .057)
-    tab = frame[round(h*y):round(h*bottom), round(w*x):round(w*right)]
-    b, g, r = (tab[:, :, i].astype(np.int16) for i in range(3))
-    return np.mean((r > 55) & (r > g * 1.65) & (r > b * 1.65)) > .28
+    return abilities_tab_active(frame, "paragon", sidebar)

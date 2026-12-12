@@ -99,6 +99,28 @@ def _draw_runes(img, s, k):
     cv2.line(img, (c, 6 * k), (10 * k, 8 * k), _hex_bgra("#ff9c66"), round(1.1 * k), cv2.LINE_AA)
 
 
+def _draw_inspector(img, _s, k):
+    cv2.rectangle(img, (2 * k, 2 * k), (14 * k, 14 * k), _hex_bgra("#141010"), -1)
+    cv2.rectangle(img, (2 * k, 2 * k), (14 * k, 14 * k), _hex_bgra("#76e86b"), round(1.1 * k), cv2.LINE_AA)
+    cv2.rectangle(img, (4 * k, 5 * k), (12 * k, 7 * k), _hex_bgra("#ffd24d"), -1)
+    cv2.rectangle(img, (4 * k, 9 * k), (10 * k, 11 * k), _hex_bgra("#a3ff94"), -1)
+
+
+def _draw_bag_grid(img, _s, k):
+    cv2.rectangle(img, (2 * k, 2 * k), (14 * k, 14 * k), _hex_bgra("#1d1a18"), -1)
+    cv2.rectangle(img, (2 * k, 2 * k), (7 * k, 7 * k), _hex_bgra("#76e86b"), -1)
+    cv2.rectangle(img, (9 * k, 2 * k), (14 * k, 7 * k), _hex_bgra("#3d3835"), -1)
+    cv2.rectangle(img, (2 * k, 9 * k), (7 * k, 14 * k), _hex_bgra("#3d3835"), -1)
+    cv2.rectangle(img, (9 * k, 9 * k), (14 * k, 14 * k), _hex_bgra("#ffd24d"), -1)
+
+
+def _draw_loot_alert(img, s, k):
+    c = s // 2
+    pts = np.array([[c, 2 * k], [9 * k, 6 * k], [14 * k, c], [9 * k, 10 * k], [c, 14 * k], [7 * k, 10 * k], [2 * k, c], [7 * k, 6 * k]], dtype=np.int32)
+    cv2.fillPoly(img, [pts], _hex_bgra("#ef76ff"))
+    cv2.polylines(img, [pts], True, _hex_bgra("#220b26"), round(0.9 * k), cv2.LINE_AA)
+
+
 ICON_SPECS = {
     "worm": lambda i, s, k: _draw_ring(i, s, k, "#220b26", "#ef76ff", "#fff4ff"),
     "chest_mystery": lambda i, s, k: _draw_diamond(i, s, k, "#332005", "#ffd24d", "#fff7cc"),
@@ -115,6 +137,9 @@ ICON_SPECS = {
     "timer_legion": lambda i, s, k: _draw_timer_badge(i, s, k, "#7be3ff"),
     "builds": _draw_builds,
     "runes": _draw_runes,
+    "inspector": _draw_inspector,
+    "bag_grid": _draw_bag_grid,
+    "loot_alert": _draw_loot_alert,
 }
 
 

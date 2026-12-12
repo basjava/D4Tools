@@ -7,38 +7,46 @@
 [简体中文](README.md) · English
 
 [![GitHub release](https://img.shields.io/github/v/release/basjava/D4Tools)](https://github.com/basjava/D4Tools/releases/latest)
+[![Platform: Windows x64](https://img.shields.io/badge/platform-Windows%20x64-0078D4)](#system-requirements)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
-A completely free Windows overlay for Diablo IV. Purple rings show possible Hellwyrm spawn locations on the world map and minimap.
+A completely free, open-source, zero-injection Windows visual overlay for Diablo IV. Using OpenCV matching, native Windows OCR, and a flicker-free Win32 layered overlay, D4Tools provides live map markers, dual Helltide & event countdowns, build tracking for skill trees & paragon boards, resource/health percentages, hover item scoring, backpack grid helpers, and ground loot alerts.
 
-**[Download for Windows x64](https://github.com/basjava/D4Tools/releases/latest/download/D4HelltideOverlay.exe)** · [Release notes](https://github.com/basjava/D4Tools/releases) · [Report an issue](https://github.com/basjava/D4Tools/issues)
+**[Download for Windows x64](https://github.com/basjava/D4Tools/releases/latest/download/D4Tools.exe)** · [Release notes](https://github.com/basjava/D4Tools/releases) · [Product Roadmap (PRD)](docs/PRD.md) · [Report an issue](https://github.com/basjava/D4Tools/issues)
 
 ## Features
 
-- Automatically shows markers on the world map or the default top-right minimap while Diablo IV is in the foreground.
-- Follows world map panning and zooming. Marker sizes adjust gently as you zoom.
-- Updates minimap markers as your character moves.
-- Lets mouse input pass through to the game.
-- Supports English and Simplified Chinese. The control window remembers your language selection.
+All modules are organized in a numbered two-column control window (`1–10`) with shape/color map legend icons:
 
-## Quick start
+- **1. Map & Helltide Overlay**: Follows world map panning/zooming and the top-right minimap with independent toggles for **Hellwyrms, Mystery chests, Steel chests, Helltide events, Blood Maiden altars, World events, Cellars, and Dungeon aspects**, plus an **Active zone only** filter and a compact top-left world map legend.
+- **2. Build Comparison (D2Core / Maxroll)**:
+  - Highlights target nodes on both **Skill Tree** and **Paragon** panels (fullscreen and sidebar, including minimum-zoom sidebar detection and tooltip occlusion retention);
+  - Displays **Paragon board unlock order & rotation counts** alongside the board without obstructing the keyword search bar;
+  - Includes a full-slot gear/aspect checklist, **dungeon aspect map labels & build highlights** (with build-only & hide-unlocked filters), and **duplicate equipped aspect conflict warnings**.
+- **3. Health & Resource Percentages**: Draws clean percentage readouts directly on the health and primary resource globes (e.g., `85%`) and auto-hides in menus.
+- **4–7. World Event Timers (Helltide / Boss / Legion)**: Hugs the outer bottom edge of the minimap without covering the Torment badge, tracking **both the `:00` base-Sanctuary Helltide and `:30` Expansion Helltide (Nahantu / Skovos)** alongside World Boss and Legion timers.
+- **8. Hover Item Scoring (Tooltip OCR)**: Uses native `Windows.Media.Ocr` to evaluate item quality, Item Power, Greater Affixes, and build affix matches when hovering item tooltips.
+- **9. Bag Grid Helper**: Tracks `3×11` backpack slot pixel hashes, dimming low-match gear and keeping green badges on matches (auto-clearing when slot contents change).
+- **10. Ground Loot Alerts**: Periodically scans combat frames for Mythic/Unique/Greater-Affix item label strips and highlights high-value drops on screen.
+- **Flicker-Free Click-Through Canvas**: Rendered via Win32 `UpdateLayeredWindow` + GDI+ so cursor clicks and scrolling pass straight through to the game without cursor flicker.
 
-1. Download and run `D4HelltideOverlay.exe` on Windows x64.
-2. Set Diablo IV to **Windowed** or **Windowed Fullscreen**.
-3. After the overlay loads its data, return to the game. Use the stock top-right minimap or open the world map to see nearby spawn points.
-4. To close the app, select **Exit overlay** in the control window.
+## Development Progress ([PRD](docs/PRD.md))
 
-The first launch requires internet access to download maps and coordinates from [Helltides.com](https://helltides.com/). Later launches reuse the cache and attempt a refresh after 24 hours. The markers show possible spawn points. Actual spawns depend on the game instance, Helltide threat level, and War Plan.
+- **Core Architecture & Layered Overlay**: ✅ Done (`win_overlay.py`, `settings.py`, bilingual numbered control window)
+- **Phase 1 — Maps & Event Timers** (`F-01`–`F-03`): ✅ Done (dual `:00`/`:30` Helltides, chests, events, rituals, cellars, compact world legend)
+- **Phase 2 — Build, Paragon & Aspect Loop** (`F-04`, `F-05`, `F-07`): ✅ Done (min-zoom sidebar Paragon matching, unlock/rotation plan box, duplicate aspect conflict warnings)
+- **Phase 3 — Loot & Bag Intelligence** (`F-06`, `F-08`, `F-09`): ✅ Core Implemented (`win_ocr.py`, `tooltip_inspector.py`, `bag_grid.py`, `loot_detector.py`; `F-10` reference window simplified out of the main UI)
+- **Phase 4 — Vendors, Seasonal Layers & Hotkeys** (`F-11`, `F-12`): ⏳ Planned
 
-To verify the download, compare its hash with `SHA256SUMS.txt` on the release page.
+## System Requirements
 
-```powershell
-Get-FileHash .\D4HelltideOverlay.exe -Algorithm SHA256
-```
+- Windows x64 and Diablo IV PC client (**Windowed** or **Windowed Fullscreen**).
+- Windows OCR language pack installed for the client language (Simplified Chinese / English) when using hover tooltip scoring.
+- Internet access on first run to fetch reference maps and event feeds; cached under `%LOCALAPPDATA%\D4HelltideOverlay`.
 
-## Build from source
+## Build and Run from Source
 
-Use Windows x64 and Python 3.12 with Tk.
+Requires Windows x64, Python 3.12, and Tk:
 
 ```powershell
 git clone https://github.com/basjava/D4Tools.git
@@ -48,27 +56,19 @@ py -3.12 -m venv .venv
 .\.venv\Scripts\python.exe overlay.py
 ```
 
-To build the standalone executable:
+Run the unit test suite:
+
+```powershell
+.\.venv\Scripts\python.exe -m unittest discover -s tests -v
+```
+
+Build standalone `dist\D4Tools.exe`:
 
 ```powershell
 .\.venv\Scripts\python.exe -m pip install -r requirements-build.txt
 .\build.ps1
 ```
 
-The build script clears `dist` and writes a fresh `dist\D4Tools.exe` each time.
+## Privacy & License
 
-Update `VERSION` in `overlay.py` for each release. The control window shows the version separately from the fixed application title and EXE filename.
-
-## Troubleshooting and privacy
-
-- **No world map markers** — Bring the game to the foreground, zoom in slightly, or move the Helltide region toward the center of the map.
-- **No minimap markers** — Use the default top-right rectangular minimap. Markers appear only for spawn points in view. Towns, dungeons, and obscured terrain may prevent matching.
-- **Loading error** — Check that Helltides.com is reachable and review `%LOCALAPPDATA%\D4HelltideOverlay\overlay.log`.
-
-The overlay uses OpenCV to match the foreground game window to reference terrain. Captured frames are processed in memory on your PC. Maps, settings, and logs are stored under `%LOCALAPPDATA%\D4HelltideOverlay`.
-
-Issues and pull requests are welcome. When reporting a map alignment problem, include the app version, game resolution, display mode, and map region.
-
-## License and credits
-
-Source code is licensed under the [MIT License](LICENSE). © 2026 basjava. Spawn coordinates and reference maps are provided by [Helltides.com](https://helltides.com/). Third-party dependency notices are included with the release. Diablo IV and related trademarks belong to their respective owners. This is an independent community project.
+Frame capture, computer vision, and OCR run locally in memory with no memory reading or DLL injection. Source code is licensed under the [MIT License](LICENSE). Spawn coordinates and event feeds are sourced from community trackers such as [Helltides.com](https://helltides.com/). Diablo IV and related trademarks belong to their respective owners.

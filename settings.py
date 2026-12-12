@@ -20,6 +20,9 @@ DEFAULTS = {
     "timer_helltide": True,
     "timer_boss": True,
     "timer_legion": True,
+    "hover_inspect_enabled": True,
+    "bag_grid_enabled": True,
+    "loot_alert_enabled": True,
 }
 
 
