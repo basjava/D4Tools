@@ -19,7 +19,15 @@ def fetch_build(url):
         return fetch_maxroll_build(url)
     if host in {"d4builds.gg", "www.d4builds.gg"}:
         return fetch_d4builds_build(url)
-    raise ValueError("Unsupported build URL: currently supports D2Core, Maxroll, and D4Builds")
+    if host in {
+        "mobalytics.gg", "www.mobalytics.gg",
+        "infinitybuilds.gg", "www.infinitybuilds.gg", "tools.infinitybuilds.gg",
+    }:
+        from planner_import import fetch_browser_build
+        return fetch_browser_build(url)
+    raise ValueError(
+        "Unsupported build URL: currently supports D2Core, Maxroll, D4Builds, Mobalytics, and InfinityBuilds"
+    )
 
 
 def fetch_maxroll(url):

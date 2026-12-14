@@ -37,7 +37,7 @@ D4Tools 是一款面向《暗黑破坏神 IV》（Diablo IV）PC 端的**纯免�
 | 地图地形追踪引擎 | 世界大地图特征匹配与光流跟踪、右上角小地图多尺度地形定位、左上角紧凑双列图例 | [tracker.py](../src/tracker.py), [minimap.py](../src/minimap.py) |
 | 地狱狂潮、世界事件与地下城点位 | 狂潮蠕虫、神秘/钢铁宝箱、狂潮事件、祭坛、世界事件、地窖、地下城威能映射与构筑高亮 | [helltides_data.py](../src/helltides_data.py), [world_data.py](../src/world_data.py), [aspects_data.py](../src/aspects_data.py) |
 | 双周期世界事件倒计时 | 小地图下方贴边展示旧大陆整点狂潮与资料片半点狂潮（纳汉图/斯科沃斯）、世界首领、军团倒计时 | [event_timers.py](../src/event_timers.py) |
-| 构筑导入、技能树与巅峰对照 | D2Core / Maxroll 构筑导入，技能树/巅峰盘全屏与侧边栏自动对齐高亮、解锁顺序与旋转次数悬浮面板、威能重复告警 | [builds.py](../src/builds.py), [d2core.py](../src/d2core.py), [build_window.py](../src/build_window.py), [skill_highlight.py](../src/skill_highlight.py), [paragon_highlight.py](../src/paragon_highlight.py) |
+| 构筑导入、技能树与巅峰对照 | D2Core / Maxroll / D4Builds 直接导入；Mobalytics / InfinityBuilds 通过本机 WebView2 弹窗读取页面构筑数据（含技能树与巅峰节点）。技能树/巅峰盘全屏与侧边栏自动对齐高亮、解锁顺序与旋转次数悬浮面板、威能重复告警 | [builds.py](../src/builds.py), [d2core.py](../src/d2core.py), [planner_import.py](../src/planner_import.py), [webview_host.py](../src/webview_host.py), [build_window.py](../src/build_window.py), [skill_highlight.py](../src/skill_highlight.py), [paragon_highlight.py](../src/paragon_highlight.py) |
 | HUD 实时读数 | 底部血球与资源球百分比直读（如 `85%`），菜单打开时自动隐藏 | [hud_readout.py](../src/hud_readout.py) |
 | Phase 3 战利品与背包智能 | Windows 原生 WinRT OCR、悬停 Tooltip 词缀评分、3×11 背包像素指纹置灰/保留角标、地面高价值掉落高亮 | [win_ocr.py](../src/win_ocr.py), [tooltip_inspector.py](../src/tooltip_inspector.py), [bag_grid.py](../src/bag_grid.py), [loot_detector.py](../src/loot_detector.py) |
 | 配置与双语图标框架 | `settings.json` 持久化、双列编号控制窗与图例图标、`简体中文 / English` 切换 | [settings.py](../src/settings.py), [translations.py](../src/translations.py), [ui_icons.py](../src/ui_icons.py) |
