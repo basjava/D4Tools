@@ -67,7 +67,8 @@ class ParagonTracking:
                 displayed = []
         if self.pending is None and (not self.markers or changed) and now >= self.next_search:
             self.pending = self.executor.submit(locate_boards, image, boards, sidebar), self.generation, image
-            self.next_search = now + (.12 if not self.markers else .35)
+            # Hold longer between searches once a board lock is stable.
+            self.next_search = now + (.12 if not self.markers else .55)
         return displayed
 
 

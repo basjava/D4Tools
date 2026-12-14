@@ -80,9 +80,11 @@ def right_sidebar_open(frame):
     )
 
 
-def character_sidebar_tab(frame):
+def character_sidebar_tab(frame, sidebar_open=None):
     """Return 'equip', 'talisman', or None depending on active right-side Character tab."""
-    if not right_sidebar_open(frame):
+    if sidebar_open is None:
+        sidebar_open = right_sidebar_open(frame)
+    if not sidebar_open:
         return None
     if skill_tab_active(frame, sidebar=True) or paragon_tab_active(frame, sidebar=True):
         return None
@@ -105,9 +107,11 @@ def character_sidebar_tab(frame):
     return None
 
 
-def read_hud(frame):
+def read_hud(frame, sidebar_open=None):
     """Return marker coordinates and percentages, or nothing without the HUD."""
-    if right_sidebar_open(frame):
+    if sidebar_open is None:
+        sidebar_open = right_sidebar_open(frame)
+    if sidebar_open:
         return []
     height, width = frame.shape[:2]
     scale = height / 720
