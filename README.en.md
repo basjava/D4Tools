@@ -38,7 +38,7 @@ All modules are organized in a numbered two-column control window (`1–11`) wit
 - **Phase 1 — Maps & Event Timers** (`F-01`–`F-03`): ✅ Done (dual `:00`/`:30` Helltides, chests, events, rituals, cellars, compact world legend)
 - **Phase 2 — Build, Paragon & Aspect Loop** (`F-04`, `F-05`, `F-07`): ✅ Done (D2Core/Maxroll/D4Builds imports, sidebar gear & talisman annotations, fast Paragon matching, unlock/rotation/glyph plan, duplicate aspect conflict warnings)
 - **Phase 3 — Loot & Bag Intelligence** (`F-06`, `F-08`, `F-09`): ✅ Core Implemented (`win_ocr.py`, `tooltip_inspector.py`, `bag_grid.py`, `loot_detector.py`; `F-10` reference window simplified out of the main UI)
-- **Phase 4 — Vendors, Seasonal Layers & Hotkeys** (`F-11`, `F-12`): ⏳ Planned
+- **Phase 4 — Vendors, Seasonal Layers & Hotkeys** (`F-11`, `F-12`): ⏳ In progress (`F-12` seasonal JSON map packs shipped; `F-11` vendor scan and global hotkeys still open)
 
 ## System Requirements
 

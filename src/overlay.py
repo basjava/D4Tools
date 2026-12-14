@@ -375,7 +375,7 @@ def work(
                 for x, y, kind, region, lock_scale in points:
                     if not (radius < x * sx < width - radius and height * .13 < y * sy < height * .94):
                         continue
-                    if kind in {"world_event", "cellar"}:
+                    if kind in {"world_event", "cellar", "seasonal"}:
                         world_zoom = lock_scale * sx * (REGION_SCALE.get(region, 14.4) / 14.4)
                         if world_zoom < WORLD_DETAIL_MIN_ZOOM:
                             continue
@@ -503,6 +503,21 @@ class Overlay:
             r = radius * .78
             self.surface.draw_rect(x - r, y - r, x + r, y + r, outline="#0b261d", width=4)
             self.surface.draw_rect(x - r, y - r, x + r, y + r, outline="#5ce0a8", width=2)
+            return
+        if kind == "seasonal":
+            r = radius * .95
+            pts = (
+                x, y - radius,
+                x + r * .7, y - r * .35,
+                x + r, y + r * .2,
+                x + r * .45, y + radius,
+                x - r * .45, y + radius,
+                x - r, y + r * .2,
+                x - r * .7, y - r * .35,
+            )
+            self.surface.draw_polygon(pts, outline="#2a1a08", width=4)
+            self.surface.draw_polygon(pts, outline="#f0c35a", width=2)
+            self.surface.draw_oval(x - 2, y - 2, x + 2, y + 2, fill="#ffe9b0")
             return
         inner = radius - 1
         self.surface.draw_oval(x - radius, y - radius, x + radius, y + radius, outline="#220b26", width=4)
@@ -1028,6 +1043,7 @@ def main():
         prefs["active_zone_only"] = bool(active_zone_checked.get())
         prefs["world_events_enabled"] = bool(world_events_checked.get())
         prefs["cellars_enabled"] = bool(cellars_checked.get())
+        prefs["seasonal_layer_enabled"] = bool(seasonal_checked.get())
         prefs["dungeon_aspects_enabled"] = bool(dungeon_aspects_checked.get())
         prefs["only_build_aspects"] = bool(only_build_aspects_checked.get())
         prefs["hide_unlocked_aspects"] = bool(hide_unlocked_checked.get())
@@ -1056,6 +1072,7 @@ def main():
     active_zone_checked = tk.BooleanVar(value=bool(prefs.get("active_zone_only", False)))
     world_events_checked = tk.BooleanVar(value=bool(prefs.get("world_events_enabled", False)))
     cellars_checked = tk.BooleanVar(value=bool(prefs.get("cellars_enabled", False)))
+    seasonal_checked = tk.BooleanVar(value=bool(prefs.get("seasonal_layer_enabled", False)))
     dungeon_aspects_checked = tk.BooleanVar(value=bool(prefs.get("dungeon_aspects_enabled", True)))
     only_build_aspects_checked = tk.BooleanVar(value=bool(prefs.get("only_build_aspects", False)))
     hide_unlocked_checked = tk.BooleanVar(value=bool(prefs.get("hide_unlocked_aspects", True)))
@@ -1069,6 +1086,7 @@ def main():
             rituals_checked.get(),
             world_events_checked.get(),
             cellars_checked.get(),
+            seasonal_checked.get(),
             dungeon_aspects_checked.get(),
         )):
             map_enabled.set()
@@ -1247,6 +1265,7 @@ def main():
         (rituals_checked, "rituals", toggle_map_layer, "ritual"),
         (world_events_checked, "world_events", toggle_map_layer, "world_event"),
         (cellars_checked, "cellars", toggle_map_layer, "cellar"),
+        (seasonal_checked, "seasonal_layer", toggle_map_layer, "seasonal"),
         (dungeon_aspects_checked, "dungeon_aspects", toggle_map_layer, "dungeon_aspects"),
         (active_zone_checked, "active_zone_only", persist_settings, None),
         (only_build_aspects_checked, "only_build_aspects", persist_settings, None),
@@ -1344,6 +1363,7 @@ def main():
                 "ritual": rituals_checked.get(),
                 "world_event": world_events_checked.get(),
                 "cellar": cellars_checked.get(),
+                "seasonal": seasonal_checked.get(),
             }
             zone_filter = timer_store.active_helltide_zone() if active_zone_checked.get() else None
             build_keys = build_info["keys"] if build_info else set()
@@ -1411,6 +1431,7 @@ def main():
                     ("ritual", "rituals"),
                     ("world_event", "world_events"),
                     ("cellar", "cellars"),
+                    ("seasonal", "seasonal_layer"),
                 ):
                     if enabled_map_kinds.get(kind):
                         legend_items.append((kind, strings[label_key]))
