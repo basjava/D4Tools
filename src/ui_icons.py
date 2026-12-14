@@ -130,6 +130,26 @@ def _draw_sidebar_build(img, s, k):
     cv2.circle(img, (c, 10 * k), max(1, round(1.1 * k)), _hex_bgra("#ff9438"), -1)
 
 
+def _draw_seasonal(img, s, k):
+    c = s // 2
+    pts = np.array(
+        [
+            [c, round(1.8 * k)],
+            [round(11.2 * k), round(5.2 * k)],
+            [round(14.0 * k), c],
+            [round(11.2 * k), round(10.8 * k)],
+            [c, round(14.2 * k)],
+            [round(4.8 * k), round(10.8 * k)],
+            [round(2.0 * k), c],
+            [round(4.8 * k), round(5.2 * k)],
+        ],
+        dtype=np.int32,
+    )
+    cv2.polylines(img, [pts], True, _hex_bgra("#2a1a08"), round(2.2 * k), cv2.LINE_AA)
+    cv2.polylines(img, [pts], True, _hex_bgra("#f0c35a"), round(1.2 * k), cv2.LINE_AA)
+    cv2.circle(img, (c, c), round(1.4 * k), _hex_bgra("#ffe9b0"), -1, cv2.LINE_AA)
+
+
 ICON_SPECS = {
     "worm": lambda i, s, k: _draw_ring(i, s, k, "#220b26", "#ef76ff", "#fff4ff"),
     "chest_mystery": lambda i, s, k: _draw_diamond(i, s, k, "#332005", "#ffd24d", "#fff7cc"),
@@ -138,6 +158,7 @@ ICON_SPECS = {
     "ritual": lambda i, s, k: _draw_diamond(i, s, k, "#2e060a", "#ff4d5a", "#ffd6d9"),
     "world_event": lambda i, s, k: _draw_ring(i, s, k, "#102330", "#7cb8ff"),
     "cellar": lambda i, s, k: _draw_square(i, s, k, "#0b261d", "#5ce0a8"),
+    "seasonal": _draw_seasonal,
     "dungeon_aspects": _draw_dungeon,
     "hud": _draw_hud,
     "timers": _draw_timers,
