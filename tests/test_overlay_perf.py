@@ -14,6 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 # win_ocr binds WinRT DLLs at import time; stub it on non-Windows CI hosts.
 sys.modules.setdefault("win_ocr", types.SimpleNamespace(WinOcrEngine=MagicMock))
 
+import bag_grid
 import loot_detector
 import minimap
 import skill_highlight
@@ -100,6 +101,28 @@ class OverlayPerfTests(unittest.TestCase):
         frame = np.zeros((720, 1280, 3), np.uint8)
         self.assertEqual(read_hud(frame, sidebar_open=True), [])
         self.assertIsNone(character_sidebar_tab(frame, sidebar_open=False))
+
+    def test_stash_grid_caches_and_invalidates(self):
+        gray = np.full((720, 1280), 30, dtype=np.uint8)
+        x0, y0, x1, y1, rows, cols = bag_grid.stash_grid_bounds(1280, 720)
+        cw, ch = (x1 - x0) / cols, (y1 - y0) / rows
+        cx = round(x0 + 1.5 * cw)
+        cy = round(y0 + 2.5 * ch)
+        tracker = bag_grid.BagGridTracker()
+        tracker.record(gray, (cx, cy), {"verdict": "junk", "color": "#ff8a7a", "short": "0/3"})
+        self.assertEqual(len(tracker.markers(gray)), 1)
+        key = next(iter(tracker._cells))
+        self.assertEqual(key[0], "stash")
+        changed = gray.copy()
+        rx0, ry0, rx1, ry1 = (
+            round(x0 + key[2] * cw),
+            round(y0 + key[1] * ch),
+            round(x0 + (key[2] + 1) * cw),
+            round(y0 + (key[1] + 1) * ch),
+        )
+        changed[ry0:ry1, rx0:rx1] = 200
+        self.assertEqual(tracker.markers(changed), [])
+        self.assertNotIn(key, tracker._cells)
 
 
 class _FakeSift:
