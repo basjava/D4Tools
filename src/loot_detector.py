@@ -9,24 +9,28 @@ def detect_ground_loot(pixels):
         return []
     h, w = pixels.shape[:2]
     scale = h / 720.0
-    x0, x1 = round(0.10 * w), round(0.88 * w)
-    y0, y1 = round(0.08 * h), round(0.76 * h)
+    x0, x1 = round(0.16 * w), round(0.84 * w)
+    y0, y1 = round(0.18 * h), round(0.70 * h)
     roi = pixels[y0:y1, x0:x1, :3]
     if roi.size == 0:
         return []
 
-    b, g, r = (roi[:, :, idx].astype(np.int16) for idx in range(3))
+    # Half-resolution scan keeps color masks under a few milliseconds at 1440p/4K.
+    small = cv2.resize(roi, (0, 0), fx=0.5, fy=0.5, interpolation=cv2.INTER_AREA)
+    inv = 2.0
+    b, g, r = (small[:, :, idx].astype(np.int16) for idx in range(3))
     # Mythic Unique magenta-purple label text/trim.
     mythic_mask = ((r > 145) & (b > 165) & (g < 120) & (r - g > 45) & (b - g > 55)).astype(np.uint8)
     # Unique / Ancestral warm gold-tan label trim (narrow horizontal bar with dark interior).
     unique_mask = ((r > 155) & (g > 110) & (g < 185) & (b < 95) & (r - b > 70)).astype(np.uint8)
 
-    k_w = max(9, round(18 * scale) | 1)
-    k_h = max(3, round(4 * scale) | 1)
+    small_scale = scale * 0.5
+    k_w = max(5, round(18 * small_scale) | 1)
+    k_h = max(3, round(4 * small_scale) | 1)
     kernel = np.ones((k_h, k_w), np.uint8)
 
-    min_w, max_w = round(55 * scale), round(290 * scale)
-    min_h, max_h = round(12 * scale), round(34 * scale)
+    min_w, max_w = round(55 * small_scale), round(290 * small_scale)
+    min_h, max_h = round(12 * small_scale), round(34 * small_scale)
     font_size = max(9, min(30, round(9.5 * scale)))
 
     markers = []
@@ -42,13 +46,17 @@ def detect_ground_loot(pixels):
                 continue
             if bw / max(1, bh) < 2.2 or area < bw * bh * 0.18:
                 continue
-            gx, gy = x0 + bx, y0 + by
             # Confirm it sits on a dark Diablo IV ground label backdrop rather than bright VFX.
-            patch = roi[by:by + bh, bx:bx + bw]
+            patch = small[by:by + bh, bx:bx + bw]
             dark_fraction = float((patch.max(axis=2) < 55).mean())
             if dark_fraction < 0.35:
                 continue
-            markers.append((gx - 2, gy - 2, font_size, ("loot", bw + 4, bh + 4, color, kind)))
+            gx = x0 + round(bx * inv) - 2
+            gy = y0 + round(by * inv) - 2
+            markers.append((
+                gx, gy, font_size,
+                ("loot", round(bw * inv) + 4, round(bh * inv) + 4, color, kind),
+            ))
             if len(markers) >= 6:
                 return markers
     return markers

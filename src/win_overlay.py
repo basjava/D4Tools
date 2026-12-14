@@ -368,14 +368,17 @@ def argb(color):
 
 
 class ScreenCapture:
-    """Capture desktop client regions via GDI BitBlt without CAPTUREBLT cursor flicker."""
+    """Capture desktop client regions via GDI BitBlt without CAPTUREBLT cursor flicker.
+
+    Two DIB buffers swap each grab so the returned frame stays valid until the grab
+    after next, without allocating a fresh ``.copy()`` every frame.
+    """
 
     def __init__(self):
         self._src_dc = None
         self._mem_dc = None
-        self._hbmp = None
-        self._old_bmp = None
-        self._array = None
+        self._slots = [None, None]  # each: (hbmp, old_bmp, array)
+        self._active = 0
         self._size = (0, 0)
 
     def __enter__(self):
@@ -386,20 +389,24 @@ class ScreenCapture:
     def __exit__(self, *_exc):
         self.close()
 
-    def _release_dib(self):
-        if self._hbmp:
-            if self._mem_dc and self._old_bmp:
-                _select_object(self._mem_dc, self._old_bmp)
-            _delete_object(self._hbmp)
-            self._hbmp = None
-            self._old_bmp = None
-            self._array = None
-            self._size = (0, 0)
+    def _release_slot(self, index):
+        slot = self._slots[index]
+        if not slot:
+            return
+        hbmp, old_bmp, _array = slot
+        if self._mem_dc and old_bmp:
+            _select_object(self._mem_dc, old_bmp)
+        if hbmp:
+            _delete_object(hbmp)
+        self._slots[index] = None
 
-    def _ensure_dib(self, width, height):
-        if self._size == (width, height) and self._array is not None:
-            return True
-        self._release_dib()
+    def _release_dib(self):
+        for index in (0, 1):
+            self._release_slot(index)
+        self._size = (0, 0)
+        self._active = 0
+
+    def _make_slot(self, width, height):
         bmi = BITMAPINFOHEADER(
             biSize=ct.sizeof(BITMAPINFOHEADER),
             biWidth=width,
@@ -411,12 +418,26 @@ class ScreenCapture:
         bits = ct.c_void_p()
         hbmp = _create_dib_section(self._mem_dc, ct.byref(bmi), DIB_RGB_COLORS, ct.byref(bits), None, 0)
         if not hbmp or not bits.value:
-            return False
-        self._hbmp = hbmp
-        self._old_bmp = _select_object(self._mem_dc, hbmp)
+            return None
+        old_bmp = _select_object(self._mem_dc, hbmp)
         buf = (ct.c_uint8 * (width * height * 4)).from_address(bits.value)
-        self._array = np.ctypeslib.as_array(buf).reshape((height, width, 4))
+        array = np.ctypeslib.as_array(buf).reshape((height, width, 4))
+        # Deselect so the other slot can own the DC; grab reselects before BitBlt.
+        _select_object(self._mem_dc, old_bmp)
+        return hbmp, old_bmp, array
+
+    def _ensure_dib(self, width, height):
+        if self._size == (width, height) and all(self._slots):
+            return True
+        self._release_dib()
+        for index in (0, 1):
+            slot = self._make_slot(width, height)
+            if slot is None:
+                self._release_dib()
+                return False
+            self._slots[index] = slot
         self._size = (width, height)
+        self._active = 0
         return True
 
     def grab(self, left, top, width, height):
@@ -425,16 +446,22 @@ class ScreenCapture:
             return None
         if not self._ensure_dib(width, height):
             return None
+        self._active ^= 1
+        hbmp, old_bmp, array = self._slots[self._active]
+        _select_object(self._mem_dc, hbmp)
         # Omit CAPTUREBLT so Windows skips layered overlays and does not blink the mouse cursor.
-        if not _bit_blt(self._mem_dc, 0, 0, width, height, self._src_dc, left, top, SRCCOPY):
+        ok = _bit_blt(self._mem_dc, 0, 0, width, height, self._src_dc, left, top, SRCCOPY)
+        if not ok:
             _release_dc(None, self._src_dc)
             self._src_dc = _get_dc(None)
-            if not self._src_dc or not _bit_blt(
+            ok = bool(self._src_dc) and _bit_blt(
                 self._mem_dc, 0, 0, width, height, self._src_dc, left, top, SRCCOPY
-            ):
-                return None
+            )
+        _select_object(self._mem_dc, old_bmp)
+        if not ok:
+            return None
         _gdi_flush()
-        return self._array.copy()
+        return array
 
     def close(self):
         self._release_dib()

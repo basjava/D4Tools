@@ -8,7 +8,8 @@ import cv2
 import numpy as np
 
 ATLAS_SCALE = .42
-SEARCH_WIDTHS = (24, 26, 29, 32, 35, 39, 40, 41, 43, 47, 52, 57, 63, 70, 77, 85, 94, 104, 115, 127)
+# Coarse cold search first; local refine restores the denser width ladder.
+SEARCH_WIDTHS = (24, 29, 35, 41, 47, 57, 70, 85, 104, 127)
 SEARCH_MARGIN = 21
 TERRAIN_INSET = .035
 
