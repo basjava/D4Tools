@@ -174,7 +174,10 @@ def create_build_panel(root, language, select_highlight, history_path,
         link.set(next(display for display, address in history_choices().items() if address == last_url))
     button = label(ttk.Button(frame, command=lambda: start()), "导入", "Import")
     button.grid(row=0, column=2)
-    title = tk.StringVar(value=tr("粘贴暗黑核或 Maxroll 构筑链接", "Paste a D2Core or Maxroll planner link"))
+    title = tk.StringVar(value=tr(
+        "粘贴暗黑核、Maxroll、D4Builds、Mobalytics 或 InfinityBuilds 链接",
+        "Paste a D2Core, Maxroll, D4Builds, Mobalytics, or InfinityBuilds link",
+    ))
     ttk.Label(frame, textvariable=title, width=1, anchor="w").grid(
         row=1, column=0, columnspan=2, sticky="ew", pady=8
     )
@@ -561,7 +564,10 @@ def create_build_panel(root, language, select_highlight, history_path,
         for widget, zh, en in localized:
             widget.configure(text=tr(zh, en))
         if not profiles and pending_callback is None:
-            title.set(tr("粘贴暗黑核、Maxroll 或 D4Builds 构筑链接", "Paste a D2Core, Maxroll or D4Builds link"))
+            title.set(tr(
+                "粘贴暗黑核、Maxroll、D4Builds、Mobalytics 或 InfinityBuilds 链接",
+                "Paste a D2Core, Maxroll, D4Builds, Mobalytics, or InfinityBuilds link",
+            ))
         render()
 
     trace = language.trace_add("write", refresh_language)
@@ -571,7 +577,14 @@ def create_build_panel(root, language, select_highlight, history_path,
         selected = link.get().strip()
         url = history_choices().get(selected, selected)
         button.state(["disabled"])
-        title.set(tr("正在导入…", "Importing…"))
+        from planner_import import BrowserImportError, browser_build_host
+        if browser_build_host(url):
+            title.set(tr(
+                "请在弹出的窗口完成验证，看到构筑后点击「读取构筑」。",
+                "Complete the check in the popup, then choose Read build.",
+            ))
+        else:
+            title.set(tr("正在导入…", "Importing…"))
         future = executor.submit(fetch_build, url)
 
         def finish():
@@ -583,6 +596,9 @@ def create_build_panel(root, language, select_highlight, history_path,
             button.state(["!disabled"])
             try:
                 name, profiles, items = future.result()
+            except BrowserImportError as exc:
+                title.set(tr(exc.zh, exc.en))
+                return
             except (OSError, ValueError, KeyError, TypeError):
                 title.set(tr("导入失败，请检查网络和构筑链接。",
                              "Import failed. Check your connection and planner link."))
