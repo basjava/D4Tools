@@ -360,6 +360,7 @@ class TooltipInspector:
         self._last_box = None
         self._last_cursor = None
         self._still_since = 0.0
+        self._next_box_scan = 0.0
 
     def close(self):
         self._executor.shutdown(wait=False, cancel_futures=True)
@@ -369,11 +370,21 @@ class TooltipInspector:
         self._last_hash = None
         self._last_result = None
         self._last_box = None
+        self._next_box_scan = 0.0
 
     @staticmethod
     def _box_hash(crop):
         small = cv2.resize(cv2.cvtColor(crop, cv2.COLOR_BGRA2GRAY), (12, 12), interpolation=cv2.INTER_AREA)
         return bytes((small // 8).astype(np.uint8).ravel())
+
+    def _box_still_valid(self, pixels, box):
+        gx, gy, bw, bh = box
+        h, w = pixels.shape[:2]
+        if gx < 0 or gy < 0 or gx + bw > w or gy + bh > h or bw < 8 or bh < 8:
+            return False
+        crop = pixels[gy:gy + bh, gx:gx + bw, :3]
+        # Sticky cards stay dark; a bright flash usually means the tooltip closed.
+        return float(crop.max(axis=2).mean()) < 92
 
     def _run_ocr(self, crop, box_hash, build_info, custom_rules, english):
         lines = self._ocr.recognize_lines(crop)
@@ -386,9 +397,15 @@ class TooltipInspector:
             self.reset()
             return None
         cx, cy = cursor_xy
-        if self._last_cursor is None or abs(cx - self._last_cursor[0]) > 4 or abs(cy - self._last_cursor[1]) > 4:
+        moved = (
+            self._last_cursor is None
+            or abs(cx - self._last_cursor[0]) > 4
+            or abs(cy - self._last_cursor[1]) > 4
+        )
+        if moved:
             self._last_cursor = (cx, cy)
             self._still_since = now
+            self._next_box_scan = now
 
         if self._pending is not None and self._pending.done():
             res_hash, verdict = self._pending.result()
@@ -396,7 +413,15 @@ class TooltipInspector:
             self._last_hash = res_hash
             self._last_result = verdict
 
-        box = find_tooltip_box(pixels, cx, cy)
+        box = self._last_box
+        need_scan = moved or now >= self._next_box_scan or box is None
+        if need_scan:
+            box = find_tooltip_box(pixels, cx, cy)
+            self._next_box_scan = now + (0.045 if box is None else 0.08)
+        elif box is not None and not self._box_still_valid(pixels, box):
+            box = find_tooltip_box(pixels, cx, cy)
+            self._next_box_scan = now + (0.045 if box is None else 0.08)
+
         if box is None:
             self._last_box = None
             self._last_hash = None
