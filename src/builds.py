@@ -9,6 +9,13 @@ from d2core import fetch_d2core
 from d4builds import fetch_d4builds_build
 from maxroll import fetch_maxroll_build
 
+# Display names for the import-URL hover tip (keep in sync with fetch_build hosts).
+SUPPORTED_BUILD_SOURCES = (
+    ("暗黑核（D2Core）", "D2Core"),
+    ("Maxroll", "Maxroll"),
+    ("D4Builds", "D4Builds"),
+)
+
 
 def fetch_build(url):
     url = url.strip()

@@ -13,7 +13,17 @@ from aspects_data import (
     lookup_aspect,
     save_unlocked_aspects,
 )
-from builds import build_aspect_targets, build_gear_targets, build_sidebar_panel_data, fetch_build, format_paragon_plan, gear_audit, gear_targets, steps
+from builds import (
+    SUPPORTED_BUILD_SOURCES,
+    build_aspect_targets,
+    build_gear_targets,
+    build_sidebar_panel_data,
+    fetch_build,
+    format_paragon_plan,
+    gear_audit,
+    gear_targets,
+    steps,
+)
 
 SLOT_LABELS = {
     "0": ("头盔", "Helm"),
@@ -70,14 +80,15 @@ def format_slot_name(slot, english):
     return en if english else zh
 
 
-def show_full_link_on_hover(link):
+def attach_hover_tip(widget, text_getter, *, delay_ms=280, wrap=None, extra_hide=()):
+    """Show a temporary tooltip below `widget` while the pointer stays over it."""
     popup = None
     timer = None
 
     def hide(_event=None):
         nonlocal popup, timer
         if timer is not None:
-            link.after_cancel(timer)
+            widget.after_cancel(timer)
             timer = None
         if popup is not None:
             popup.destroy()
@@ -86,34 +97,52 @@ def show_full_link_on_hover(link):
     def show():
         nonlocal popup, timer
         timer = None
-        value = link.get()
-        if not value.strip():
+        value = text_getter()
+        if not value or not str(value).strip():
             return
-        popup = tk.Toplevel(link)
+        popup = tk.Toplevel(widget)
         popup.withdraw()
         popup.overrideredirect(True)
         popup.attributes("-topmost", True)
-        scale = max(1.0, link.winfo_fpixels("1i") / 96.0)
-        tk.Label(popup, text=value, justify="left", padx=8, pady=5, relief="solid",
-                 borderwidth=1, wraplength=min(round(680 * scale), link.winfo_screenwidth() - 32),
-                 background="#fff8dc", foreground="#202020").pack()
+        scale = max(1.0, widget.winfo_fpixels("1i") / 96.0)
+        wraplength = wrap
+        if wraplength is None:
+            wraplength = min(round(680 * scale), widget.winfo_screenwidth() - 32)
+        tk.Label(
+            popup,
+            text=str(value),
+            justify="left",
+            padx=8,
+            pady=5,
+            relief="solid",
+            borderwidth=1,
+            wraplength=wraplength,
+            background="#fff8dc",
+            foreground="#202020",
+        ).pack()
         popup.update_idletasks()
         width, height = popup.winfo_reqwidth(), popup.winfo_reqheight()
-        x = min(link.winfo_rootx(), link.winfo_screenwidth() - width - 8)
-        y = link.winfo_rooty() + link.winfo_height() + 5
-        if y + height > link.winfo_screenheight():
-            y = link.winfo_rooty() - height - 5
+        x = min(widget.winfo_rootx(), widget.winfo_screenwidth() - width - 8)
+        y = widget.winfo_rooty() + widget.winfo_height() + 5
+        if y + height > widget.winfo_screenheight():
+            y = widget.winfo_rooty() - height - 5
         popup.geometry(f"+{max(0, x)}+{max(0, y)}")
         popup.deiconify()
 
     def schedule(_event):
         nonlocal timer
         hide()
-        timer = link.after(350, show)
+        timer = widget.after(delay_ms, show)
 
-    link.bind("<Enter>", schedule, add="+")
-    for event in ("<Leave>", "<ButtonPress>", "<KeyPress>", "<Unmap>", "<Destroy>"):
-        link.bind(event, hide, add="+")
+    widget.bind("<Enter>", schedule, add="+")
+    hide_events = ("<Leave>", "<ButtonPress>", "<Unmap>", "<Destroy>", *extra_hide)
+    for event in hide_events:
+        widget.bind(event, hide, add="+")
+    return hide
+
+
+def show_full_link_on_hover(link):
+    attach_hover_tip(link, link.get, delay_ms=350, extra_hide=("<KeyPress>",))
 
 
 def create_build_panel(root, language, select_highlight, history_path,
@@ -145,7 +174,13 @@ def create_build_panel(root, language, select_highlight, history_path,
 
     frame.columnconfigure(1, weight=1)
     frame.rowconfigure(5, weight=1)
-    ttk.Label(frame, text="D2Core / Maxroll / D4Builds").grid(row=0, column=0, sticky="w")
+    sources_label = label(ttk.Label(frame, cursor="question_arrow"), "可支持站点", "Supported sites")
+    sources_label.grid(row=0, column=0, sticky="w")
+
+    def supported_sources_tip():
+        return "\n".join(en if language.get() == "English" else zh for zh, en in SUPPORTED_BUILD_SOURCES)
+
+    attach_hover_tip(sources_label, supported_sources_tip, wrap=round(280 * dpi_scale))
     try:
         saved = json.loads(history_path.read_text(encoding="utf-8"))
         history = {url: title for url, title in saved.items()
@@ -174,7 +209,7 @@ def create_build_panel(root, language, select_highlight, history_path,
         link.set(next(display for display, address in history_choices().items() if address == last_url))
     button = label(ttk.Button(frame, command=lambda: start()), "导入", "Import")
     button.grid(row=0, column=2)
-    title = tk.StringVar(value=tr("粘贴暗黑核或 Maxroll 构筑链接", "Paste a D2Core or Maxroll planner link"))
+    title = tk.StringVar(value=tr("粘贴构筑链接后点击导入", "Paste a planner link, then import"))
     ttk.Label(frame, textvariable=title, width=1, anchor="w").grid(
         row=1, column=0, columnspan=2, sticky="ew", pady=8
     )
@@ -561,7 +596,7 @@ def create_build_panel(root, language, select_highlight, history_path,
         for widget, zh, en in localized:
             widget.configure(text=tr(zh, en))
         if not profiles and pending_callback is None:
-            title.set(tr("粘贴暗黑核、Maxroll 或 D4Builds 构筑链接", "Paste a D2Core, Maxroll or D4Builds link"))
+            title.set(tr("粘贴构筑链接后点击导入", "Paste a planner link, then import"))
         render()
 
     trace = language.trace_add("write", refresh_language)
