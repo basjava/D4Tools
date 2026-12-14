@@ -1,4 +1,5 @@
 """Register the game map to Helltides terrain and follow it between searches."""
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 import time
 
@@ -7,9 +8,10 @@ import numpy as np
 
 from aspects_data import DUNGEON_ASPECTS
 
-RELOCK_SECONDS = 0.48
+RELOCK_SECONDS = 0.70
 MAX_TRACK_SECONDS = 1.4
 MAX_FLOW_POINTS = 160
+SIFT_FEATURES = 2600
 
 
 @dataclass
@@ -47,14 +49,14 @@ def fit(terrain, screen, minimum, coverage):
 
 class MapTracker:
     def __init__(self, maps):
-        self.sift = cv2.SIFT_create(nfeatures=3400, contrastThreshold=0.027)
+        self.sift = cv2.SIFT_create(nfeatures=SIFT_FEATURES, contrastThreshold=0.027)
         self.regions = []
         for name, image, markers, *extra in maps:
             kinds = extra[0] if extra else ("worm",) * len(markers)
             keypoints, descriptors = self.sift.detectAndCompute(image, None)
             if descriptors is None or len(descriptors) < 2:
                 continue
-            index = cv2.FlannBasedMatcher(dict(algorithm=1, trees=4), dict(checks=38))
+            index = cv2.FlannBasedMatcher(dict(algorithm=1, trees=4), dict(checks=32))
             index.add([descriptors])
             index.train()
             self.regions.append((name, np.float32([p.pt for p in keypoints]), index, markers, kinds))
@@ -63,12 +65,24 @@ class MapTracker:
             if rows:
                 coords = np.asarray([(row[0], row[1]) for row in rows], dtype=np.float32)
                 self.dungeons[region] = (coords, rows)
+        self.executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="world-map")
+        self.pending = None
+        self.generation = 0
         self.reset()
+
+    def close(self):
+        self.generation += 1
+        if self.pending and self.pending.cancel():
+            self.pending = None
+        self.executor.shutdown(wait=False, cancel_futures=True)
 
     def reset(self):
         self.previous = None
         self.locks = {}
         self.last_search = float("-inf")
+        self.generation += 1
+        if self.pending and self.pending.cancel():
+            self.pending = None
 
     def find(self, image, now):
         h, w = image.shape
@@ -140,13 +154,23 @@ class MapTracker:
         if self.previous is not None and image.shape != self.previous.shape:
             self.reset()
         moved = self.move(image, now)
+        if self.pending is not None and self.pending.done():
+            generation, locks = self.pending.result()
+            self.pending = None
+            if generation == self.generation and locks:
+                moved.update(locks)
         interval = RELOCK_SECONDS if moved else .20
-        if now - self.last_search >= interval:
+        if self.pending is None and now - self.last_search >= interval:
             self.last_search = now
-            moved.update(self.find(image, now))
+            # Copy so the worker keeps a stable frame while the main loop swaps buffers.
+            generation = self.generation
+            self.pending = self.executor.submit(self._find_frame, image.copy(), now, generation)
         self.locks = moved
         self.previous = image
         return self.project()
+
+    def _find_frame(self, image, now, generation):
+        return generation, self.find(image, now)
 
     def project(self):
         markers = []

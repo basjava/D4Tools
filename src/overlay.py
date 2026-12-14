@@ -39,6 +39,7 @@ from world_data import REGION_SCALE
 
 VERSION = "0.6.0"
 FRAME_INTERVAL = 1 / 60
+HELPERS_INTERVAL = 1 / 45
 WORLD_DETAIL_MIN_ZOOM = 0.38
 DUNGEON_MIN_ZOOM = 0.38
 DUNGEON_BUILD_MIN_ZOOM = 0.26
@@ -154,9 +155,11 @@ def work(
     cached_loot = []
     last_sidebar_tab = None
     sidebar_tab_streak = 0
+    gray_slots = [None, None]
+    gray_active = 0
     with (closing(skill_tracking), closing(MinimapTracker(maps)) as minimap,
           closing(ParagonTracking()) as paragon_tracking,
-          closing(tooltip_inspector), ScreenCapture() as capture):
+          closing(tooltip_inspector), closing(tracker), ScreenCapture() as capture):
         while not stopping.is_set():
             started = time.monotonic()
             window = foreground()
@@ -206,7 +209,17 @@ def work(
             if pixels is None:
                 stopping.wait(.15)
                 continue
-            full = cv2.cvtColor(pixels, cv2.COLOR_BGRA2GRAY)
+
+            def gray_frame():
+                nonlocal gray_active
+                gray_active ^= 1
+                slot = gray_slots[gray_active]
+                if slot is None or slot.shape != pixels.shape[:2]:
+                    slot = np.empty(pixels.shape[:2], dtype=np.uint8)
+                    gray_slots[gray_active] = slot
+                cv2.cvtColor(pixels, cv2.COLOR_BGRA2GRAY, dst=slot)
+                return slot
+
             if build is not last_build:
                 skill_tracking.reset()
                 last_skill_tab = float("-inf")
@@ -223,6 +236,7 @@ def work(
                     paragon_tracking.reset()
                 paragon_layout = paragon_side
                 if boards:
+                    full = gray_frame()
                     board_view = cv2.resize(full, (640, round(height / width * 640)),
                                             interpolation=cv2.INTER_AREA)
                     sx, sy = width / board_view.shape[1], height / board_view.shape[0]
@@ -258,6 +272,7 @@ def work(
                 skill_tracking.reset()
             build_sidebar = sidebar
             if skill_open:
+                full = gray_frame()
                 tree = cv2.resize(full, (1280, round(height / width * 1280)), interpolation=cv2.INTER_AREA)
                 build_transform = skill_tracking.update(tree, nodes, sidebar, started)
                 if build_transform:
@@ -268,7 +283,8 @@ def work(
                     publish(window, bounds, [], "skill_targets", 0)
                 stopping.wait(max(0, FRAME_INTERVAL - (time.monotonic() - started)))
                 continue
-            def collect_screen_helpers(hud_active, sidebar_open=False, minimap_matched=False):
+
+            def collect_screen_helpers(hud_active, sidebar_open=False, minimap_matched=False, gray=None):
                 extra_marks = []
                 active_box = None
                 if inspect_on or bag_on:
@@ -279,7 +295,7 @@ def work(
                     if res is not None:
                         active_box, evaluation, eval_cursor = res
                         if bag_on:
-                            bag_grid.record(full, eval_cursor, evaluation)
+                            bag_grid.record(gray if gray is not None else gray_frame(), eval_cursor, evaluation)
                         if inspect_on and evaluation:
                             scale = height / 720
                             badge_size = max(10, min(34, round(10.5 * scale)))
@@ -290,10 +306,11 @@ def work(
                                 ("tooltip_badge", evaluation["badge"], evaluation["color"]),
                             ))
                 if bag_on:
-                    extra_marks.extend(bag_grid.markers(full, tooltip_box=active_box))
+                    bag_gray = gray if gray is not None else gray_frame()
+                    extra_marks.extend(bag_grid.markers(bag_gray, tooltip_box=active_box))
                 nonlocal last_sidebar_tab, sidebar_tab_streak
                 if sidebar_open and sidebar_build_on and build_info_now and not minimap_matched:
-                    sidebar_tab = character_sidebar_tab(pixels)
+                    sidebar_tab = character_sidebar_tab(pixels, sidebar_open=True)
                     if sidebar_tab:
                         sidebar_tab_streak = sidebar_tab_streak + 1 if sidebar_tab == last_sidebar_tab else 1
                         last_sidebar_tab = sidebar_tab
@@ -315,7 +332,7 @@ def work(
                     last_sidebar_tab = None
                 nonlocal last_loot_scan, cached_loot
                 if loot_on and hud_active:
-                    if started - last_loot_scan >= 0.18:
+                    if started - last_loot_scan >= 0.28:
                         cached_loot = detect_ground_loot(pixels)
                         last_loot_scan = started
                     extra_marks.extend(cached_loot)
@@ -326,16 +343,21 @@ def work(
             if not enabled:
                 sidebar_open = right_sidebar_open(pixels)
                 need_hud = (hud_enabled.is_set() or timers_enabled.is_set() or loot_on) and not sidebar_open
-                hud_marks = read_hud(pixels) if need_hud else []
+                hud_marks = read_hud(pixels, sidebar_open=False) if need_hud else []
                 markers = list(hud_marks) if hud_enabled.is_set() and not sidebar_open else []
                 if timers_enabled.is_set() and not sidebar_open and hud_marks:
                     markers.append(timer_marker(width, height))
+                helpers_gray = gray_frame() if bag_on else None
                 markers.extend(collect_screen_helpers(
-                    bool(hud_marks) and not sidebar_open, sidebar_open=sidebar_open, minimap_matched=False,
+                    bool(hud_marks) and not sidebar_open,
+                    sidebar_open=sidebar_open,
+                    minimap_matched=False,
+                    gray=helpers_gray,
                 ))
                 publish(window, bounds, markers, "worms_disabled", count)
-                stopping.wait(max(0, FRAME_INTERVAL - (time.monotonic() - started)))
+                stopping.wait(max(0, HELPERS_INTERVAL - (time.monotonic() - started)))
                 continue
+            full = gray_frame()
             gray = full
             factor = min(1, 1152 / width, 850 / height)
             if factor < 1:
@@ -377,13 +399,16 @@ def work(
             if not world_visible:
                 sidebar_open = right_sidebar_open(pixels)
                 need_hud = (hud_enabled.is_set() or timers_enabled.is_set() or loot_on) and not sidebar_open
-                hud_marks = read_hud(pixels) if need_hud else []
+                hud_marks = read_hud(pixels, sidebar_open=False) if need_hud else []
                 if hud_enabled.is_set() and not sidebar_open:
                     markers.extend(hud_marks)
                 if timers_enabled.is_set() and not sidebar_open and (hud_marks or match):
                     markers.append(timer_marker(width, height))
                 markers.extend(collect_screen_helpers(
-                    bool(hud_marks) and not sidebar_open, sidebar_open=sidebar_open, minimap_matched=bool(match),
+                    bool(hud_marks) and not sidebar_open,
+                    sidebar_open=sidebar_open,
+                    minimap_matched=bool(match),
+                    gray=full,
                 ))
             else:
                 sidebar_tab_streak = 0
@@ -930,13 +955,13 @@ def main():
             print(match, minimap.project(crop, match) if match else [])
         return
     if args.probe:
-        tracker = MapTracker(load_maps())
-        gray = read_image(args.probe)
-        factor = min(1, 1152 / gray.shape[1], 850 / gray.shape[0])
-        if factor < 1:
-            gray = cv2.resize(gray, None, fx=factor, fy=factor, interpolation=cv2.INTER_AREA)
-        locks = tracker.find(gray, time.monotonic())
-        print({name: len(lock.screen) for name, lock in locks.items()})
+        with closing(MapTracker(load_maps())) as probe_tracker:
+            gray = read_image(args.probe)
+            factor = min(1, 1152 / gray.shape[1], 850 / gray.shape[0])
+            if factor < 1:
+                gray = cv2.resize(gray, None, fx=factor, fy=factor, interpolation=cv2.INTER_AREA)
+            locks = probe_tracker.find(gray, time.monotonic())
+            print({name: len(lock.screen) for name, lock in locks.items()})
         return
 
     set_dpi(-4)

@@ -63,7 +63,8 @@ class SkillTracking:
             scale = self.transform[1] if self.transform and not self.search_all else None
             future = self.executor.submit(register, image, nodes, scale, sidebar)
             self.pending = future, self.generation, current, scale
-            self.next_search = now + .06
+            # Keep the worker free while a verified tree transform is holding.
+            self.next_search = now + (.22 if scale is not None else .06)
 
         if self.transform is not None:
             shift, response = cv2.phaseCorrelate(self.reference, current)
@@ -80,6 +81,7 @@ class SkillTracking:
             if now - self.last_match <= .8:
                 return self.transform
             self.transform = None
+            self.next_search = min(self.next_search, now)
         return None
 
 
@@ -191,14 +193,23 @@ def register(image, nodes, previous=None, sidebar=False):
     halves = (15, 17, 13, 11, 9, 19) if sidebar else (13, 11, 15, 9, 17, 19)
     if previous:
         halves = sorted(halves, key=lambda half: abs(half - previous * 34))[:2]
+    # Cap peak icons so offset voting stays responsive on dense trees.
+    peak_cap = 22 if sidebar else 30
     for half in halves:
         screen = skill_centers(image, half, sidebar)
         if len(screen) < minimum:
             continue
-        scales = (previous,) if previous else np.arange(half/37, half/26, .008)
+        if len(screen) > peak_cap:
+            screen = screen[:peak_cap]
+        scales = (previous,) if previous else np.arange(half/37, half/26, .012)
         for scale in scales:
             scaled = xy * scale
-            offsets = (screen[:, None] - scaled[None, :]).reshape(-1, 2)
+            # Sample a bounded set of icon→node offsets instead of every pairing.
+            sample_nodes = xy if len(xy) <= 14 else xy[np.linspace(0, len(xy) - 1, 14, dtype=int)]
+            sample_scaled = sample_nodes * scale
+            offsets = (screen[:, None] - sample_scaled[None, :]).reshape(-1, 2)
+            if len(offsets) > 180:
+                offsets = offsets[np.linspace(0, len(offsets) - 1, 180, dtype=int)]
             predicted = scaled[None, :, :] + offsets[:, None, :]
             delta = predicted[:, :, None, :] - screen[None, None, :, :]
             distances = (delta * delta).sum(axis=3)
