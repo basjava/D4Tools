@@ -31,6 +31,7 @@ from hotkeys import (
     format_hotkey_label,
     hotkey_from_tk_event,
     normalize_hotkey,
+    resolve_hotkey_conflicts,
 )
 from hud_readout import character_sidebar_tab, read_hud, right_sidebar_open
 from loot_detector import detect_ground_loot
@@ -1212,25 +1213,7 @@ def main():
         except ValueError:
             hotkey_specs[key] = fallback
 
-    def resolve_hotkey_conflicts():
-        """Repair duplicate chords by resetting colliding keys to free defaults."""
-        for _ in range(len(hotkey_specs) + 1):
-            conflict = first_hotkey_conflict(hotkey_specs)
-            if conflict is None:
-                return
-            for name in conflict:
-                candidate = DEFAULT_BINDINGS[name]
-                proposed = dict(hotkey_specs)
-                proposed[name] = candidate
-                if first_hotkey_conflict(proposed) is None:
-                    hotkey_specs[name] = candidate
-                    break
-            else:
-                for name, candidate in DEFAULT_BINDINGS.items():
-                    hotkey_specs[name] = candidate
-                return
-
-    resolve_hotkey_conflicts()
+    resolve_hotkey_conflicts(hotkey_specs)
 
     def lock_left_column(width=None):
         """Keep the feature pane at a stable width so the build panel cannot squeeze it."""
@@ -1745,10 +1728,10 @@ def main():
         refresh_hotkey_rows(strings)
         if capture_key["name"]:
             hotkeys_status.configure(text=strings["hotkey_listening"])
-        elif hotkey_note["key"] == "conflict":
-            hotkeys_status.configure(text=strings["hotkey_conflict"])
         elif hotkey_note["key"] == "failed" or hotkey_service.failed:
             hotkeys_status.configure(text=strings["hotkeys_failed"])
+        elif hotkey_note["key"] == "conflict":
+            hotkeys_status.configure(text=strings["hotkey_conflict"])
         else:
             hotkeys_status.configure(text="")
         for number, widget, text_builder in feature_entries:
@@ -1868,21 +1851,15 @@ def main():
             persist_settings()
             refresh_language()
             return
-        repaired = False
         # Repair duplicates before stop so capture/reset cannot leave hotkeys dead.
-        if first_hotkey_conflict(hotkey_specs) is not None:
-            resolve_hotkey_conflicts()
-            if first_hotkey_conflict(hotkey_specs) is not None:
-                for name, candidate in DEFAULT_BINDINGS.items():
-                    hotkey_specs[name] = candidate
-            repaired = True
+        repaired = resolve_hotkey_conflicts(hotkey_specs)
         hotkey_service.stop()
         hotkey_service.bind(1, hotkey_specs["toggle_overlay"], lambda: on_ui(toggle_overlay_visibility), "toggle_overlay")
         hotkey_service.bind(2, hotkey_specs["toggle_map"], lambda: on_ui(toggle_map_labels), "toggle_map")
         hotkey_service.bind(3, hotkey_specs["force_scan"], lambda: on_ui(request_force_scan), "force_scan")
         started = hotkey_service.start()
-        if sys.platform == "win32" and not started:
-            # Keep preference enabled so the next launch retries; only show failure now.
+        if (sys.platform == "win32" and not started) or hotkey_service.failed:
+            # Keep preference enabled so the next launch retries; registration beats conflict text.
             hotkey_note["key"] = "failed"
         elif note is not None:
             hotkey_note["key"] = note

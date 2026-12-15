@@ -93,6 +93,42 @@ def first_hotkey_conflict(bindings: dict[str, str], *, ignore: str | None = None
     return None
 
 
+def resolve_hotkey_conflicts(
+    bindings: dict[str, str],
+    defaults: dict[str, str] | None = None,
+) -> bool:
+    """Repair duplicate chords without resetting unrelated custom bindings.
+
+    Prefer restoring one colliding action to its default when that clears every
+    duplicate. Otherwise reset only the names in the current conflict set.
+    Returns True when ``bindings`` was mutated.
+    """
+    defaults = defaults or DEFAULT_BINDINGS
+    changed = False
+    for _ in range(len(bindings) + 1):
+        conflict = first_hotkey_conflict(bindings)
+        if conflict is None:
+            return changed
+        for name in conflict:
+            candidate = defaults.get(name)
+            if candidate is None:
+                continue
+            proposed = dict(bindings)
+            proposed[name] = candidate
+            if first_hotkey_conflict(proposed) is None:
+                if bindings.get(name) != candidate:
+                    bindings[name] = candidate
+                    changed = True
+                return changed
+        for name in conflict:
+            candidate = defaults.get(name)
+            if candidate is None or bindings.get(name) == candidate:
+                continue
+            bindings[name] = candidate
+            changed = True
+    return changed
+
+
 _MODIFIER_KEYSYMS = {
     "shift_l", "shift_r", "control_l", "control_r",
     "alt_l", "alt_r", "meta_l", "meta_r",
