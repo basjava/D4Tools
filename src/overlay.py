@@ -27,6 +27,7 @@ from helltides_data import CACHE, load_maps, read_image
 from hotkeys import (
     DEFAULT_BINDINGS,
     HotkeyService,
+    first_hotkey_conflict,
     format_hotkey_label,
     hotkey_from_tk_event,
     normalize_hotkey,
@@ -1568,35 +1569,57 @@ def main():
         dialog.grab_set()
         dialog.focus_set()
 
+    update_check_busy = {"on": False}
+
     def check_for_updates():
-        strings = TEXT[language.get()]
+        if update_check_busy["on"]:
+            return
+        update_check_busy["on"] = True
         root.config(cursor="watch")
         root.update_idletasks()
-        try:
-            result = check_latest_release(VERSION)
-        finally:
-            root.config(cursor="")
-        if result.get("status") == "update":
-            latest = result.get("latest") or ""
-            if messagebox.askyesno(
-                strings["menu_check_updates"],
-                strings["update_available"].format(latest, VERSION),
-                parent=root,
-            ):
-                webbrowser.open(result.get("url") or REPOSITORY)
-        elif result.get("status") == "current":
-            latest = result.get("latest") or VERSION
-            messagebox.showinfo(
-                strings["menu_check_updates"],
-                strings["update_current"].format(latest),
-                parent=root,
-            )
-        else:
-            messagebox.showwarning(
-                strings["menu_check_updates"],
-                strings["update_failed"].format(result.get("message") or "unknown"),
-                parent=root,
-            )
+
+        def worker():
+            try:
+                result = check_latest_release(VERSION)
+            except Exception as exc:
+                logging.info("Update check failed: %s", exc)
+                result = {"status": "error", "message": str(exc)}
+
+            def show():
+                update_check_busy["on"] = False
+                try:
+                    root.config(cursor="")
+                except tk.TclError:
+                    return
+                live = TEXT[language.get()]
+                if result.get("status") == "update":
+                    latest = result.get("latest") or ""
+                    if messagebox.askyesno(
+                        live["menu_check_updates"],
+                        live["update_available"].format(latest, VERSION),
+                        parent=root,
+                    ):
+                        webbrowser.open(result.get("url") or REPOSITORY)
+                elif result.get("status") == "current":
+                    latest = result.get("latest") or VERSION
+                    messagebox.showinfo(
+                        live["menu_check_updates"],
+                        live["update_current"].format(latest),
+                        parent=root,
+                    )
+                else:
+                    messagebox.showwarning(
+                        live["menu_check_updates"],
+                        live["update_failed"].format(result.get("message") or "unknown"),
+                        parent=root,
+                    )
+
+            try:
+                root.after(0, show)
+            except tk.TclError:
+                update_check_busy["on"] = False
+
+        threading.Thread(target=worker, name="d4tools-update-check", daemon=True).start()
 
     def choose_language(name):
         language.set(name)
@@ -1733,7 +1756,15 @@ def main():
 
     def reset_hotkey(name):
         cancel_hotkey_capture(restart=False)
-        hotkey_specs[name] = DEFAULT_BINDINGS[name]
+        candidate = DEFAULT_BINDINGS[name]
+        conflict = first_hotkey_conflict(
+            {**hotkey_specs, name: candidate},
+        )
+        if conflict is not None:
+            hotkeys_status.configure(text=TEXT[language.get()]["hotkey_conflict"])
+            refresh_hotkey_rows()
+            return
+        hotkey_specs[name] = candidate
         restart_hotkeys()
 
     def restart_hotkeys():
@@ -1741,6 +1772,11 @@ def main():
         if not hotkeys_checked.get():
             persist_settings()
             refresh_language()
+            return
+        if first_hotkey_conflict(hotkey_specs) is not None:
+            hotkeys_status.configure(text=TEXT[language.get()]["hotkey_conflict"])
+            persist_settings()
+            refresh_hotkey_rows()
             return
         hotkey_service.bind(1, hotkey_specs["toggle_overlay"], lambda: on_ui(toggle_overlay_visibility), "toggle_overlay")
         hotkey_service.bind(2, hotkey_specs["toggle_map"], lambda: on_ui(toggle_map_labels), "toggle_map")
@@ -1837,6 +1873,9 @@ def main():
                             continue
                         _, world_zoom, meta = mark[3]
                         aspect_key, nid, zh_name, en_name, _dungeon = meta
+                        aspect_key = str(aspect_key or "")
+                        zh_name = str(zh_name or "")
+                        en_name = str(en_name or "")
                         if hide_unlocked_checked.get() and aspect_key in unlocked_set:
                             continue
                         highlighted = bool(
