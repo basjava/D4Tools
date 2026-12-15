@@ -89,12 +89,13 @@ Run the unit test suite:
 .\.venv\Scripts\python.exe -m unittest discover -s tests -v
 ```
 
-Build standalone `dist\D4Tools.exe`:
+Build standalone `dist\D4Tools.exe` from CMD (pulls latest code first, then packages):
 
-```powershell
-.\.venv\Scripts\python.exe -m pip install -r requirements-build.txt
-.\build.ps1
+```bat
+build.cmd
 ```
+
+The script runs `git pull`, installs `requirements-build.txt`, and writes `dist\D4Tools.exe`.
 
 ## License & Credits
 
