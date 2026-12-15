@@ -1,0 +1,59 @@
+from pathlib import Path
+import sys
+import tempfile
+import threading
+import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
+
+import hotkeys
+import settings
+
+
+class HotkeyParseTests(unittest.TestCase):
+    def test_parse_and_normalize_default_chords(self):
+        mods, vk = hotkeys.parse_hotkey("Ctrl+Shift+H")
+        self.assertEqual(vk, ord("H"))
+        self.assertTrue(mods & hotkeys.MOD_CONTROL)
+        self.assertTrue(mods & hotkeys.MOD_SHIFT)
+        self.assertTrue(mods & hotkeys.MOD_NOREPEAT)
+        self.assertEqual(hotkeys.normalize_hotkey("SHIFT+CTRL+h"), "ctrl+shift+h")
+        self.assertEqual(hotkeys.format_hotkey_label("ctrl+shift+m"), "Ctrl+Shift+M")
+
+    def test_rejects_bare_key_and_unknown_tokens(self):
+        with self.assertRaises(ValueError):
+            hotkeys.parse_hotkey("h")
+        with self.assertRaises(ValueError):
+            hotkeys.parse_hotkey("ctrl+super+h")
+        with self.assertRaises(ValueError):
+            hotkeys.parse_hotkey("")
+
+
+class HotkeySettingsTests(unittest.TestCase):
+    def test_settings_roundtrip_hotkey_fields(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "settings.json"
+            payload = dict(settings.DEFAULTS)
+            payload["hotkeys_enabled"] = False
+            payload["hotkey_toggle_overlay"] = "ctrl+alt+o"
+            settings.save_settings(path, payload)
+            loaded = settings.load_settings(path)
+            self.assertFalse(loaded["hotkeys_enabled"])
+            self.assertEqual(loaded["hotkey_toggle_overlay"], "ctrl+alt+o")
+            self.assertEqual(loaded["hotkey_toggle_map"], "ctrl+shift+m")
+
+
+class HotkeyServiceNonWindowsTests(unittest.TestCase):
+    def test_start_is_noop_off_windows(self):
+        if sys.platform == "win32":
+            self.skipTest("Windows RegisterHotKey path needs a real message pump")
+        service = hotkeys.HotkeyService()
+        fired = threading.Event()
+        service.bind(1, "ctrl+shift+h", fired.set, "toggle_overlay")
+        self.assertFalse(service.start())
+        self.assertFalse(fired.is_set())
+        service.stop()
+
+
+if __name__ == "__main__":
+    unittest.main()

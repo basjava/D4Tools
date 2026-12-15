@@ -39,7 +39,7 @@ All modules are organized in a numbered two-column control window (`1–11`) wit
 - **Phase 1 — Maps & Event Timers** (`F-01`–`F-03`): ✅ Done (dual `:00`/`:30` Helltides, chests, events, rituals, cellars, compact world legend)
 - **Phase 2 — Build, Paragon & Aspect Loop** (`F-04`, `F-05`, `F-07`): ✅ Done (D2Core/Maxroll/D4Builds imports, Mobalytics/InfinityBuilds WebView2 import, sidebar gear & talisman annotations, fast Paragon matching, unlock/rotation/glyph plan, duplicate aspect conflict warnings)
 - **Phase 3 — Loot & Bag Intelligence** (`F-06`, `F-08`, `F-09`): ✅ Core Implemented (`win_ocr.py`, `tooltip_inspector.py`, `bag_grid.py`, `loot_detector.py`; `F-10` reference window simplified out of the main UI)
-- **Phase 4 — Vendors, Seasonal Layers & Hotkeys** (`F-11`, `F-12`): ⏳ In progress (`F-12` seasonal JSON map packs and `F-11` vendor session hit list shipped; global hotkeys still open)
+- **Phase 4 — Vendors, Seasonal Layers & Hotkeys** (`F-11`, `F-12`): ⏳ In progress (`F-12` seasonal JSON map packs, `F-11` vendor session hit list, and global hotkeys shipped)
 
 ## System Requirements
 
@@ -52,6 +52,7 @@ All modules are organized in a numbered two-column control window (`1–11`) wit
 1. Download or build `D4Tools.exe` from [GitHub Releases](https://github.com/basjava/D4Tools/releases/latest).
 2. Enable modules `1–11` and map highlight filters in the control window, or click **2. Build reference** to paste a **D2Core**, **Maxroll**, **D4Builds**, **Mobalytics**, or **InfinityBuilds** link. The last two open a local WebView2 window; choose **Read build** after the page is visible.
 3. Switch back to Diablo IV; click **Exit overlay** in the control window when done.
+4. Default global hotkeys (can be disabled in the control window): `Ctrl+Shift+H` show/hide overlay, `Ctrl+Shift+M` toggle map text overlays, `Ctrl+Shift+R` force hover rescan.
 
 You can switch between **English** and **简体中文** at any time; settings are persisted automatically.
 
@@ -88,12 +89,13 @@ Run the unit test suite:
 .\.venv\Scripts\python.exe -m unittest discover -s tests -v
 ```
 
-Build standalone `dist\D4Tools.exe`:
+Build standalone `dist\D4Tools.exe` from CMD (pulls latest code first, then packages):
 
-```powershell
-.\.venv\Scripts\python.exe -m pip install -r requirements-build.txt
-.\build.ps1
+```bat
+build.cmd
 ```
+
+The script runs `git pull`, installs `requirements-build.txt`, and writes `dist\D4Tools.exe`.
 
 ## License & Credits
 
