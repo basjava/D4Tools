@@ -99,7 +99,7 @@ build.cmd
 
 ### GitHub Actions 自动打包
 
-推送到 `main`（或手动在 Actions 里 Run workflow）会在 Windows runner 上自动 PyInstaller 打包，产物在对应 run 的 **Artifacts** 里下载（保留 30 天）。推送 `v*` 标签时还会额外发布到 GitHub Releases，供「帮助 → 检查更新」使用。
+任意分支推送（或手动在 Actions 里 Run workflow）会在 Windows runner 上自动 PyInstaller 打包，产物在对应 run 的 **Artifacts** 里下载（保留 30 天）。推送 `v*` 标签时还会额外发布到 GitHub Releases，供「帮助 → 检查更新」使用。
 
 ## 排查与反馈
 
