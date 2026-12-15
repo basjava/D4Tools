@@ -13,7 +13,7 @@ import sys
 import threading
 import time
 import tkinter as tk
-from tkinter import font as tkfont, ttk
+from tkinter import font as tkfont, messagebox, ttk
 import webbrowser
 
 import cv2
@@ -41,6 +41,7 @@ from tooltip_inspector import TooltipInspector
 from tracker import MapTracker
 from translations import COPYRIGHT, REPOSITORY, TEXT
 from ui_icons import build_legend_icons
+from updates import check_latest_release
 from vendor_inspector import VendorSession, vendor_panel_open
 from win_overlay import LayeredCanvas, ScreenCapture
 from world_data import REGION_SCALE
@@ -1089,17 +1090,16 @@ def main():
     prefs["language"] = language.get()
     main_panel = ttk.Frame(root, padding=(0, 0, 0, 4))
     main_panel.pack(side="left", fill="both", expand=True)
-    footer = ttk.Frame(main_panel, padding=(12, 6))
-    footer.pack(side="bottom", fill="x")
     row = ttk.Frame(main_panel, padding=(14, 12, 14, 0))
     row.pack()
     language_label = ttk.Label(row)
     language_label.pack(side="left", padx=(0, 8))
     selector = ttk.Combobox(row, textvariable=language, values=tuple(TEXT), state="readonly", width=12)
     selector.pack(side="left")
-    footer_meta = ttk.Label(footer, cursor="hand2")
-    footer_meta.pack(side="left", fill="x", expand=True)
-    footer_meta.bind("<Button-1>", lambda _e: webbrowser.open(REPOSITORY))
+    menubar = tk.Menu(root)
+    file_menu = tk.Menu(menubar, tearoff=0)
+    help_menu = tk.Menu(menubar, tearoff=0)
+    root.config(menu=menubar)
     active_build = None
     active_build_aspects = None
     unlocked_path = CACHE / "unlocked-aspects.json"
@@ -1445,13 +1445,78 @@ def main():
                 chord_btn.configure(text=format_hotkey_label(hotkey_specs[key]))
             reset_btn.configure(text=strings["hotkey_reset"])
 
+    def show_about():
+        strings = TEXT[language.get()]
+        dialog = tk.Toplevel(root)
+        dialog.title(strings["about_title"])
+        dialog.transient(root)
+        dialog.resizable(False, False)
+        body = ttk.Frame(dialog, padding=16)
+        body.pack(fill="both", expand=True)
+        ttk.Label(body, text="D4Tools", font=tkfont.nametofont("TkDefaultFont")).pack(anchor="w")
+        ttk.Label(body, text=strings["version"].format(VERSION)).pack(anchor="w", pady=(4, 0))
+        ttk.Label(body, text=strings["free"]).pack(anchor="w", pady=(2, 0))
+        ttk.Label(body, text=strings["about_blurb"], wraplength=round(360 * dpi_scale), justify="left").pack(
+            anchor="w", pady=(10, 0)
+        )
+        ttk.Label(body, text=COPYRIGHT).pack(anchor="w", pady=(10, 0))
+        actions = ttk.Frame(body)
+        actions.pack(fill="x", pady=(14, 0))
+        ttk.Button(actions, text=strings["about_open_repo"], command=lambda: webbrowser.open(REPOSITORY)).pack(
+            side="left"
+        )
+        ttk.Button(actions, text=strings["about_close"], command=dialog.destroy).pack(side="right")
+        dialog.update_idletasks()
+        dialog.geometry(f"+{root.winfo_rootx() + 40}+{root.winfo_rooty() + 60}")
+        dialog.grab_set()
+        dialog.focus_set()
+
+    def check_for_updates():
+        strings = TEXT[language.get()]
+        root.config(cursor="watch")
+        root.update_idletasks()
+        try:
+            result = check_latest_release(VERSION)
+        finally:
+            root.config(cursor="")
+        if result.get("status") == "update":
+            latest = result.get("latest") or ""
+            if messagebox.askyesno(
+                strings["menu_check_updates"],
+                strings["update_available"].format(latest, VERSION),
+                parent=root,
+            ):
+                webbrowser.open(result.get("url") or REPOSITORY)
+        elif result.get("status") == "current":
+            latest = result.get("latest") or VERSION
+            messagebox.showinfo(
+                strings["menu_check_updates"],
+                strings["update_current"].format(latest),
+                parent=root,
+            )
+        else:
+            messagebox.showwarning(
+                strings["menu_check_updates"],
+                strings["update_failed"].format(result.get("message") or "unknown"),
+                parent=root,
+            )
+
+    def rebuild_menubar(strings):
+        menubar.delete(0, "end")
+        file_menu.delete(0, "end")
+        help_menu.delete(0, "end")
+        file_menu.add_command(label=strings["menu_exit"], command=root.destroy, accelerator="Alt+F4")
+        help_menu.add_command(label=strings["menu_check_updates"], command=check_for_updates)
+        help_menu.add_separator()
+        help_menu.add_command(label=strings["menu_about"], command=show_about)
+        menubar.add_cascade(label=strings["menu_file"], menu=file_menu)
+        menubar.add_cascade(label=strings["menu_help"], menu=help_menu)
+
     def refresh_language():
         strings = TEXT[language.get()]
         root.title(strings["title"])
         language_label.configure(text=strings["language"])
-        footer_meta.configure(
-            text=f'{strings["free"]} · {strings["version"].format(VERSION)} · {COPYRIGHT}'
-        )
+        rebuild_menubar(strings)
         features_title.configure(text=strings["features"])
         layers_title.configure(text=strings["map_layers"])
         hotkeys_title.configure(text=strings["hotkeys"])
