@@ -72,8 +72,24 @@ def format_hotkey_label(spec: str) -> str:
         parts.append("Shift")
     if mods & MOD_WIN:
         parts.append("Win")
-    parts.append(vk_name.upper() if len(vk_name) == 1 else vk_name.upper())
+    parts.append(vk_name.upper())
     return "+".join(parts)
+
+
+def first_hotkey_conflict(bindings: dict[str, str], *, ignore: str | None = None) -> tuple[str, str] | None:
+    """Return ``(name_a, name_b)`` for the first duplicate chord, else ``None``."""
+    seen: dict[str, str] = {}
+    for name, spec in bindings.items():
+        if ignore is not None and name == ignore:
+            continue
+        try:
+            chord = normalize_hotkey(spec)
+        except ValueError:
+            continue
+        if chord in seen:
+            return seen[chord], name
+        seen[chord] = name
+    return None
 
 
 _MODIFIER_KEYSYMS = {

@@ -58,6 +58,20 @@ class HotkeyFromTkEventTests(unittest.TestCase):
             hotkeys.hotkey_from_tk_event(event)
 
 
+class HotkeyConflictTests(unittest.TestCase):
+    def test_detects_duplicate_chords(self):
+        conflict = hotkeys.first_hotkey_conflict({
+            "toggle_overlay": "ctrl+shift+h",
+            "toggle_map": "CTRL+SHIFT+H",
+            "force_scan": "ctrl+shift+r",
+        })
+        self.assertIsNotNone(conflict)
+        self.assertEqual(set(conflict), {"toggle_overlay", "toggle_map"})
+
+    def test_no_conflict_for_unique_chords(self):
+        self.assertIsNone(hotkeys.first_hotkey_conflict(dict(hotkeys.DEFAULT_BINDINGS)))
+
+
 class HotkeyServiceNonWindowsTests(unittest.TestCase):
     def test_start_is_noop_off_windows(self):
         if sys.platform == "win32":
