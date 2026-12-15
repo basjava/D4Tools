@@ -66,7 +66,7 @@ Frame capture, OpenCV matching, and WinRT OCR execute entirely locally in memory
 
 ## Build and Run from Source
 
-Requires Windows x64, Python 3.12, and Tk:
+Requires Windows x64, Python 3.12, and Tk. Rebuild the EXE only after `pip install -r requirements-build.txt` in the project venv (`customtkinter` must be present or the packaged app will fail at startup):
 
 ```powershell
 git clone https://github.com/basjava/D4Tools.git

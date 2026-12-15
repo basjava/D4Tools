@@ -96,12 +96,13 @@ py -3.12 -m venv .venv
 .\build.ps1
 ```
 
-构建脚本会生成带有自定义图标的 `dist\D4Tools.exe`。
+构建前请确保 venv 已装齐 `requirements-build.txt`（含 `customtkinter`）。`build.ps1` 会做导入预检，并把 CustomTkinter 主题资源打进单文件包。生成结果为带图标的 `dist\D4Tools.exe`。
 
 ## 排查与反馈
 
 | 现象 | 处理方法 |
 | --- | --- |
+| 启动报 `No module named 'customtkinter'` | 在项目 venv 执行 `pip install -r requirements-build.txt` 后重新运行 `.\build.ps1`（不要用未装依赖的系统 Python 打包）。 |
 | 首次启动地图加载失败 | 确认可以访问 Helltides.com，并查看 `%LOCALAPPDATA%\D4HelltideOverlay\overlay.log`。 |
 | 打开大地图后没有标记 | 确认游戏位于前台且为窗口化/窗口化全屏，适当缩放或移动狂潮区域到视野中央。 |
 | 装备悬停评分无文字识别结果 | 确认系统已启用对应语言（简体中文/英文）的 Windows OCR 功能包。 |

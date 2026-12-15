@@ -9,9 +9,29 @@ $exe = Join-Path $dist 'D4Tools.exe'
 $icon = Join-Path $project 'assets\logo.ico'
 $assets = Join-Path $project 'assets'
 
+if (-not (Test-Path -LiteralPath $python)) {
+    throw "Missing venv Python: $python. Create .venv and install requirements-build.txt first."
+}
+
 & $python -m PyInstaller --version
 if ($LASTEXITCODE -ne 0) {
     throw 'Install requirements-build.txt in .venv before building.'
+}
+
+# Fail fast if UI/runtime packages are missing from the build venv.
+& $python -c @"
+import importlib
+for name in ('customtkinter', 'darkdetect', 'packaging', 'cv2', 'numpy', 'mss', 'webview'):
+    importlib.import_module(name)
+print('build preflight ok')
+"@
+if ($LASTEXITCODE -ne 0) {
+    throw 'Build venv is missing runtime packages. Run: .\.venv\Scripts\python.exe -m pip install -r requirements-build.txt'
+}
+
+$ctkRoot = & $python -c "import customtkinter, pathlib; print(pathlib.Path(customtkinter.__file__).resolve().parent)"
+if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($ctkRoot)) {
+    throw 'Could not locate the customtkinter package directory.'
 }
 
 if (Test-Path -LiteralPath $dist) {
@@ -43,7 +63,18 @@ try {
     if (Test-Path -LiteralPath $assets) {
         $pyInstallerArgs += @('--add-data', "${assets};assets")
     }
-    $pyInstallerArgs += @('--collect-all', 'webview', '--collect-all', 'customtkinter', '--hidden-import', 'clr', '--hidden-import', 'darkdetect')
+    # Explicit package tree + collect-all: CustomTkinter themes/assets are easy to miss in onefile builds.
+    $pyInstallerArgs += @(
+        '--add-data', "${ctkRoot};customtkinter",
+        '--collect-all', 'customtkinter',
+        '--collect-all', 'darkdetect',
+        '--collect-all', 'webview',
+        '--hidden-import', 'customtkinter',
+        '--hidden-import', 'darkdetect',
+        '--hidden-import', 'packaging',
+        '--hidden-import', 'packaging.version',
+        '--hidden-import', 'clr'
+    )
     $pyInstallerArgs += $entry
     & $python -m PyInstaller @pyInstallerArgs
     if ($LASTEXITCODE -ne 0) {
