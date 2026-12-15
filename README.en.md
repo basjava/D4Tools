@@ -10,7 +10,7 @@
 [![Platform: Windows x64](https://img.shields.io/badge/platform-Windows%20x64-0078D4)](#system-requirements)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
-A completely free, open-source, zero-injection Windows visual overlay for Diablo IV (no memory reading, no DLL injection). Powered by OpenCV matching, native Windows WinRT OCR, and a flicker-free Win32 layered overlay, D4Tools provides live map markers, dual Helltide & event countdowns, multi-platform build tracking (D2Core / Maxroll / D4Builds / Mobalytics / InfinityBuilds), in-game Character & Talisman slot annotations, health/resource percentages, hover item scoring, backpack grid helpers, and ground loot alerts.
+A completely free, open-source, zero-injection Windows visual overlay for Diablo IV (no memory reading, no DLL injection). Powered by OpenCV matching, native Windows WinRT OCR, and a flicker-free Win32 layered overlay, D4Tools provides live map markers, dual Helltide & event countdowns, multi-platform build tracking (D2Core / Maxroll / D4Builds / Mobalytics / InfinityBuilds), in-game Character & Talisman slot annotations, health/resource percentages, hover item scoring, vendor hit lists, backpack grid helpers, and ground loot alerts. Latest stable release: **v0.7.3** (Phases 1–3 complete; Phase 4 core features shipped).
 
 **[Download Windows EXE](https://github.com/basjava/D4Tools/releases/latest/download/D4Tools.exe)** · [Release Notes](https://github.com/basjava/D4Tools/releases) · [Product Roadmap (PRD)](docs/PRD.md) · [Report an Issue](https://github.com/basjava/D4Tools/issues)
 
@@ -27,19 +27,26 @@ All modules are organized in a numbered two-column control window (`1–11`) wit
   - Includes a full-slot gear/aspect checklist, **dungeon aspect map labels & build highlights** (with build-only & hide-unlocked filters), and **duplicate equipped aspect conflict warnings**.
 - **3. Health & Resource Percentages**: Draws clean percentage readouts directly on the health and primary resource globes (e.g., `85%`) and auto-hides in menus.
 - **4–7. World Event Timers (Helltide / Boss / Legion)**: Hugs the outer bottom edge of the minimap without covering the Torment badge, tracking **both the `:00` base-Sanctuary Helltide and `:30` Expansion Helltide (Nahantu / Skovos)** alongside World Boss and Legion timers.
-- **8. Hover Item Scoring (Tooltip OCR)**: Uses native `Windows.Media.Ocr` to evaluate item quality, Item Power, Greater Affixes, and build affix matches when hovering item tooltips.
+- **8. Hover Item Scoring (Tooltip OCR)**: Uses native `Windows.Media.Ocr` to evaluate item quality, Item Power, Greater Affixes, and build affix matches when hovering item tooltips; the same pipeline powers the **vendor session hit list** while a merchant panel is open.
 - **9. Bag Grid Helper**: Tracks `3×11` backpack slot pixel hashes, dimming low-match gear and keeping green badges on matches (auto-clearing when slot contents change).
 - **10. Ground Loot Alerts**: Periodically scans combat frames for Mythic/Unique/Greater-Affix item label strips and highlights high-value drops on screen.
 - **11. Sidebar Gear & Talisman**: Automatically detects the in-game Character sidebar's **Equipment** and **Talisman** tabs (with multi-anchor & minimap guards so it never flickers in open-world combat), placing 2-line **Aspect/Unique + Gem/Rune** labels next to each paper-doll slot and quality-colored Seal/Charm labels directly beneath each Talisman wheel socket (hiding only pills overlapped by hover tooltips).
-- **4K High-DPI & Flicker-Free Click-Through Canvas**: Dynamically scales `Treeview` row heights, column widths, modals, and 2160p overlay font caps for 4K monitors, rendered via Win32 `UpdateLayeredWindow` + GDI+ so cursor clicks and scrolling pass straight through to the game without cursor flicker.
+- **Seasonal markers / Global hotkeys / Update check**: Optional pluggable seasonal JSON map markers; customizable global hotkeys with automatic conflict repair; quiet startup update check against GitHub Releases, plus **Help → Check for updates**.
+- **4K High-DPI & Flicker-Free Click-Through Canvas**: Dynamically scales the two-column control grid, modals, and 2160p overlay font caps for 4K monitors, rendered via Win32 `UpdateLayeredWindow` + GDI+ so cursor clicks and scrolling pass straight through to the game without cursor flicker.
 
 ## Development Progress ([PRD](docs/PRD.md))
 
-- **Core Architecture & Layered Overlay**: ✅ Done (`win_overlay.py`, `settings.py`, 4K DPI scaling, bilingual numbered control window)
+- **Core Architecture & Layered Overlay**: ✅ Done (`win_overlay.py`, atomic `settings.py` writes, 4K DPI scaling, bilingual numbered control window)
 - **Phase 1 — Maps & Event Timers** (`F-01`–`F-03`): ✅ Done (dual `:00`/`:30` Helltides, chests, events, rituals, cellars, compact world legend)
 - **Phase 2 — Build, Paragon & Aspect Loop** (`F-04`, `F-05`, `F-07`): ✅ Done (D2Core/Maxroll/D4Builds imports, Mobalytics/InfinityBuilds WebView2 import, sidebar gear & talisman annotations, fast Paragon matching, unlock/rotation/glyph plan, duplicate aspect conflict warnings)
 - **Phase 3 — Loot & Bag Intelligence** (`F-06`, `F-08`, `F-09`): ✅ Core Implemented (`win_ocr.py`, `tooltip_inspector.py`, `bag_grid.py`, `loot_detector.py`; `F-10` reference window simplified out of the main UI)
-- **Phase 4 — Vendors, Seasonal Layers & Hotkeys** (`F-11`, `F-12`): ⏳ In progress (`F-12` seasonal JSON map packs, `F-11` vendor session hit list, and global hotkeys shipped)
+- **Phase 4 — Vendors, Seasonal Layers & Polish** (`F-11`, `F-12`): ⏳ In progress (stable release **v0.7.3**)
+  - ✅ `F-12` pluggable seasonal JSON map packs
+  - ✅ `F-11` vendor session hit list
+  - ✅ Global hotkeys (customizable; conflict auto-repair; registration failures take priority in status)
+  - ✅ GitHub Actions: EXE build on every branch push; `v*` tags publish Releases
+  - ✅ Quiet startup update check + **Help → Check for updates** (non-blocking)
+  - Remaining: stash icon OCR naming, UI theming / style customization
 
 ## System Requirements
 
@@ -53,6 +60,7 @@ All modules are organized in a numbered two-column control window (`1–11`) wit
 2. Enable modules `1–11` and map highlight filters in the control window, or click **2. Build reference** to paste a **D2Core**, **Maxroll**, **D4Builds**, **Mobalytics**, or **InfinityBuilds** link. The last two open a local WebView2 window; choose **Read build** after the page is visible.
 3. Switch back to Diablo IV; click **Exit overlay** in the control window when done.
 4. Default global hotkeys: `Ctrl+Shift+H` show/hide overlay, `Ctrl+Shift+M` toggle map text overlays, `Ctrl+Shift+R` force hover rescan — customize or disable them in the control window. Features / map layers / hotkeys sections can be collapsed via their headers.
+5. Use **Help → Check for updates** when you want a manual release check (a quiet check also runs shortly after launch).
 
 You can switch between **English** and **简体中文** at any time; settings are persisted automatically.
 
@@ -62,7 +70,7 @@ Get-FileHash .\D4Tools.exe -Algorithm SHA256
 
 ## Privacy & Architecture
 
-Frame capture, OpenCV matching, and WinRT OCR execute entirely locally in memory with zero game memory reading or DLL injection. Network requests only contact [Helltides.com](https://helltides.com/) (map/timer data), the planner URLs you choose to import (D2Core / Maxroll / D4Builds / Mobalytics / InfinityBuilds), and the public InfinityBuilds skill and paragon datasets. Mobalytics and InfinityBuilds pages open in a local WebView2 window so you can pass Cloudflare yourself. Local cache, settings, and logs are stored in `%LOCALAPPDATA%\D4HelltideOverlay`.
+Frame capture, OpenCV matching, and WinRT OCR execute entirely locally in memory with zero game memory reading or DLL injection. Network requests only contact [Helltides.com](https://helltides.com/) (map/timer data), the planner URLs you choose to import (D2Core / Maxroll / D4Builds / Mobalytics / InfinityBuilds), the public InfinityBuilds skill and paragon datasets, and [GitHub Releases](https://github.com/basjava/D4Tools/releases) (update checks). Mobalytics and InfinityBuilds pages open in a local WebView2 window so you can pass Cloudflare yourself. Local cache, settings, and logs are stored in `%LOCALAPPDATA%\D4HelltideOverlay`.
 
 ## Build and Run from Source
 
@@ -99,7 +107,7 @@ The script runs `git pull`, installs `requirements-build.txt`, and writes `dist\
 
 ### GitHub Actions builds
 
-Any branch push (or a manual **Run workflow** in Actions) builds on `windows-latest` with PyInstaller. Download the EXE from that run’s **Artifacts** (kept 30 days). Pushing a `v*` tag also publishes a GitHub Release for the in-app update check.
+Any branch push (or a manual **Run workflow** in Actions) builds on `windows-latest` with PyInstaller. Download the EXE from that run’s **Artifacts** (kept 30 days). Pushing a `v*` tag that matches `overlay.VERSION` also publishes a GitHub Release (current stable: [v0.7.3](https://github.com/basjava/D4Tools/releases/tag/v0.7.3)) for startup checks and **Help → Check for updates**.
 
 ## License & Credits
 
