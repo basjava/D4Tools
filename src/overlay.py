@@ -1696,7 +1696,7 @@ def main():
             hotkeys_status.configure(text=strings["hotkey_listening"])
         elif hotkey_note["key"] == "conflict":
             hotkeys_status.configure(text=strings["hotkey_conflict"])
-        elif hotkey_service.failed:
+        elif hotkey_note["key"] == "failed" or hotkey_service.failed:
             hotkeys_status.configure(text=strings["hotkeys_failed"])
         else:
             hotkeys_status.configure(text="")
@@ -1824,9 +1824,8 @@ def main():
         hotkey_service.bind(3, hotkey_specs["force_scan"], lambda: on_ui(request_force_scan), "force_scan")
         started = hotkey_service.start()
         if sys.platform == "win32" and not started:
-            # Keep checkbox honest when the listener fails to come up.
-            hotkeys_checked.set(False)
-            hotkey_note["key"] = None
+            # Keep preference enabled so the next launch retries; only show failure now.
+            hotkey_note["key"] = "failed"
         elif note is not None:
             hotkey_note["key"] = note
         elif repaired:
