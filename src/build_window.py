@@ -74,6 +74,79 @@ SLOT_LABELS = {
     "1hoff": ("单手副手", "1H Off"),
 }
 
+# Selected-tab fill that stays readable on classic ttk (Windows vista ignores plain Tab bg).
+_BUILD_TAB_SELECTED = "#c5ddf6"
+_BUILD_TAB_IDLE = "#ececec"
+_BUILD_TAB_HOVER = "#d9ebfa"
+_BUILD_NOTEBOOK_STYLE = "Build.TNotebook"
+
+
+def apply_build_notebook_style(root):
+    """Make the active build-panel tab stand out with a light-blue background."""
+    style = ttk.Style(root)
+    if getattr(root, "_build_notebook_style_ready", False):
+        return _BUILD_NOTEBOOK_STYLE
+    try:
+        # Vista/xpnative tab elements ignore background; borrow clam's paintable tab.
+        style.element_create("Build.Notebook.tab", "from", "clam")
+    except tk.TclError:
+        # Element may already exist after a previous panel open in the same process.
+        pass
+    style.layout(
+        f"{_BUILD_NOTEBOOK_STYLE}.Tab",
+        [
+            (
+                "Build.Notebook.tab",
+                {
+                    "sticky": "nswe",
+                    "children": [
+                        (
+                            "Notebook.padding",
+                            {
+                                "side": "top",
+                                "sticky": "nswe",
+                                "children": [
+                                    (
+                                        "Notebook.focus",
+                                        {
+                                            "side": "top",
+                                            "sticky": "nswe",
+                                            "children": [
+                                                ("Notebook.label", {"side": "top", "sticky": ""}),
+                                            ],
+                                        },
+                                    )
+                                ],
+                            },
+                        )
+                    ],
+                },
+            )
+        ],
+    )
+    style.configure(_BUILD_NOTEBOOK_STYLE, tabmargins=(2, 5, 2, 0))
+    style.configure(
+        f"{_BUILD_NOTEBOOK_STYLE}.Tab",
+        background=_BUILD_TAB_IDLE,
+        padding=(12, 5),
+        lightcolor=_BUILD_TAB_IDLE,
+        bordercolor="#b0b0b0",
+    )
+    style.map(
+        f"{_BUILD_NOTEBOOK_STYLE}.Tab",
+        background=[
+            ("selected", _BUILD_TAB_SELECTED),
+            ("active", _BUILD_TAB_HOVER),
+        ],
+        lightcolor=[
+            ("selected", _BUILD_TAB_SELECTED),
+            ("active", _BUILD_TAB_HOVER),
+        ],
+        expand=[("selected", [1, 1, 1, 0])],
+    )
+    root._build_notebook_style_ready = True
+    return _BUILD_NOTEBOOK_STYLE
+
 
 def format_slot_name(slot, english):
     zh, en = SLOT_LABELS.get(str(slot).strip().lower(), (str(slot), str(slot)))
@@ -233,7 +306,7 @@ def create_build_panel(root, language, select_highlight, history_path,
         combo.grid(row=row, column=1, sticky="ew", padx=8, pady=2)
         choices.append(combo)
     variant, skill, paragon = choices
-    tabs = ttk.Notebook(frame)
+    tabs = ttk.Notebook(frame, style=apply_build_notebook_style(root))
     tabs.grid(row=5, column=0, columnspan=3, sticky="nsew", pady=(8, 0))
 
     overview_tab = ttk.Frame(tabs)
