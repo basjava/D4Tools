@@ -35,7 +35,7 @@ from tooltip_inspector import TooltipInspector
 from tracker import MapTracker
 from translations import COPYRIGHT, REPOSITORY, TEXT
 from ui_icons import build_legend_icons
-from ui_theme import COLORS, apply_app_theme, section, style_root
+from ui_theme import COLORS, apply_app_theme, fit_widget, section, style_root, text_width
 from vendor_inspector import VendorSession, vendor_panel_open
 from win_overlay import LayeredCanvas, ScreenCapture
 from world_data import REGION_SCALE
@@ -1090,6 +1090,7 @@ def main():
         border_width=1,
         border_color=COLORS["border"],
         height=28,
+        width=text_width(REPOSITORY, min_width=160, pad=40),
     ).pack(pady=(8, 0))
     active_build = None
     active_build_aspects = None
@@ -1180,16 +1181,17 @@ def main():
             command=command,
             onvalue=True,
             offvalue=False,
-            checkbox_width=max(18, round(18 * dpi_scale)),
-            checkbox_height=max(18, round(18 * dpi_scale)),
+            width=260,
+            checkbox_width=18,
+            checkbox_height=18,
             fg_color=COLORS["accent"],
             hover_color=COLORS["accent_hover"],
             border_color=COLORS["border"],
             checkmark_color=COLORS["bg"],
             text_color=COLORS["text"],
-            font=ctk.CTkFont(size=max(12, round(12 * dpi_scale))),
+            font=ctk.CTkFont(size=12),
         )
-        check.pack(side="left")
+        check.pack(side="left", fill="x", expand=True)
         icon = legend_icons.get(icon_key) if icon_key else None
         if icon is not None:
             badge = tk.Label(cell, image=icon, cursor="hand2", bg=COLORS["panel"], bd=0, highlightthickness=0)
@@ -1344,7 +1346,8 @@ def main():
         text_color=COLORS["text"],
         border_width=1,
         border_color=COLORS["border"],
-        height=max(30, round(30 * dpi_scale)),
+        height=30,
+        width=260,
     )
     builds_icon = legend_icons.get("builds")
     if builds_icon is not None:
@@ -1395,6 +1398,7 @@ def main():
         hover_color="#c84a3d",
         text_color="#fff8f0",
         height=34,
+        width=160,
     )
     exit_button.pack(pady=(10, 0))
     overlay = Overlay(root)
@@ -1414,9 +1418,13 @@ def main():
         layers_title.configure(text=strings["map_layers"])
         for number, widget, text_builder in feature_entries:
             suffix = " " if widget is build_button else ""
-            widget.configure(text=f"{number}. {text_builder(strings)}{suffix}")
+            label = f"{number}. {text_builder(strings)}{suffix}"
+            widget.configure(text=label)
+            fit_widget(widget, label, min_width=220, pad=48)
         for check, text_key in layer_widgets:
             check.configure(text=strings[text_key])
+            fit_widget(check, strings[text_key], min_width=200, pad=48)
+        fit_widget(exit_button, strings["exit"], min_width=140, pad=40)
         root.update_idletasks()
         root.minsize(root.winfo_reqwidth(), root.winfo_reqheight())
 

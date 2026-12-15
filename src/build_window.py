@@ -26,7 +26,7 @@ from builds import (
     gear_targets,
     steps,
 )
-from ui_theme import COLORS, IndexedCombo, set_enabled
+from ui_theme import COLORS, IndexedCombo, fit_widget, set_enabled, text_width
 
 SLOT_LABELS = {
     "0": ("头盔", "Helm"),
@@ -177,22 +177,26 @@ def create_build_panel(root, language, select_highlight, history_path,
         dropdown_fg_color=COLORS["panel_alt"],
         dropdown_hover_color=COLORS["border"],
         text_color=COLORS["text"],
-        height=max(30, round(30 * dpi_scale)),
+        height=30,
     )
 
     def label(widget, zh, en):
         localized.append((widget, zh, en))
-        widget.configure(text=tr(zh, en))
+        text = tr(zh, en)
+        widget.configure(text=text)
+        fit_widget(widget, text, min_width=96, pad=36)
         return widget
 
     def make_check(parent, variable, command, zh, en):
+        text = tr(zh, en)
         box = ctk.CTkCheckBox(
             parent,
-            text=tr(zh, en),
+            text=text,
             variable=variable,
             command=command,
             onvalue=True,
             offvalue=False,
+            width=text_width(text, min_width=120, pad=44),
             fg_color=COLORS["accent"],
             hover_color=COLORS["accent_hover"],
             border_color=COLORS["border"],
@@ -238,7 +242,7 @@ def create_build_panel(root, language, select_highlight, history_path,
     def history_choices():
         return {f"{url}（{' '.join(title.split())}）": url for url, title in history.items()}
 
-    link = IndexedCombo(ctk.CTkComboBox(body, values=list(history_choices()) or [""], width=round(420 * dpi_scale), **combo_kwargs))
+    link = IndexedCombo(ctk.CTkComboBox(body, values=list(history_choices()) or [""], width=420, **combo_kwargs))
     link.widget.grid(row=0, column=1, sticky="ew", padx=8)
     show_full_link_on_hover(link)
     if last_url:
@@ -250,7 +254,8 @@ def create_build_panel(root, language, select_highlight, history_path,
             fg_color=COLORS["accent"],
             hover_color=COLORS["accent_hover"],
             text_color=COLORS["bg"],
-            height=max(30, round(30 * dpi_scale)),
+            height=30,
+            width=96,
         ),
         "导入",
         "Import",
@@ -272,20 +277,24 @@ def create_build_panel(root, language, select_highlight, history_path,
     for row, (zh, en) in enumerate((("构筑变体", "Variant"), ("技能树阶段", "Skill tree step"),
                                     ("巅峰盘阶段", "Paragon step")), 2):
         label(ctk.CTkLabel(body, text="", text_color=COLORS["muted"]), zh, en).grid(row=row, column=0, sticky="w")
-        combo = IndexedCombo(ctk.CTkComboBox(body, values=[""], width=round(420 * dpi_scale), **combo_kwargs))
+        combo = IndexedCombo(
+            ctk.CTkComboBox(body, values=[""], width=420, state="readonly", **combo_kwargs)
+        )
         combo.widget.grid(row=row, column=1, sticky="ew", padx=8, pady=3)
         choices.append(combo)
     variant, skill, paragon = choices
     tab_names = [tr("构筑总览", "Overview"), tr("威能与装备核对", "Aspects & Gear")]
     tabs = ctk.CTkTabview(
         body,
+        width=560,
+        height=380,
         fg_color=COLORS["panel_alt"],
         segmented_button_fg_color=COLORS["panel"],
         segmented_button_selected_color=COLORS["accent"],
         segmented_button_selected_hover_color=COLORS["accent_hover"],
         segmented_button_unselected_color=COLORS["panel"],
         segmented_button_unselected_hover_color=COLORS["border"],
-        text_color=COLORS["bg"],
+        text_color=COLORS["text"],
     )
     tabs.grid(row=5, column=0, columnspan=3, sticky="nsew", pady=(10, 0))
     overview_tab = tabs.add(tab_names[0])
@@ -293,8 +302,8 @@ def create_build_panel(root, language, select_highlight, history_path,
     overview_tab.grid_rowconfigure(0, weight=1)
     output = ctk.CTkTextbox(
         overview_tab,
-        width=round(520 * dpi_scale),
-        height=round(280 * dpi_scale),
+        width=520,
+        height=280,
         fg_color=COLORS["entry"],
         text_color=COLORS["text"],
         border_color=COLORS["border"],
@@ -337,19 +346,41 @@ def create_build_panel(root, language, select_highlight, history_path,
     gear_actions = ctk.CTkFrame(gear_tab, fg_color="transparent")
     gear_actions.grid(row=2, column=0, columnspan=2, sticky="ew", pady=(8, 0))
     copy_button = label(
-        ctk.CTkButton(gear_actions, fg_color=COLORS["panel"], hover_color=COLORS["border"], text_color=COLORS["text"], border_width=1, border_color=COLORS["border"]),
+        ctk.CTkButton(
+            gear_actions,
+            fg_color=COLORS["panel"],
+            hover_color=COLORS["border"],
+            text_color=COLORS["text"],
+            border_width=1,
+            border_color=COLORS["border"],
+            width=120,
+        ),
         "复制搜索词",
         "Copy search",
     )
     copy_button.pack(side="left")
     unlock_button = label(
-        ctk.CTkButton(gear_actions, fg_color=COLORS["panel"], hover_color=COLORS["border"], text_color=COLORS["text"], border_width=1, border_color=COLORS["border"]),
+        ctk.CTkButton(
+            gear_actions,
+            fg_color=COLORS["panel"],
+            hover_color=COLORS["border"],
+            text_color=COLORS["text"],
+            border_width=1,
+            border_color=COLORS["border"],
+            width=120,
+        ),
         "标记已解锁",
         "Mark unlocked",
     )
     unlock_button.pack(side="left", padx=(6, 0))
     audit_button = label(
-        ctk.CTkButton(gear_actions, fg_color=COLORS["accent"], hover_color=COLORS["accent_hover"], text_color=COLORS["bg"]),
+        ctk.CTkButton(
+            gear_actions,
+            fg_color=COLORS["accent"],
+            hover_color=COLORS["accent_hover"],
+            text_color=COLORS["bg"],
+            width=140,
+        ),
         "自查身上冲突",
         "Audit equipped",
     )
@@ -374,10 +405,14 @@ def create_build_panel(root, language, select_highlight, history_path,
         if entry["aspect_key"]:
             set_enabled(unlock_button, True)
             is_unlocked = entry["aspect_key"] in unlocked_aspects
-            unlock_button.configure(text=tr("取消解锁", "Unmark") if is_unlocked else tr("标记已解锁", "Mark unlocked"))
+            unlock_text = tr("取消解锁", "Unmark") if is_unlocked else tr("标记已解锁", "Mark unlocked")
+            unlock_button.configure(text=unlock_text)
+            fit_widget(unlock_button, unlock_text, min_width=96, pad=36)
         else:
             set_enabled(unlock_button, False)
-            unlock_button.configure(text=tr("标记已解锁", "Mark unlocked"))
+            unlock_text = tr("标记已解锁", "Mark unlocked")
+            unlock_button.configure(text=unlock_text)
+            fit_widget(unlock_button, unlock_text, min_width=96, pad=36)
 
     def copy_selected_search():
         selected = gear_tree.selection()
@@ -707,7 +742,9 @@ def create_build_panel(root, language, select_highlight, history_path,
 
     def refresh_language(*_):
         for widget, zh, en in localized:
-            widget.configure(text=tr(zh, en))
+            text = tr(zh, en)
+            widget.configure(text=text)
+            fit_widget(widget, text, min_width=96, pad=36)
         if not profiles and pending_callback is None:
             title.set(tr("粘贴构筑链接后点击导入", "Paste a planner link, then import"))
         render()

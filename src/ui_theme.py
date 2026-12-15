@@ -57,6 +57,20 @@ def set_enabled(widget, enabled):
             pass
 
 
+def text_width(text, *, min_width=88, pad=32, cjk=13, latin=8):
+    """Estimate a CTk control width that fits `text` without clipping."""
+    units = sum(cjk if ord(ch) > 127 else latin for ch in str(text or ""))
+    return max(min_width, units + pad)
+
+
+def fit_widget(widget, text, *, min_width=88, pad=32):
+    """Resize a CTk button/checkbox so its label is fully visible."""
+    try:
+        widget.configure(width=text_width(text, min_width=min_width, pad=pad))
+    except Exception:
+        pass
+
+
 class IndexedCombo:
     """CTkComboBox wrapper that preserves ttk-style current()/set-by-index helpers."""
 
