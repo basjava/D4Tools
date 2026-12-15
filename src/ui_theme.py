@@ -65,6 +65,10 @@ def text_width(text, *, min_width=88, pad=32, cjk=13, latin=8):
 
 def fit_widget(widget, text, *, min_width=88, pad=32):
     """Resize a CTk button/checkbox so its label is fully visible."""
+    # Checkboxes include the box + gap before the label, so they need extra pad.
+    if "CheckBox" in type(widget).__name__:
+        pad = max(pad, 56)
+        min_width = max(min_width, 140)
     try:
         widget.configure(width=text_width(text, min_width=min_width, pad=pad))
     except Exception:
