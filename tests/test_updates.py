@@ -43,6 +43,12 @@ class UpdateCheckTests(unittest.TestCase):
         self.assertEqual(result["status"], "error")
         self.assertIn("url", result)
 
+    def test_check_latest_release_network_error(self):
+        with mock.patch("updates.urlopen", side_effect=updates.URLError("offline")):
+            result = updates.check_latest_release("0.7.1")
+        self.assertEqual(result["status"], "error")
+        self.assertIn("url", result)
+
 
 if __name__ == "__main__":
     unittest.main()

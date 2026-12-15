@@ -42,6 +42,18 @@ class HotkeySettingsTests(unittest.TestCase):
             self.assertEqual(loaded["hotkey_toggle_overlay"], "ctrl+alt+o")
             self.assertEqual(loaded["hotkey_toggle_map"], "ctrl+shift+m")
 
+    def test_settings_save_is_atomic_replace(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "settings.json"
+            path.write_text("{}", encoding="utf-8")
+            payload = dict(settings.DEFAULTS)
+            payload["hotkeys_enabled"] = False
+            settings.save_settings(path, payload)
+            self.assertTrue(path.is_file())
+            self.assertFalse(any(path.parent.glob(".settings.json.*.tmp")))
+            loaded = settings.load_settings(path)
+            self.assertFalse(loaded["hotkeys_enabled"])
+
 
 class HotkeyFromTkEventTests(unittest.TestCase):
     def test_builds_chord_from_modifiers_and_key(self):
@@ -56,6 +68,50 @@ class HotkeyFromTkEventTests(unittest.TestCase):
         event = type("Event", (), {"keysym": "m", "state": 0})()
         with self.assertRaises(ValueError):
             hotkeys.hotkey_from_tk_event(event)
+
+
+class HotkeyConflictTests(unittest.TestCase):
+    def test_detects_duplicate_chords(self):
+        conflict = hotkeys.first_hotkey_conflict({
+            "toggle_overlay": "ctrl+shift+h",
+            "toggle_map": "CTRL+SHIFT+H",
+            "force_scan": "ctrl+shift+r",
+        })
+        self.assertIsNotNone(conflict)
+        self.assertEqual(set(conflict), {"toggle_overlay", "toggle_map"})
+
+    def test_no_conflict_for_unique_chords(self):
+        self.assertIsNone(hotkeys.first_hotkey_conflict(dict(hotkeys.DEFAULT_BINDINGS)))
+
+    def test_defaults_are_unique(self):
+        specs = dict(hotkeys.DEFAULT_BINDINGS)
+        self.assertEqual(len(specs), len({hotkeys.normalize_hotkey(v) for v in specs.values()}))
+
+    def test_resolve_restores_one_colliding_default(self):
+        specs = {
+            "toggle_overlay": "ctrl+shift+x",
+            "toggle_map": "ctrl+shift+x",
+            "force_scan": "ctrl+alt+z",
+        }
+        self.assertTrue(hotkeys.resolve_hotkey_conflicts(specs))
+        self.assertIsNone(hotkeys.first_hotkey_conflict(specs))
+        self.assertEqual(specs["force_scan"], "ctrl+alt+z")
+        self.assertEqual(
+            {specs["toggle_overlay"], specs["toggle_map"]},
+            {"ctrl+shift+h", "ctrl+shift+x"},
+        )
+
+    def test_resolve_does_not_reset_unrelated_customs(self):
+        # Overlay and map collide; force_scan keeps a custom chord that is not involved.
+        specs = {
+            "toggle_overlay": "ctrl+shift+x",
+            "toggle_map": "ctrl+shift+x",
+            "force_scan": "ctrl+alt+z",
+        }
+        custom_scan = specs["force_scan"]
+        hotkeys.resolve_hotkey_conflicts(specs)
+        self.assertEqual(specs["force_scan"], custom_scan)
+        self.assertNotEqual(specs["force_scan"], hotkeys.DEFAULT_BINDINGS["force_scan"])
 
 
 class HotkeyServiceNonWindowsTests(unittest.TestCase):

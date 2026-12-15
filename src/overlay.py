@@ -27,9 +27,11 @@ from helltides_data import CACHE, load_maps, read_image
 from hotkeys import (
     DEFAULT_BINDINGS,
     HotkeyService,
+    first_hotkey_conflict,
     format_hotkey_label,
     hotkey_from_tk_event,
     normalize_hotkey,
+    resolve_hotkey_conflicts,
 )
 from hud_readout import character_sidebar_tab, read_hud, right_sidebar_open
 from loot_detector import detect_ground_loot
@@ -1087,6 +1089,8 @@ def main():
             saved = ""
     language = tk.StringVar(value=saved if saved in TEXT else "简体中文")
     prefs["language"] = language.get()
+    # Plain flag for the worker thread — do not call Tk StringVar from non-UI threads.
+    english_ui = {"value": language.get() == "English"}
     # Two feature columns + icons + section chrome + scrollbar must fit on 1K–4K DPI.
     GRID_PADX = round(6 * dpi_scale)
     GRID_PADY = round(4 * dpi_scale)
@@ -1208,6 +1212,8 @@ def main():
             hotkey_specs[key] = normalize_hotkey(raw)
         except ValueError:
             hotkey_specs[key] = fallback
+
+    resolve_hotkey_conflicts(hotkey_specs)
 
     def lock_left_column(width=None):
         """Keep the feature pane at a stable width so the build panel cannot squeeze it."""
@@ -1454,6 +1460,9 @@ def main():
     def toggle_build_panel():
         if build_panel.winfo_manager():
             build_panel.pack_forget()
+            sync_topmost = getattr(build_panel, "sync_topmost", None)
+            if callable(sync_topmost):
+                sync_topmost(False)
             left_host.pack_configure(side="left", fill="both", expand=True)
             apply_default_window_size()
         else:
@@ -1461,10 +1470,14 @@ def main():
             lock_left_column(CONTROL_W)
             left_host.pack_configure(side="left", fill="y", expand=False)
             build_panel.pack(side="right", fill="both", expand=True)
+            sync_topmost = getattr(build_panel, "sync_topmost", None)
+            if callable(sync_topmost):
+                sync_topmost(True)
             root.update_idletasks()
             build_w = max(build_panel.winfo_reqwidth(), round(480 * dpi_scale))
             height = max(CONTROL_H, root.winfo_height(), build_panel.winfo_reqheight() + round(80 * dpi_scale))
-            total_w = CONTROL_W + build_w + left_scroll.winfo_reqwidth()
+            # left_host is already CONTROL_W wide (includes scrollbar); do not add scrollbar again.
+            total_w = CONTROL_W + build_w
             root.minsize(CONTROL_W + round(360 * dpi_scale), MIN_H)
             root.geometry(f"{total_w}x{height}")
             root.after_idle(lambda: (lock_left_column(CONTROL_W), sync_left_scroll()))
@@ -1556,6 +1569,8 @@ def main():
     hotkey_service = HotkeyService()
     capture_key = {"name": None}
     capture_bind_id = {"id": None}
+    # Sticky status key shown by refresh_language: "conflict" | None
+    hotkey_note = {"key": None}
 
     def refresh_hotkey_rows(strings=None):
         strings = strings or TEXT[language.get()]
@@ -1593,6 +1608,8 @@ def main():
         dialog.grab_set()
         dialog.focus_set()
 
+    update_check_busy = {"on": False}
+
     def present_update_result(result, *, quiet=False):
         """Show update UI. Startup checks use quiet=True (prompt only when newer)."""
         if not root.winfo_exists():
@@ -1625,29 +1642,53 @@ def main():
         )
 
     def check_for_updates():
-        strings = TEXT[language.get()]
+        if update_check_busy["on"]:
+            return
+        update_check_busy["on"] = True
         root.config(cursor="watch")
         root.update_idletasks()
-        try:
-            result = check_latest_release(VERSION)
-        finally:
-            root.config(cursor="")
-        present_update_result(result, quiet=False)
+
+        def worker():
+            try:
+                result = check_latest_release(VERSION)
+            except Exception as exc:
+                logging.info("Update check failed: %s", exc)
+                result = {"status": "error", "message": str(exc)}
+
+            def show():
+                update_check_busy["on"] = False
+                try:
+                    root.config(cursor="")
+                except tk.TclError:
+                    return
+                present_update_result(result, quiet=False)
+
+            try:
+                root.after(0, show)
+            except tk.TclError:
+                update_check_busy["on"] = False
+
+        threading.Thread(target=worker, name="d4tools-update-check", daemon=True).start()
 
     def startup_update_check():
         """Every launch: check GitHub Releases in the background."""
 
         def worker():
-            result = check_latest_release(VERSION)
+            try:
+                result = check_latest_release(VERSION)
+            except Exception as exc:
+                logging.info("Startup update check failed: %s", exc)
+                result = {"status": "error", "message": str(exc)}
             try:
                 root.after(0, lambda: present_update_result(result, quiet=True))
             except tk.TclError:
                 pass
 
-        threading.Thread(target=worker, name="d4tools-update-check", daemon=True).start()
+        threading.Thread(target=worker, name="d4tools-startup-update", daemon=True).start()
 
     def choose_language(name):
         language.set(name)
+        english_ui["value"] = name == "English"
         refresh_language()
         persist_settings()
         try:
@@ -1687,8 +1728,10 @@ def main():
         refresh_hotkey_rows(strings)
         if capture_key["name"]:
             hotkeys_status.configure(text=strings["hotkey_listening"])
-        elif hotkey_service.failed:
+        elif hotkey_note["key"] == "failed" or hotkey_service.failed:
             hotkeys_status.configure(text=strings["hotkeys_failed"])
+        elif hotkey_note["key"] == "conflict":
+            hotkeys_status.configure(text=strings["hotkey_conflict"])
         else:
             hotkeys_status.configure(text="")
         for number, widget, text_builder in feature_entries:
@@ -1738,6 +1781,10 @@ def main():
                 root.unbind("<KeyPress>", bind_id)
             except tk.TclError:
                 pass
+        try:
+            root.grab_release()
+        except tk.TclError:
+            pass
         if restart and hotkeys_checked.get():
             restart_hotkeys()
         else:
@@ -1781,6 +1828,7 @@ def main():
         capture_key["name"] = name
         capture_bind_id["id"] = root.bind("<KeyPress>", on_hotkey_capture, add="+")
         try:
+            root.grab_set()
             root.focus_force()
         except tk.TclError:
             pass
@@ -1788,19 +1836,37 @@ def main():
 
     def reset_hotkey(name):
         cancel_hotkey_capture(restart=False)
-        hotkey_specs[name] = DEFAULT_BINDINGS[name]
-        restart_hotkeys()
+        candidate = DEFAULT_BINDINGS[name]
+        if first_hotkey_conflict({**hotkey_specs, name: candidate}) is not None:
+            # Capture may have stopped the service — restore previous bindings.
+            restart_hotkeys(note="conflict")
+            return
+        hotkey_specs[name] = candidate
+        restart_hotkeys(note=None)
 
-    def restart_hotkeys():
-        hotkey_service.stop()
+    def restart_hotkeys(note=None):
         if not hotkeys_checked.get():
+            hotkey_service.stop()
+            hotkey_note["key"] = None
             persist_settings()
             refresh_language()
             return
+        # Repair duplicates before stop so capture/reset cannot leave hotkeys dead.
+        repaired = resolve_hotkey_conflicts(hotkey_specs)
+        hotkey_service.stop()
         hotkey_service.bind(1, hotkey_specs["toggle_overlay"], lambda: on_ui(toggle_overlay_visibility), "toggle_overlay")
         hotkey_service.bind(2, hotkey_specs["toggle_map"], lambda: on_ui(toggle_map_labels), "toggle_map")
         hotkey_service.bind(3, hotkey_specs["force_scan"], lambda: on_ui(request_force_scan), "force_scan")
-        hotkey_service.start()
+        started = hotkey_service.start()
+        if (sys.platform == "win32" and not started) or hotkey_service.failed:
+            # Keep preference enabled so the next launch retries; registration beats conflict text.
+            hotkey_note["key"] = "failed"
+        elif note is not None:
+            hotkey_note["key"] = note
+        elif repaired:
+            hotkey_note["key"] = "conflict"
+        else:
+            hotkey_note["key"] = None
         persist_settings()
         refresh_language()
 
@@ -1832,7 +1898,7 @@ def main():
                 hud_enabled,
                 timers_enabled,
                 selected_build_aspects=lambda: active_build_aspects,
-                english_enabled=lambda: language.get() == "English",
+                english_enabled=lambda: english_ui["value"],
                 hover_inspect_enabled=hover_inspect_enabled,
                 bag_grid_enabled=bag_grid_enabled,
                 loot_alert_enabled=loot_alert_enabled,
@@ -1894,6 +1960,9 @@ def main():
                             continue
                         _, world_zoom, meta = mark[3]
                         aspect_key, nid, zh_name, en_name, _dungeon = meta
+                        aspect_key = str(aspect_key or "")
+                        zh_name = str(zh_name or "")
+                        en_name = str(en_name or "")
                         if hide_unlocked_checked.get() and aspect_key in unlocked_set:
                             continue
                         highlighted = bool(

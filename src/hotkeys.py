@@ -8,6 +8,7 @@ from __future__ import annotations
 import logging
 import sys
 import threading
+import time
 from typing import Callable
 
 MOD_ALT = 0x0001
@@ -72,8 +73,60 @@ def format_hotkey_label(spec: str) -> str:
         parts.append("Shift")
     if mods & MOD_WIN:
         parts.append("Win")
-    parts.append(vk_name.upper() if len(vk_name) == 1 else vk_name.upper())
+    parts.append(vk_name.upper())
     return "+".join(parts)
+
+
+def first_hotkey_conflict(bindings: dict[str, str], *, ignore: str | None = None) -> tuple[str, str] | None:
+    """Return ``(name_a, name_b)`` for the first duplicate chord, else ``None``."""
+    seen: dict[str, str] = {}
+    for name, spec in bindings.items():
+        if ignore is not None and name == ignore:
+            continue
+        try:
+            chord = normalize_hotkey(spec)
+        except ValueError:
+            continue
+        if chord in seen:
+            return seen[chord], name
+        seen[chord] = name
+    return None
+
+
+def resolve_hotkey_conflicts(
+    bindings: dict[str, str],
+    defaults: dict[str, str] | None = None,
+) -> bool:
+    """Repair duplicate chords without resetting unrelated custom bindings.
+
+    Prefer restoring one colliding action to its default when that clears every
+    duplicate. Otherwise reset only the names in the current conflict set.
+    Returns True when ``bindings`` was mutated.
+    """
+    defaults = defaults or DEFAULT_BINDINGS
+    changed = False
+    for _ in range(len(bindings) + 1):
+        conflict = first_hotkey_conflict(bindings)
+        if conflict is None:
+            return changed
+        for name in conflict:
+            candidate = defaults.get(name)
+            if candidate is None:
+                continue
+            proposed = dict(bindings)
+            proposed[name] = candidate
+            if first_hotkey_conflict(proposed) is None:
+                if bindings.get(name) != candidate:
+                    bindings[name] = candidate
+                    changed = True
+                return changed
+        for name in conflict:
+            candidate = defaults.get(name)
+            if candidate is None or bindings.get(name) == candidate:
+                continue
+            bindings[name] = candidate
+            changed = True
+    return changed
 
 
 _MODIFIER_KEYSYMS = {
@@ -150,6 +203,7 @@ class HotkeyService:
         self._thread: threading.Thread | None = None
         self._thread_id: int | None = None
         self._ready = threading.Event()
+        self._shutdown = threading.Event()
         self._failed: list[str] = []
 
     @property
@@ -162,24 +216,34 @@ class HotkeyService:
             self._bindings[hotkey_id] = (mods, vk, callback, name)
 
     def start(self) -> bool:
-        """Start the listener thread. Returns False when not on Windows."""
+        """Start the listener thread. Returns False when not on Windows or start fails."""
         if sys.platform != "win32":
             logging.info("Hotkeys skipped: RegisterHotKey is Windows-only")
             return False
         self.stop()
         with self._lock:
             self._ready.clear()
+            self._shutdown.clear()
             self._failed = []
             self._thread = threading.Thread(target=self._run, name="d4tools-hotkeys", daemon=True)
             self._thread.start()
         if not self._ready.wait(timeout=3.0):
             logging.warning("Hotkey thread failed to become ready")
+            self.stop()
+            return False
+        if self._shutdown.is_set():
+            # Timed-out stop won the race; treat as failed start.
             return False
         return True
 
     def stop(self) -> None:
-        thread_id = self._thread_id
+        self._shutdown.set()
         thread = self._thread
+        # Wait briefly so a just-started thread publishes its id before we signal quit.
+        deadline = time.monotonic() + 0.5
+        while thread is not None and self._thread_id is None and time.monotonic() < deadline:
+            time.sleep(0.01)
+        thread_id = self._thread_id
         self._thread = None
         self._thread_id = None
         if thread_id is not None and sys.platform == "win32":
@@ -216,17 +280,21 @@ class HotkeyService:
         registered: list[int] = []
         with self._lock:
             items = list(self._bindings.items())
-        for hotkey_id, (mods, vk, _cb, name) in items:
-            if user32.RegisterHotKey(None, hotkey_id, mods, vk):
-                registered.append(hotkey_id)
-            else:
-                err = ct.get_last_error()
-                self._failed.append(name)
-                logging.warning("RegisterHotKey failed for %s (err=%s)", name, err)
-        self._ready.set()
-
-        msg = wintypes.MSG()
         try:
+            for hotkey_id, (mods, vk, _cb, name) in items:
+                if self._shutdown.is_set():
+                    break
+                if user32.RegisterHotKey(None, hotkey_id, mods, vk):
+                    registered.append(hotkey_id)
+                else:
+                    err = ct.get_last_error()
+                    self._failed.append(name)
+                    logging.warning("RegisterHotKey failed for %s (err=%s)", name, err)
+            if self._shutdown.is_set():
+                return
+            self._ready.set()
+
+            msg = wintypes.MSG()
             while True:
                 result = user32.GetMessageW(ct.byref(msg), None, 0, 0)
                 if result == 0 or result == -1:
@@ -247,3 +315,4 @@ class HotkeyService:
         finally:
             for hotkey_id in registered:
                 user32.UnregisterHotKey(None, hotkey_id)
+            self._ready.set()
