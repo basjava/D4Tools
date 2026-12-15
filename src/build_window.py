@@ -606,7 +606,14 @@ def create_build_panel(root, language, select_highlight, history_path,
         selected = link.get().strip()
         url = history_choices().get(selected, selected)
         button.state(["disabled"])
-        title.set(tr("正在导入…", "Importing…"))
+        from planner_import import BrowserImportError, browser_build_host
+        if browser_build_host(url):
+            title.set(tr(
+                "请在弹出的窗口完成验证，看到构筑后点击「读取构筑」。",
+                "Complete the check in the popup, then choose Read build.",
+            ))
+        else:
+            title.set(tr("正在导入…", "Importing…"))
         future = executor.submit(fetch_build, url)
 
         def finish():
@@ -618,6 +625,9 @@ def create_build_panel(root, language, select_highlight, history_path,
             button.state(["!disabled"])
             try:
                 name, profiles, items = future.result()
+            except BrowserImportError as exc:
+                title.set(tr(exc.zh, exc.en))
+                return
             except (OSError, ValueError, KeyError, TypeError):
                 title.set(tr("导入失败，请检查网络和构筑链接。",
                              "Import failed. Check your connection and planner link."))

@@ -10,7 +10,7 @@
 [![Platform: Windows x64](https://img.shields.io/badge/platform-Windows%20x64-0078D4)](#system-requirements)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
-A completely free, open-source, zero-injection Windows visual overlay for Diablo IV (no memory reading, no DLL injection). Powered by OpenCV matching, native Windows WinRT OCR, and a flicker-free Win32 layered overlay, D4Tools provides live map markers, dual Helltide & event countdowns, multi-platform build tracking (D2Core / Maxroll / D4Builds), in-game Character & Talisman slot annotations, health/resource percentages, hover item scoring, backpack grid helpers, and ground loot alerts.
+A completely free, open-source, zero-injection Windows visual overlay for Diablo IV (no memory reading, no DLL injection). Powered by OpenCV matching, native Windows WinRT OCR, and a flicker-free Win32 layered overlay, D4Tools provides live map markers, dual Helltide & event countdowns, multi-platform build tracking (D2Core / Maxroll / D4Builds / Mobalytics / InfinityBuilds), in-game Character & Talisman slot annotations, health/resource percentages, hover item scoring, backpack grid helpers, and ground loot alerts.
 
 **[Download Windows EXE](https://github.com/basjava/D4Tools/releases/latest/download/D4Tools.exe)** · [Release Notes](https://github.com/basjava/D4Tools/releases) · [Product Roadmap (PRD)](docs/PRD.md) · [Report an Issue](https://github.com/basjava/D4Tools/issues)
 
@@ -19,8 +19,9 @@ A completely free, open-source, zero-injection Windows visual overlay for Diablo
 All modules are organized in a numbered two-column control window (`1–11`) with shape/color map legend icons:
 
 - **1. Map & Helltide Overlay**: Follows world map panning/zooming and the top-right minimap with independent toggles for **Hellwyrms, Mystery chests, Steel chests, Helltide events, Blood Maiden altars, World events, Cellars, and Dungeon aspects**, plus an **Active zone only** filter and a compact top-left world map legend.
-- **2. Multi-Platform Build Tracker (D2Core / Maxroll / D4Builds)**:
+- **2. Multi-Platform Build Tracker (D2Core / Maxroll / D4Builds / Mobalytics / InfinityBuilds)**:
   - Direct URL import supporting **D2Core**, **Maxroll** (including `#N` variant selection and Season 16 formats), and **D4Builds** (including `?var=N` variants and automatic Chinese/English localization);
+  - **Mobalytics** and **InfinityBuilds** open a local Edge WebView2 window (the runtime that ships with Windows 11). After you pass Cloudflare once and the build page is visible, choose **Read build**. The window reads the planner payload, including the canvas skill tree and paragon nodes. Public InfinityBuilds skill and paragon coordinates are cached under `%LOCALAPPDATA%\D4HelltideOverlay\infinity-catalog`.
   - Highlights target nodes on both **Skill Tree** and **Paragon** panels (fullscreen and sidebar, including minimum-zoom sidebar detection, fast weighted pitch matching, and tooltip occlusion retention);
   - Displays **Paragon board unlock order, rotation counts**, and aligned **Legendary Node - Glyph** pairs alongside the board without obstructing the keyword search bar;
   - Includes a full-slot gear/aspect checklist, **dungeon aspect map labels & build highlights** (with build-only & hide-unlocked filters), and **duplicate equipped aspect conflict warnings**.
@@ -36,7 +37,7 @@ All modules are organized in a numbered two-column control window (`1–11`) wit
 
 - **Core Architecture & Layered Overlay**: ✅ Done (`win_overlay.py`, `settings.py`, 4K DPI scaling, bilingual numbered control window)
 - **Phase 1 — Maps & Event Timers** (`F-01`–`F-03`): ✅ Done (dual `:00`/`:30` Helltides, chests, events, rituals, cellars, compact world legend)
-- **Phase 2 — Build, Paragon & Aspect Loop** (`F-04`, `F-05`, `F-07`): ✅ Done (D2Core/Maxroll/D4Builds imports, sidebar gear & talisman annotations, fast Paragon matching, unlock/rotation/glyph plan, duplicate aspect conflict warnings)
+- **Phase 2 — Build, Paragon & Aspect Loop** (`F-04`, `F-05`, `F-07`): ✅ Done (D2Core/Maxroll/D4Builds imports, Mobalytics/InfinityBuilds WebView2 import, sidebar gear & talisman annotations, fast Paragon matching, unlock/rotation/glyph plan, duplicate aspect conflict warnings)
 - **Phase 3 — Loot & Bag Intelligence** (`F-06`, `F-08`, `F-09`): ✅ Core Implemented (`win_ocr.py`, `tooltip_inspector.py`, `bag_grid.py`, `loot_detector.py`; `F-10` reference window simplified out of the main UI)
 - **Phase 4 — Vendors, Seasonal Layers & Hotkeys** (`F-11`, `F-12`): ⏳ In progress (`F-12` seasonal JSON map packs and `F-11` vendor session hit list shipped; global hotkeys still open)
 
@@ -49,7 +50,7 @@ All modules are organized in a numbered two-column control window (`1–11`) wit
 ## Quick Start
 
 1. Download or build `D4Tools.exe` from [GitHub Releases](https://github.com/basjava/D4Tools/releases/latest).
-2. Enable modules `1–11` and map highlight filters in the control window, or click **2. Build reference** to paste a **D2Core**, **Maxroll**, or **D4Builds** link.
+2. Enable modules `1–11` and map highlight filters in the control window, or click **2. Build reference** to paste a **D2Core**, **Maxroll**, **D4Builds**, **Mobalytics**, or **InfinityBuilds** link. The last two open a local WebView2 window; choose **Read build** after the page is visible.
 3. Switch back to Diablo IV; click **Exit overlay** in the control window when done.
 
 You can switch between **English** and **简体中文** at any time; settings are persisted automatically.
@@ -60,7 +61,7 @@ Get-FileHash .\D4Tools.exe -Algorithm SHA256
 
 ## Privacy & Architecture
 
-Frame capture, OpenCV matching, and WinRT OCR execute entirely locally in memory with zero game memory reading or DLL injection. Network requests only contact [Helltides.com](https://helltides.com/) (map/timer data) and the public planner URLs you choose to import (D2Core / Maxroll / D4Builds). Local cache, settings, and logs are stored in `%LOCALAPPDATA%\D4HelltideOverlay`.
+Frame capture, OpenCV matching, and WinRT OCR execute entirely locally in memory with zero game memory reading or DLL injection. Network requests only contact [Helltides.com](https://helltides.com/) (map/timer data), the planner URLs you choose to import (D2Core / Maxroll / D4Builds / Mobalytics / InfinityBuilds), and the public InfinityBuilds skill and paragon datasets. Mobalytics and InfinityBuilds pages open in a local WebView2 window so you can pass Cloudflare yourself. Local cache, settings, and logs are stored in `%LOCALAPPDATA%\D4HelltideOverlay`.
 
 ## Build and Run from Source
 
@@ -76,7 +77,7 @@ py -3.12 -m venv .venv
 
 Project layout:
 
-- `src/` — Application entry point and core modules (`overlay.py`, `d2core.py`, `maxroll.py`, `d4builds.py`, `paragon_highlight.py`, `win_overlay.py`, `win_ocr.py`, etc.)
+- `src/` — Application entry point and core modules (`overlay.py`, `d2core.py`, `maxroll.py`, `d4builds.py`, `planner_import.py`, `webview_host.py`, `paragon_highlight.py`, `win_overlay.py`, `win_ocr.py`, etc.)
 - `tests/` — Unit test suite
 - `assets/` — Application icons
 - `docs/` — Product roadmap ([PRD](docs/PRD.md))
