@@ -429,8 +429,9 @@ def create_build_panel(root, language, select_highlight, history_path,
     options = ttk.Frame(frame)
     options.grid(row=1, column=2, rowspan=3, sticky="nw", padx=(4, 0))
     pinned = tk.BooleanVar(value=False)
+    window = root.winfo_toplevel()
     label(ttk.Checkbutton(options, variable=pinned,
-                          command=lambda: root.attributes("-topmost", pinned.get())),
+                          command=lambda: window.attributes("-topmost", pinned.get())),
           "置顶", "Keep on top").pack(anchor="w")
     highlight = tk.BooleanVar(value=True)
     label(ttk.Checkbutton(options, variable=highlight, command=lambda: render()),
