@@ -1,0 +1,113 @@
+name: Build D4Tools EXE
+
+on:
+  push:
+  workflow_dispatch:
+
+# Build stays read-only; only the tag-gated release job may write.
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Windows PyInstaller
+    runs-on: windows-latest
+    timeout-minutes: 45
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      sha: ${{ steps.version.outputs.sha }}
+      artifact_name: ${{ steps.version.outputs.artifact_name }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install build dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements-build.txt
+
+      - name: Read app version
+        id: version
+        shell: bash
+        run: |
+          VERSION=$(python -c "import pathlib,re; t=pathlib.Path('src/overlay.py').read_text(encoding='utf-8'); print(re.search(r'^VERSION\s*=\s*\"([^\"]+)\"', t, re.M).group(1))")
+          SHA=$(git rev-parse --short HEAD)
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "sha=$SHA" >> "$GITHUB_OUTPUT"
+          echo "artifact_name=D4Tools-$VERSION-$SHA" >> "$GITHUB_OUTPUT"
+          echo "Building D4Tools $VERSION ($SHA)"
+
+      - name: Build EXE
+        shell: pwsh
+        run: |
+          $src = Join-Path $PWD "src"
+          $entry = Join-Path $src "overlay.py"
+          $dist = Join-Path $PWD "dist"
+          $icon = Join-Path $PWD "assets\logo.ico"
+          $assets = Join-Path $PWD "assets"
+          New-Item -ItemType Directory -Force -Path $dist | Out-Null
+          $args = @(
+            "-m", "PyInstaller",
+            "--noconfirm", "--noupx", "--onefile", "--windowed",
+            "--name", "D4Tools",
+            "--paths", $src,
+            "--distpath", $dist,
+            "--collect-all", "webview",
+            "--hidden-import", "clr"
+          )
+          if (Test-Path $icon) { $args += @("--icon", $icon) }
+          if (Test-Path $assets) { $args += @("--add-data", "$assets;assets") }
+          $args += $entry
+          python @args
+          if (-not (Test-Path (Join-Path $dist "D4Tools.exe"))) {
+            throw "D4Tools.exe was not produced"
+          }
+
+      - name: Stage artifact
+        shell: bash
+        run: |
+          mkdir -p dist_upload
+          cp dist/D4Tools.exe "dist_upload/D4Tools-${{ steps.version.outputs.version }}-${{ steps.version.outputs.sha }}.exe"
+          cp dist/D4Tools.exe dist_upload/D4Tools.exe
+
+      - name: Upload EXE artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.version.outputs.artifact_name }}
+          path: |
+            dist_upload/D4Tools.exe
+            dist_upload/D4Tools-${{ steps.version.outputs.version }}-${{ steps.version.outputs.sha }}.exe
+          if-no-files-found: error
+          retention-days: 30
+
+  release:
+    name: Publish GitHub Release
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Download EXE artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ needs.build.outputs.artifact_name }}
+          path: dist_upload
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6
+        with:
+          files: |
+            dist_upload/D4Tools.exe
+            dist_upload/D4Tools-${{ needs.build.outputs.version }}-${{ needs.build.outputs.sha }}.exe
+          generate_release_notes: true

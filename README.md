@@ -52,7 +52,7 @@
 1. 从 [GitHub Releases](https://github.com/basjava/D4Tools/releases/latest) 下载或自行构建 `D4Tools.exe`。
 2. 在控制窗按需勾选 `1~11` 项功能与地图筛选图层，也可点击「2. 构筑对照」导入 **D2Core**、**Maxroll**、**D4Builds**、**Mobalytics** 或 **InfinityBuilds** 构筑链接。后两个站点会打开本机 WebView2 窗口，验证通过后点击「读取构筑」。
 3. 切回《暗黑破坏神 IV》即可使用；结束时在控制窗点击「退出浮窗」。
-4. 默认全局热键（可在控制窗关闭）：`Ctrl+Shift+H` 显示/隐藏浮窗，`Ctrl+Shift+M` 开关地图文字叠加，`Ctrl+Shift+R` 手动触发悬停扫描。
+4. 全局热键默认：`Ctrl+Shift+H` 显示/隐藏浮窗，`Ctrl+Shift+M` 开关地图文字叠加，`Ctrl+Shift+R` 手动触发悬停扫描；可在控制窗自定义或关闭。功能 / 地图高亮 / 热键分区支持点击标题收起。
 
 控制窗支持随时切换「简体中文」与「English」，设置会自动保存。本工具完全免费，源码采用 MIT 协议。
 
@@ -96,6 +96,10 @@ build.cmd
 ```
 
 构建脚本会拉取最新代码、安装 `requirements-build.txt`，并生成带有自定义图标的 `dist\D4Tools.exe`。
+
+### GitHub Actions 自动打包
+
+任意分支推送（或手动在 Actions 里 Run workflow）会在 Windows runner 上自动 PyInstaller 打包，产物在对应 run 的 **Artifacts** 里下载（保留 30 天）。推送 `v*` 标签时还会额外发布到 GitHub Releases，供「帮助 → 检查更新」使用。
 
 ## 排查与反馈
 

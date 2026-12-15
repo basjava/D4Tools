@@ -76,6 +76,51 @@ def format_hotkey_label(spec: str) -> str:
     return "+".join(parts)
 
 
+_MODIFIER_KEYSYMS = {
+    "shift_l", "shift_r", "control_l", "control_r",
+    "alt_l", "alt_r", "meta_l", "meta_r",
+    "super_l", "super_r", "win_l", "win_r",
+}
+
+
+def hotkey_from_tk_event(event) -> str | None:
+    """Convert a Tk ``KeyPress`` into a normalized chord, or ``None`` if incomplete.
+
+    Raises ``ValueError`` when the key is unsupported or lacks a modifier.
+    """
+    keysym = str(getattr(event, "keysym", "") or "").lower()
+    if not keysym or keysym in _MODIFIER_KEYSYMS or keysym == "escape":
+        return None
+    if keysym.startswith("f") and keysym[1:].isdigit() and keysym in _VK_BY_NAME:
+        vk_name = keysym
+    elif len(keysym) == 1 and keysym in _VK_BY_NAME:
+        vk_name = keysym
+    elif keysym in _VK_BY_NAME:
+        vk_name = keysym
+    else:
+        raise ValueError(f"unsupported key: {keysym}")
+
+    state = int(getattr(event, "state", 0) or 0)
+    mods = 0
+    if state & 0x4:  # Control
+        mods |= MOD_CONTROL
+    if state & 0x1:  # Shift
+        mods |= MOD_SHIFT
+    if state & 0x20000 or state & 0x8:  # Alt / Mod1
+        mods |= MOD_ALT
+    if state & 0x40000:  # Mod4 / Win on many Tk builds
+        mods |= MOD_WIN
+    if mods == 0:
+        raise ValueError("hotkey needs at least one modifier")
+
+    ordered = []
+    for name, flag in (("ctrl", MOD_CONTROL), ("alt", MOD_ALT), ("shift", MOD_SHIFT), ("win", MOD_WIN)):
+        if mods & flag:
+            ordered.append(name)
+    ordered.append(vk_name)
+    return "+".join(ordered)
+
+
 def _split_spec(spec: str) -> tuple[int, str]:
     if not isinstance(spec, str) or not spec.strip():
         raise ValueError("empty hotkey")
@@ -121,9 +166,8 @@ class HotkeyService:
         if sys.platform != "win32":
             logging.info("Hotkeys skipped: RegisterHotKey is Windows-only")
             return False
+        self.stop()
         with self._lock:
-            if self._thread and self._thread.is_alive():
-                return True
             self._ready.clear()
             self._failed = []
             self._thread = threading.Thread(target=self._run, name="d4tools-hotkeys", daemon=True)
@@ -136,6 +180,8 @@ class HotkeyService:
     def stop(self) -> None:
         thread_id = self._thread_id
         thread = self._thread
+        self._thread = None
+        self._thread_id = None
         if thread_id is not None and sys.platform == "win32":
             try:
                 from ctypes import wintypes
@@ -147,8 +193,7 @@ class HotkeyService:
                 logging.warning("Could not signal hotkey thread to quit", exc_info=True)
         if thread is not None:
             thread.join(timeout=2.0)
-        self._thread = None
-        self._thread_id = None
+        self._failed = []
 
     def _run(self) -> None:
         import ctypes as ct

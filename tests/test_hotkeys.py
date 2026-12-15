@@ -43,6 +43,21 @@ class HotkeySettingsTests(unittest.TestCase):
             self.assertEqual(loaded["hotkey_toggle_map"], "ctrl+shift+m")
 
 
+class HotkeyFromTkEventTests(unittest.TestCase):
+    def test_builds_chord_from_modifiers_and_key(self):
+        event = type("Event", (), {"keysym": "h", "state": 0x4 | 0x1})()  # Ctrl+Shift
+        self.assertEqual(hotkeys.hotkey_from_tk_event(event), "ctrl+shift+h")
+
+    def test_modifier_only_returns_none(self):
+        event = type("Event", (), {"keysym": "Control_L", "state": 0x4})()
+        self.assertIsNone(hotkeys.hotkey_from_tk_event(event))
+
+    def test_bare_letter_requires_modifier(self):
+        event = type("Event", (), {"keysym": "m", "state": 0})()
+        with self.assertRaises(ValueError):
+            hotkeys.hotkey_from_tk_event(event)
+
+
 class HotkeyServiceNonWindowsTests(unittest.TestCase):
     def test_start_is_noop_off_windows(self):
         if sys.platform == "win32":
