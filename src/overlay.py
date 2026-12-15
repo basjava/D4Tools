@@ -44,7 +44,6 @@ from ui_icons import build_legend_icons
 from updates import check_latest_release
 from vendor_inspector import VendorSession, vendor_panel_open
 from win_overlay import LayeredCanvas, ScreenCapture
-from window_chrome import install_custom_chrome
 from world_data import REGION_SCALE
 
 VERSION = "0.7.1"
@@ -1089,21 +1088,21 @@ def main():
             saved = ""
     language = tk.StringVar(value=saved if saved in TEXT else "简体中文")
     prefs["language"] = language.get()
-    chrome = install_custom_chrome(root, dpi_scale=dpi_scale, on_close=root.destroy)
-    content = chrome["content"]
-    title_label = chrome["title_label"]
-    file_btn = chrome["file_btn"]
-    help_btn = chrome["help_btn"]
-    file_menu = chrome["file_menu"]
-    help_menu = chrome["help_menu"]
-    # Fixed control-window footprint; section expands scroll inside instead of growing the window.
-    CONTROL_W = round(400 * dpi_scale)
-    CONTROL_H = round(560 * dpi_scale)
-    control_size = {"w": CONTROL_W, "h": CONTROL_H}
+    # Native title + menu bar; default size is wide enough for two feature columns.
+    CONTROL_W = round(520 * dpi_scale)
+    CONTROL_H = round(580 * dpi_scale)
+    MIN_W = round(420 * dpi_scale)
+    MIN_H = round(360 * dpi_scale)
+    content = ttk.Frame(root)
+    content.pack(fill="both", expand=True)
+    menubar = tk.Menu(root)
+    file_menu = tk.Menu(menubar, tearoff=0)
+    help_menu = tk.Menu(menubar, tearoff=0)
+    language_menu = tk.Menu(file_menu, tearoff=0)
+    root.config(menu=menubar)
 
-    left_host = ttk.Frame(content, width=CONTROL_W)
+    left_host = ttk.Frame(content)
     left_host.pack(side="left", fill="both", expand=True)
-    left_host.pack_propagate(False)
     left_canvas = tk.Canvas(left_host, highlightthickness=0, borderwidth=0)
     left_scroll = ttk.Scrollbar(left_host, orient="vertical", command=left_canvas.yview)
     left_canvas.configure(yscrollcommand=left_scroll.set)
@@ -1201,18 +1200,15 @@ def main():
         except ValueError:
             hotkey_specs[key] = fallback
 
-    def apply_control_window_size():
-        root.minsize(CONTROL_W, CONTROL_H)
-        root.geometry(f"{control_size['w']}x{control_size['h']}")
-        left_host.configure(width=CONTROL_W)
+    def apply_default_window_size():
+        root.minsize(MIN_W, MIN_H)
+        root.geometry(f"{CONTROL_W}x{CONTROL_H}")
         root.after_idle(sync_left_scroll)
 
     def after_section_toggle():
         persist_settings()
         root.update_idletasks()
         sync_left_scroll()
-        if not build_panel.winfo_manager():
-            apply_control_window_size()
 
     features_title, features, sync_features = make_collapsible_section(
         main_panel, features_expanded, on_change=after_section_toggle, pady=(10, 0),
@@ -1396,24 +1392,18 @@ def main():
     )
 
     def toggle_build_panel():
-        title_h = chrome["title_bar"].winfo_height() or round(32 * dpi_scale)
         if build_panel.winfo_manager():
             build_panel.pack_forget()
             left_host.pack_configure(side="left", fill="both", expand=True)
-            control_size["w"] = CONTROL_W
-            control_size["h"] = CONTROL_H
-            apply_control_window_size()
+            apply_default_window_size()
         else:
-            left_host.pack_configure(side="left", fill="y", expand=False)
-            left_host.configure(width=CONTROL_W)
+            left_host.pack_configure(side="left", fill="both", expand=False)
             build_panel.pack(side="right", fill="both", expand=True)
             root.update_idletasks()
             build_w = max(build_panel.winfo_reqwidth(), round(440 * dpi_scale))
-            build_h = max(CONTROL_H, build_panel.winfo_reqheight() + title_h)
-            control_size["w"] = CONTROL_W + build_w
-            control_size["h"] = build_h
-            root.minsize(CONTROL_W + round(320 * dpi_scale), CONTROL_H)
-            root.geometry(f"{control_size['w']}x{control_size['h']}")
+            height = max(CONTROL_H, root.winfo_height(), build_panel.winfo_reqheight() + round(60 * dpi_scale))
+            root.minsize(MIN_W + round(280 * dpi_scale), MIN_H)
+            root.geometry(f"{CONTROL_W + build_w}x{height}")
             root.after_idle(sync_left_scroll)
         refresh_language()
 
@@ -1562,8 +1552,6 @@ def main():
                 parent=root,
             )
 
-    language_menu = tk.Menu(file_menu, tearoff=0)
-
     def choose_language(name):
         language.set(name)
         refresh_language()
@@ -1590,9 +1578,9 @@ def main():
         help_menu.add_command(label=strings["menu_check_updates"], command=check_for_updates)
         help_menu.add_separator()
         help_menu.add_command(label=strings["menu_about"], command=show_about)
-        file_btn.configure(text=strings["menu_file"])
-        help_btn.configure(text=strings["menu_help"])
-        title_label.configure(text=strings["title"])
+        menubar.delete(0, "end")
+        menubar.add_cascade(label=strings["menu_file"], menu=file_menu)
+        menubar.add_cascade(label=strings["menu_help"], menu=help_menu)
 
     def refresh_language():
         strings = TEXT[language.get()]
@@ -1616,8 +1604,6 @@ def main():
             check.configure(text=strings[text_key])
         root.update_idletasks()
         sync_left_scroll()
-        if not build_panel.winfo_manager():
-            apply_control_window_size()
 
     def on_ui(callback):
         """Marshal hotkey callbacks onto the Tk thread."""
@@ -1724,7 +1710,7 @@ def main():
     refresh_language()
     if hotkeys_checked.get():
         restart_hotkeys()
-    root.after_idle(apply_control_window_size)
+    root.after_idle(apply_default_window_size)
 
     def publish(*result):
         try:
