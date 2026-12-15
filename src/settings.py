@@ -26,6 +26,10 @@ DEFAULTS = {
     "bag_grid_enabled": True,
     "loot_alert_enabled": True,
     "sidebar_build_enabled": True,
+    "hotkeys_enabled": True,
+    "hotkey_toggle_overlay": "ctrl+shift+h",
+    "hotkey_toggle_map": "ctrl+shift+m",
+    "hotkey_force_scan": "ctrl+shift+r",
 }
 
 
@@ -45,6 +49,10 @@ def load_settings(path):
                 settings[key] = data[key]
         if isinstance(data.get("language"), str):
             settings["language"] = data["language"]
+        for key in ("hotkey_toggle_overlay", "hotkey_toggle_map", "hotkey_force_scan"):
+            value = data.get(key)
+            if isinstance(value, str) and value.strip():
+                settings[key] = value.strip().lower()
     return settings
 
 

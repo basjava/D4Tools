@@ -24,6 +24,7 @@ from bag_grid import BagGridTracker
 from build_window import create_build_panel
 from event_timers import EventTimerStore
 from helltides_data import CACHE, load_maps, read_image
+from hotkeys import DEFAULT_BINDINGS, HotkeyService, format_hotkey_label, normalize_hotkey
 from hud_readout import character_sidebar_tab, read_hud, right_sidebar_open
 from loot_detector import detect_ground_loot
 from minimap import MinimapTracker, minimap_bounds, terrain_patch
@@ -38,7 +39,7 @@ from vendor_inspector import VendorSession, vendor_panel_open
 from win_overlay import LayeredCanvas, ScreenCapture
 from world_data import REGION_SCALE
 
-VERSION = "0.7.0"
+VERSION = "0.7.1"
 FRAME_INTERVAL = 1 / 60
 HELPERS_INTERVAL = 1 / 45
 WORLD_DETAIL_MIN_ZOOM = 0.38
@@ -135,6 +136,7 @@ def work(
     loot_alert_enabled=None,
     sidebar_build_enabled=None,
     vendor_inspect_enabled=None,
+    force_scan_request=None,
 ):
     publish(None, None, [], "loading")
     maps = load_maps()
@@ -185,6 +187,10 @@ def work(
                 last_sidebar_tab = None
                 sidebar_tab_streak = 0
                 previous_bounds = bounds
+            if force_scan_request is not None and force_scan_request.is_set():
+                force_scan_request.clear()
+                tooltip_inspector.force_rescan()
+                last_loot_scan = 0.0
             enabled = map_enabled.is_set()
             inspect_on = bool(hover_inspect_enabled and hover_inspect_enabled.is_set())
             bag_on = bool(bag_grid_enabled and bag_grid_enabled.is_set())
@@ -1095,6 +1101,10 @@ def main():
         prefs["bag_grid_enabled"] = bool(bag_grid_checked.get())
         prefs["loot_alert_enabled"] = bool(loot_alert_checked.get())
         prefs["sidebar_build_enabled"] = bool(sidebar_build_checked.get())
+        prefs["hotkeys_enabled"] = bool(hotkeys_checked.get())
+        prefs["hotkey_toggle_overlay"] = hotkey_specs["toggle_overlay"]
+        prefs["hotkey_toggle_map"] = hotkey_specs["toggle_map"]
+        prefs["hotkey_force_scan"] = hotkey_specs["force_scan"]
         save_settings(settings_path, prefs)
 
     col_gap = round(24 * dpi_scale)
@@ -1332,13 +1342,43 @@ def main():
         cell, check = make_icon_checkbutton(layers_frame, var, cmd, icon_key)
         cell.grid(row=idx // 2, column=2 if idx % 2 else 0, sticky="w", padx=6, pady=3)
         layer_widgets.append((check, text_key))
+
+    hotkey_specs = {}
+    for key, fallback in DEFAULT_BINDINGS.items():
+        raw = prefs.get(f"hotkey_{key}", fallback)
+        try:
+            hotkey_specs[key] = normalize_hotkey(raw)
+        except ValueError:
+            hotkey_specs[key] = fallback
+
+    hotkeys_frame = ttk.LabelFrame(main_panel, padding=(10, 8))
+    hotkeys_frame.pack(fill="x", padx=14, pady=(8, 0))
+    hotkeys_checked = tk.BooleanVar(value=bool(prefs.get("hotkeys_enabled", True)))
+    hotkeys_toggle = ttk.Checkbutton(hotkeys_frame, variable=hotkeys_checked)
+    hotkeys_toggle.pack(anchor="w")
+    hotkey_hint_labels = {
+        "toggle_overlay": ttk.Label(hotkeys_frame),
+        "toggle_map": ttk.Label(hotkeys_frame),
+        "force_scan": ttk.Label(hotkeys_frame),
+    }
+    for label in hotkey_hint_labels.values():
+        label.pack(anchor="w", padx=(22, 0), pady=(2, 0))
+    hotkeys_status = ttk.Label(hotkeys_frame)
+    hotkeys_status.pack(anchor="w", padx=(22, 0), pady=(4, 0))
+
     exit_button = ttk.Button(footer, command=root.destroy)
     exit_button.pack(pady=(8, 0))
     overlay = Overlay(root)
     timer_store = EventTimerStore()
     stopping = threading.Event()
+    overlay_visible = threading.Event()
+    overlay_visible.set()
+    map_labels_enabled = threading.Event()
+    map_labels_enabled.set()
+    force_scan_request = threading.Event()
     updates = queue.Queue(maxsize=1)
     message = (None, None, [], "starting")
+    hotkey_service = HotkeyService()
 
     def refresh_language():
         strings = TEXT[language.get()]
@@ -1349,6 +1389,15 @@ def main():
         exit_button.configure(text=strings["exit"])
         features.configure(text=strings["features"])
         layers_frame.configure(text=strings["map_layers"])
+        hotkeys_frame.configure(text=strings["hotkeys"])
+        hotkeys_toggle.configure(text=strings["hotkeys_enabled"])
+        for key, label in hotkey_hint_labels.items():
+            chord = format_hotkey_label(hotkey_specs[key])
+            label.configure(text=strings[f"hotkey_{key}"].format(f"({chord})"))
+        if hotkey_service.failed:
+            hotkeys_status.configure(text=strings["hotkeys_failed"])
+        else:
+            hotkeys_status.configure(text="")
         for number, widget, text_builder in feature_entries:
             suffix = " " if widget is build_button else ""
             widget.configure(text=f"{number}. {text_builder(strings)}{suffix}")
@@ -1366,7 +1415,46 @@ def main():
             logging.warning("Could not save language preference", exc_info=True)
 
     selector.bind("<<ComboboxSelected>>", select_language)
+
+    def on_ui(callback):
+        """Marshal hotkey callbacks onto the Tk thread."""
+        try:
+            root.after(0, callback)
+        except tk.TclError:
+            pass
+
+    def toggle_overlay_visibility():
+        if overlay_visible.is_set():
+            overlay_visible.clear()
+        else:
+            overlay_visible.set()
+
+    def toggle_map_labels():
+        if map_labels_enabled.is_set():
+            map_labels_enabled.clear()
+        else:
+            map_labels_enabled.set()
+
+    def request_force_scan():
+        force_scan_request.set()
+
+    def restart_hotkeys():
+        hotkey_service.stop()
+        if not hotkeys_checked.get():
+            persist_settings()
+            refresh_language()
+            return
+        hotkey_service.bind(1, hotkey_specs["toggle_overlay"], lambda: on_ui(toggle_overlay_visibility), "toggle_overlay")
+        hotkey_service.bind(2, hotkey_specs["toggle_map"], lambda: on_ui(toggle_map_labels), "toggle_map")
+        hotkey_service.bind(3, hotkey_specs["force_scan"], lambda: on_ui(request_force_scan), "force_scan")
+        hotkey_service.start()
+        persist_settings()
+        refresh_language()
+
+    hotkeys_toggle.configure(command=restart_hotkeys)
     refresh_language()
+    if hotkeys_checked.get():
+        restart_hotkeys()
 
     def publish(*result):
         try:
@@ -1391,6 +1479,7 @@ def main():
                 loot_alert_enabled=loot_alert_enabled,
                 sidebar_build_enabled=sidebar_build_enabled,
                 vendor_inspect_enabled=vendor_inspect_enabled,
+                force_scan_request=force_scan_request,
             )
         except Exception:
             logging.exception("Overlay stopped")
@@ -1408,7 +1497,9 @@ def main():
         game, bounds, markers, key, *values = message
         build_info = active_build_aspects
         english = language.get() == "English"
-        if game != foreground():
+        if not overlay_visible.is_set():
+            bounds, markers = None, []
+        elif game != foreground():
             bounds, markers = None, []
         elif key not in {"skill_targets", "paragon_targets"}:
             filtered = []
@@ -1432,13 +1523,15 @@ def main():
                 if len(mark) == 4 and isinstance(mark[3], tuple):
                     tag = mark[3][0]
                     if tag == "map":
+                        if not map_labels_enabled.is_set():
+                            continue
                         _, kind, region = mark[3]
                         in_zone = zone_filter is None or kind not in HELLTIDE_MARKER_KINDS or region == zone_filter
                         if enabled_map_kinds.get(kind) and in_zone:
                             filtered.append((mark[0], mark[1], mark[2], ("map", kind)))
                             map_visible_count += 1
                     elif tag == "dungeon_raw":
-                        if not dungeon_aspects_checked.get():
+                        if not map_labels_enabled.is_set() or not dungeon_aspects_checked.get():
                             continue
                         _, world_zoom, meta = mark[3]
                         aspect_key, nid, zh_name, en_name, _dungeon = meta
@@ -1473,11 +1566,11 @@ def main():
                         filtered.append(mark)
                     elif hud_enabled.is_set():
                         filtered.append(mark)
-                elif worms_checked.get():
+                elif map_labels_enabled.is_set() and worms_checked.get():
                     filtered.append(mark)
             if key in {"world", "mini"} and len(values) >= 2:
                 values = (values[0], map_visible_count, *values[2:])
-            if key == "world" and bounds:
+            if key == "world" and bounds and map_labels_enabled.is_set():
                 strings = TEXT[language.get()]
                 legend_items = []
                 for kind, label_key in (
@@ -1508,7 +1601,7 @@ def main():
                         ("legend", tuple(legend_items)),
                     ))
             markers = filtered
-        if bounds and build_info and build_info.get("duplicates"):
+        if bounds and overlay_visible.is_set() and build_info and build_info.get("duplicates"):
             scale = bounds[3] / 720
             alert_size = max(11, min(32, round(11.5 * scale)))
             prefix = "⚠ Duplicate aspect: " if english else "⚠ 威能重复冲突："
@@ -1534,6 +1627,7 @@ def main():
         root.mainloop()
     finally:
         stopping.set()
+        hotkey_service.stop()
         timer_store.close()
         overlay.close()
         if high_resolution_timer:

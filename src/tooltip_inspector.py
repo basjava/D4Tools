@@ -372,6 +372,13 @@ class TooltipInspector:
         self._last_box = None
         self._next_box_scan = 0.0
 
+    def force_rescan(self):
+        """Invalidate cache so the next update() re-OCR's the current tooltip."""
+        self._last_hash = None
+        self._last_result = None
+        self._next_box_scan = 0.0
+        self._still_since = 0.0
+
     @staticmethod
     def _box_hash(crop):
         small = cv2.resize(cv2.cvtColor(crop, cv2.COLOR_BGRA2GRAY), (12, 12), interpolation=cv2.INTER_AREA)
