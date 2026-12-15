@@ -24,6 +24,7 @@ from builds import (
     gear_targets,
     steps,
 )
+from res_scale import ui_dpi_scale
 
 SLOT_LABELS = {
     "0": ("头盔", "Helm"),
@@ -369,7 +370,7 @@ def create_build_panel(root, language, select_highlight, history_path,
     audit_window = None
 
     frame = ttk.Frame(root, padding=12, relief="groove")
-    dpi_scale = max(1.0, root.winfo_fpixels("1i") / 96.0)
+    dpi_scale = ui_dpi_scale(root)
     try:
         default_linespace = tkfont.nametofont("TkDefaultFont", root=root).metrics("linespace")
     except tk.TclError:
@@ -840,7 +841,8 @@ def create_build_panel(root, language, select_highlight, history_path,
             except BrowserImportError as exc:
                 title.set(tr(exc.zh, exc.en))
                 return
-            except (OSError, ValueError, KeyError, TypeError):
+            except Exception:
+                logging.exception("Build import failed for %s", url)
                 title.set(tr("导入失败，请检查网络和构筑链接。",
                              "Import failed. Check your connection and planner link."))
                 return

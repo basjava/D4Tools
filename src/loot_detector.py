@@ -2,6 +2,8 @@
 import cv2
 import numpy as np
 
+from res_scale import overlay_px
+
 
 def detect_ground_loot(pixels):
     """Return overlay highlight tuples for Mythic (purple) or Unique (gold) ground labels."""
@@ -31,7 +33,7 @@ def detect_ground_loot(pixels):
 
     min_w, max_w = round(55 * small_scale), round(290 * small_scale)
     min_h, max_h = round(12 * small_scale), round(34 * small_scale)
-    font_size = max(9, min(30, round(9.5 * scale)))
+    font_size = overlay_px(h, 9.5, floor=9)
 
     markers = []
     for kind, mask, color in (
