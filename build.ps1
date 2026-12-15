@@ -29,9 +29,26 @@ if ($LASTEXITCODE -ne 0) {
     throw 'Build venv is missing runtime packages. Run: .\.venv\Scripts\python.exe -m pip install -r requirements-build.txt'
 }
 
-$ctkRoot = & $python -c "import customtkinter, pathlib; print(pathlib.Path(customtkinter.__file__).resolve().parent)"
-if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($ctkRoot)) {
-    throw 'Could not locate the customtkinter package directory.'
+# Resolve via a UTF-8 file so non-ASCII venv paths (common on Chinese Windows) do not
+# get mangled by console stdout encoding between Python and PowerShell.
+$ctkPathFile = Join-Path ([System.IO.Path]::GetTempPath()) ("d4tools-ctk-path-" + [guid]::NewGuid().ToString('N') + ".txt")
+try {
+    & $python -c @"
+import customtkinter, pathlib
+path = pathlib.Path(customtkinter.__file__).resolve().parent
+pathlib.Path(r'''$ctkPathFile''').write_text(str(path), encoding='utf-8')
+"@
+    if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $ctkPathFile)) {
+        throw 'Could not locate the customtkinter package directory.'
+    }
+    $ctkRoot = (Get-Content -LiteralPath $ctkPathFile -Encoding utf8 -Raw).Trim()
+} finally {
+    if (Test-Path -LiteralPath $ctkPathFile) {
+        Remove-Item -LiteralPath $ctkPathFile -Force
+    }
+}
+if ([string]::IsNullOrWhiteSpace($ctkRoot) -or -not (Test-Path -LiteralPath $ctkRoot)) {
+    throw "customtkinter package path is missing or invalid: $ctkRoot"
 }
 
 if (Test-Path -LiteralPath $dist) {
