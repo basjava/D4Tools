@@ -37,6 +37,12 @@ class UpdateCheckTests(unittest.TestCase):
                 result = updates.check_latest_release("0.7.1")
         self.assertEqual(result["status"], "current")
 
+    def test_check_latest_release_error_is_soft(self):
+        with mock.patch("updates.urlopen", side_effect=TimeoutError("slow")):
+            result = updates.check_latest_release("0.7.1")
+        self.assertEqual(result["status"], "error")
+        self.assertIn("url", result)
+
 
 if __name__ == "__main__":
     unittest.main()

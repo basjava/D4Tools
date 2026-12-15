@@ -2,6 +2,7 @@
 import numpy as np
 
 from hud_readout import _region_stats
+from res_scale import overlay_px
 
 
 def vendor_list_bounds(width, height):
@@ -100,7 +101,7 @@ class VendorSession:
         if not self.open or not self.hits:
             return None
         scale = height / 720
-        size = max(9, min(28, round(9.0 * scale)))
+        size = overlay_px(height, 9.0, floor=9)
         title = "Vendor hits" if english else "商人命中"
         lines = tuple(
             f"{index}. {hit['title']} · {hit['badge']}"
