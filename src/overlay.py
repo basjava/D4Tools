@@ -1221,11 +1221,36 @@ def main():
         root.update_idletasks()
         sync_left_scroll()
 
+    # Fixed control-panel grid contract (future rows must follow this):
+    # - Features / map layers: 2 content columns + 1 spacer, uniform column widths
+    # - Each feature/layer cell: [control][text...][optional icon], sticky="ew"
+    # - Hotkeys: 3-column table [label | chord button | reset], fixed button widths
+    GRID_COLS = 2
+    GRID_PADX = round(6 * dpi_scale)
+    GRID_PADY = round(4 * dpi_scale)
+    GRID_MIN_COL = round(240 * dpi_scale)
+    HOTKEY_CHORD_WIDTH = 16
+    HOTKEY_RESET_WIDTH = 6
+
+    def configure_two_column_grid(frame, uniform):
+        frame.columnconfigure(0, weight=1, uniform=uniform, minsize=GRID_MIN_COL)
+        frame.columnconfigure(1, minsize=col_gap)
+        frame.columnconfigure(2, weight=1, uniform=uniform, minsize=GRID_MIN_COL)
+
+    def place_two_column_item(frame, widget, index, *, sticky="ew"):
+        row, col = divmod(index, GRID_COLS)
+        widget.grid(
+            row=row,
+            column=0 if col == 0 else 2,
+            sticky=sticky,
+            padx=GRID_PADX,
+            pady=GRID_PADY,
+        )
+
     features_title, features, sync_features = make_collapsible_section(
         main_panel, features_expanded, on_change=after_section_toggle, pady=(10, 0),
     )
-    features.columnconfigure((0, 2), weight=1, uniform="feature")
-    features.columnconfigure(1, minsize=col_gap)
+    configure_two_column_grid(features, "feature")
     map_enabled = threading.Event()
     worms_checked = tk.BooleanVar(value=bool(prefs.get("worms_enabled", True)))
     chest_mystery_checked = tk.BooleanVar(value=bool(prefs.get("chest_mystery_enabled", True)))
@@ -1264,20 +1289,21 @@ def main():
 
     def make_icon_checkbutton(parent, variable, command, icon_key=None):
         cell = ttk.Frame(parent)
+        cell.columnconfigure(0, weight=1)
         check = ttk.Checkbutton(cell, variable=variable, command=command)
-        check.pack(side="left")
+        check.grid(row=0, column=0, sticky="w")
         icon = legend_icons.get(icon_key) if icon_key else None
         if icon is not None:
             badge = ttk.Label(cell, image=icon, cursor="hand2")
-            badge.pack(side="left", padx=(4, 0))
+            badge.grid(row=0, column=1, sticky="e", padx=(4, 0))
             badge.bind("<Button-1>", lambda _e, target=check: target.invoke())
         return cell, check
 
     feature_entries = []
 
-    def register_feature(cell_widget, text_widget, text_builder, sticky="nw"):
+    def register_feature(cell_widget, text_widget, text_builder, sticky="ew"):
         idx = len(feature_entries)
-        cell_widget.grid(row=idx // 2, column=2 if idx % 2 else 0, sticky=sticky, padx=6, pady=4)
+        place_two_column_item(features, cell_widget, idx, sticky=sticky)
         feature_entries.append((idx + 1, text_widget, text_builder))
 
     worms_cell, worms = make_icon_checkbutton(features, worms_checked, toggle_map_layer, "worm")
@@ -1421,16 +1447,19 @@ def main():
             root.after_idle(lambda: (lock_left_column(CONTROL_W), sync_left_scroll()))
         refresh_language()
 
+    build_cell = ttk.Frame(features)
+    build_cell.columnconfigure(0, weight=1)
     build_button = ttk.Button(
-        features,
+        build_cell,
         image=legend_icons.get("builds", ""),
         compound="right",
-        padding=(12, 3),
+        padding=(8, 2),
         command=toggle_build_panel,
     )
+    build_button.grid(row=0, column=0, sticky="ew")
 
     # Register features in strict 2-column incremental numbering order (1, 2 / 3, 4 / 5, 6 / 7, ...).
-    register_feature(build_button, build_button, lambda strings: strings["builds_close" if build_panel.winfo_manager() else "builds"])
+    register_feature(build_cell, build_button, lambda strings: strings["builds_close" if build_panel.winfo_manager() else "builds"])
     register_feature(hud_cell, hud_toggle, lambda strings: strings["hud"])
     register_feature(timers_cell, timers_toggle, lambda strings: strings["timers"])
     register_feature(timer_ht_cell, timer_ht_check, lambda strings: strings["timer_helltide"])
@@ -1445,8 +1474,7 @@ def main():
     layers_title, layers_frame, sync_layers = make_collapsible_section(
         main_panel, layers_expanded, on_change=after_section_toggle,
     )
-    layers_frame.columnconfigure((0, 2), weight=1, uniform="layer")
-    layers_frame.columnconfigure(1, minsize=col_gap)
+    configure_two_column_grid(layers_frame, "layer")
 
     layer_specs = (
         (chest_mystery_checked, "chest_mystery", toggle_map_layer, "chest_mystery"),
@@ -1464,27 +1492,31 @@ def main():
     layer_widgets = []
     for idx, (var, text_key, cmd, icon_key) in enumerate(layer_specs):
         cell, check = make_icon_checkbutton(layers_frame, var, cmd, icon_key)
-        cell.grid(row=idx // 2, column=2 if idx % 2 else 0, sticky="w", padx=6, pady=3)
+        place_two_column_item(layers_frame, cell, idx, sticky="ew")
         layer_widgets.append((check, text_key))
 
     hotkeys_title, hotkeys_frame, sync_hotkeys_section = make_collapsible_section(
         main_panel, hotkeys_expanded, on_change=after_section_toggle,
     )
+    hotkeys_frame.columnconfigure(0, weight=1, minsize=GRID_MIN_COL)
+    hotkeys_frame.columnconfigure(1, minsize=round(140 * dpi_scale))
+    hotkeys_frame.columnconfigure(2, minsize=round(64 * dpi_scale))
     hotkeys_toggle = ttk.Checkbutton(hotkeys_frame, variable=hotkeys_checked)
-    hotkeys_toggle.pack(anchor="w")
+    hotkeys_toggle.grid(row=0, column=0, columnspan=3, sticky="w", padx=GRID_PADX, pady=(0, GRID_PADY))
     hotkey_rows = {}
-    for key in ("toggle_overlay", "toggle_map", "force_scan"):
-        row = ttk.Frame(hotkeys_frame)
-        row.pack(fill="x", padx=(8, 0), pady=(4, 0))
-        name_label = ttk.Label(row)
-        name_label.pack(side="left")
-        reset_btn = ttk.Button(row, width=6)
-        reset_btn.pack(side="right", padx=(4, 0))
-        chord_btn = ttk.Button(row, width=16)
-        chord_btn.pack(side="right")
+    for offset, key in enumerate(("toggle_overlay", "toggle_map", "force_scan"), start=1):
+        name_label = ttk.Label(hotkeys_frame)
+        name_label.grid(row=offset, column=0, sticky="w", padx=GRID_PADX, pady=GRID_PADY)
+        chord_btn = ttk.Button(hotkeys_frame, width=HOTKEY_CHORD_WIDTH)
+        chord_btn.grid(row=offset, column=1, sticky="e", padx=(GRID_PADX, 4), pady=GRID_PADY)
+        reset_btn = ttk.Button(hotkeys_frame, width=HOTKEY_RESET_WIDTH)
+        reset_btn.grid(row=offset, column=2, sticky="e", padx=(0, GRID_PADX), pady=GRID_PADY)
         hotkey_rows[key] = (name_label, chord_btn, reset_btn)
     hotkeys_status = ttk.Label(hotkeys_frame)
-    hotkeys_status.pack(anchor="w", padx=(8, 0), pady=(6, 0))
+    hotkeys_status.grid(
+        row=len(hotkey_rows) + 1, column=0, columnspan=3,
+        sticky="w", padx=GRID_PADX, pady=(GRID_PADY, 0),
+    )
 
     overlay = Overlay(root)
     timer_store = EventTimerStore()
