@@ -1142,12 +1142,6 @@ def main():
     left_host.bind("<Enter>", bind_left_wheel)
     left_host.bind("<Leave>", unbind_left_wheel)
 
-    row = ttk.Frame(main_panel, padding=(14, 12, 14, 0))
-    row.pack()
-    language_label = ttk.Label(row)
-    language_label.pack(side="left", padx=(0, 8))
-    selector = ttk.Combobox(row, textvariable=language, values=tuple(TEXT), state="readonly", width=12)
-    selector.pack(side="left")
     active_build = None
     active_build_aspects = None
     unlocked_path = CACHE / "unlocked-aspects.json"
@@ -1221,7 +1215,7 @@ def main():
             apply_control_window_size()
 
     features_title, features, sync_features = make_collapsible_section(
-        main_panel, features_expanded, on_change=after_section_toggle, pady=(12, 0),
+        main_panel, features_expanded, on_change=after_section_toggle, pady=(10, 0),
     )
     features.columnconfigure((0, 2), weight=1, uniform="feature")
     features.columnconfigure(1, minsize=col_gap)
@@ -1568,9 +1562,30 @@ def main():
                 parent=root,
             )
 
+    language_menu = tk.Menu(file_menu, tearoff=0)
+
+    def choose_language(name):
+        language.set(name)
+        refresh_language()
+        persist_settings()
+        try:
+            preference.write_text(name, encoding="utf-8")
+        except OSError:
+            logging.warning("Could not save language preference", exc_info=True)
+
     def rebuild_menubar(strings):
         file_menu.delete(0, "end")
         help_menu.delete(0, "end")
+        language_menu.delete(0, "end")
+        for name in TEXT:
+            language_menu.add_radiobutton(
+                label=name,
+                variable=language,
+                value=name,
+                command=lambda chosen=name: choose_language(chosen),
+            )
+        file_menu.add_cascade(label=strings["menu_language"], menu=language_menu)
+        file_menu.add_separator()
         file_menu.add_command(label=strings["menu_exit"], command=root.destroy)
         help_menu.add_command(label=strings["menu_check_updates"], command=check_for_updates)
         help_menu.add_separator()
@@ -1582,7 +1597,6 @@ def main():
     def refresh_language():
         strings = TEXT[language.get()]
         root.title(strings["title"])
-        language_label.configure(text=strings["language"])
         rebuild_menubar(strings)
         features_title.configure(text=strings["features"])
         layers_title.configure(text=strings["map_layers"])
@@ -1604,16 +1618,6 @@ def main():
         sync_left_scroll()
         if not build_panel.winfo_manager():
             apply_control_window_size()
-
-    def select_language(_event):
-        refresh_language()
-        persist_settings()
-        try:
-            preference.write_text(language.get(), encoding="utf-8")
-        except OSError:
-            logging.warning("Could not save language preference", exc_info=True)
-
-    selector.bind("<<ComboboxSelected>>", select_language)
 
     def on_ui(callback):
         """Marshal hotkey callbacks onto the Tk thread."""
