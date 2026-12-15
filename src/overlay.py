@@ -1200,7 +1200,18 @@ def main():
         except ValueError:
             hotkey_specs[key] = fallback
 
+    def lock_left_column(width=None):
+        """Keep the feature pane at a stable width so the build panel cannot squeeze it."""
+        target = int(width if width is not None else CONTROL_W)
+        left_host.configure(width=target)
+        left_host.pack_propagate(False)
+        left_canvas.configure(width=max(1, target - left_scroll.winfo_reqwidth()))
+
+    def unlock_left_column():
+        left_host.pack_propagate(True)
+
     def apply_default_window_size():
+        unlock_left_column()
         root.minsize(MIN_W, MIN_H)
         root.geometry(f"{CONTROL_W}x{CONTROL_H}")
         root.after_idle(sync_left_scroll)
@@ -1397,14 +1408,17 @@ def main():
             left_host.pack_configure(side="left", fill="both", expand=True)
             apply_default_window_size()
         else:
-            left_host.pack_configure(side="left", fill="both", expand=False)
+            # Reserve the full control width on the left; grow the window for the build pane.
+            lock_left_column(CONTROL_W)
+            left_host.pack_configure(side="left", fill="y", expand=False)
             build_panel.pack(side="right", fill="both", expand=True)
             root.update_idletasks()
-            build_w = max(build_panel.winfo_reqwidth(), round(440 * dpi_scale))
-            height = max(CONTROL_H, root.winfo_height(), build_panel.winfo_reqheight() + round(60 * dpi_scale))
-            root.minsize(MIN_W + round(280 * dpi_scale), MIN_H)
-            root.geometry(f"{CONTROL_W + build_w}x{height}")
-            root.after_idle(sync_left_scroll)
+            build_w = max(build_panel.winfo_reqwidth(), round(480 * dpi_scale))
+            height = max(CONTROL_H, root.winfo_height(), build_panel.winfo_reqheight() + round(80 * dpi_scale))
+            total_w = CONTROL_W + build_w + left_scroll.winfo_reqwidth()
+            root.minsize(CONTROL_W + round(360 * dpi_scale), MIN_H)
+            root.geometry(f"{total_w}x{height}")
+            root.after_idle(lambda: (lock_left_column(CONTROL_W), sync_left_scroll()))
         refresh_language()
 
     build_button = ttk.Button(
