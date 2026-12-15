@@ -2,8 +2,6 @@ name: Build D4Tools EXE
 
 on:
   push:
-    branches: [main]
-    tags: ["v*"]
   workflow_dispatch:
 
 permissions:

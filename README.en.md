@@ -99,7 +99,7 @@ The script runs `git pull`, installs `requirements-build.txt`, and writes `dist\
 
 ### GitHub Actions builds
 
-Pushes to `main` (or a manual **Run workflow** in Actions) build on `windows-latest` with PyInstaller. Download the EXE from that run’s **Artifacts** (kept 30 days). Pushing a `v*` tag also publishes a GitHub Release for the in-app update check.
+Any branch push (or a manual **Run workflow** in Actions) builds on `windows-latest` with PyInstaller. Download the EXE from that run’s **Artifacts** (kept 30 days). Pushing a `v*` tag also publishes a GitHub Release for the in-app update check.
 
 ## License & Credits
 
