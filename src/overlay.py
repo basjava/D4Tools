@@ -13,7 +13,7 @@ import sys
 import threading
 import time
 import tkinter as tk
-from tkinter import font as tkfont, ttk
+from tkinter import font as tkfont, messagebox, ttk
 import webbrowser
 
 import cv2
@@ -24,7 +24,13 @@ from bag_grid import BagGridTracker
 from build_window import create_build_panel
 from event_timers import EventTimerStore
 from helltides_data import CACHE, load_maps, read_image
-from hotkeys import DEFAULT_BINDINGS, HotkeyService, format_hotkey_label, normalize_hotkey
+from hotkeys import (
+    DEFAULT_BINDINGS,
+    HotkeyService,
+    format_hotkey_label,
+    hotkey_from_tk_event,
+    normalize_hotkey,
+)
 from hud_readout import character_sidebar_tab, read_hud, right_sidebar_open
 from loot_detector import detect_ground_loot
 from minimap import MinimapTracker, minimap_bounds, terrain_patch
@@ -35,6 +41,7 @@ from tooltip_inspector import TooltipInspector
 from tracker import MapTracker
 from translations import COPYRIGHT, REPOSITORY, TEXT
 from ui_icons import build_legend_icons
+from updates import check_latest_release
 from vendor_inspector import VendorSession, vendor_panel_open
 from win_overlay import LayeredCanvas, ScreenCapture
 from world_data import REGION_SCALE
@@ -996,6 +1003,39 @@ def apply_window_icon(root):
         return None
 
 
+def make_collapsible_section(parent, expanded, *, on_change=None, padx=14, pady=(8, 0)):
+    """Build a clickable header + body frame. Returns (title_label, body, sync)."""
+    outer = ttk.Frame(parent)
+    outer.pack(fill="x", padx=padx, pady=pady)
+    header = ttk.Frame(outer)
+    header.pack(fill="x")
+    arrow = ttk.Label(header, width=2, cursor="hand2")
+    arrow.pack(side="left")
+    title = ttk.Label(header, cursor="hand2")
+    title.pack(side="left", fill="x", expand=True)
+    body = ttk.Frame(outer, padding=(8, 4, 8, 6))
+
+    def sync():
+        if expanded.get():
+            if not body.winfo_manager():
+                body.pack(fill="x", pady=(2, 0))
+            arrow.configure(text="▼")
+        else:
+            body.pack_forget()
+            arrow.configure(text="▶")
+
+    def toggle(_event=None):
+        expanded.set(not expanded.get())
+        sync()
+        if on_change is not None:
+            on_change()
+
+    for widget in (arrow, title):
+        widget.bind("<Button-1>", toggle)
+    sync()
+    return title, body, sync
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--probe", type=Path, help="Check map recognition against a saved screenshot")
@@ -1048,22 +1088,59 @@ def main():
             saved = ""
     language = tk.StringVar(value=saved if saved in TEXT else "简体中文")
     prefs["language"] = language.get()
-    main_panel = ttk.Frame(root, padding=(0, 0, 0, 4))
-    main_panel.pack(side="left", fill="both", expand=True)
-    footer = ttk.Frame(main_panel, padding=(12, 10))
-    footer.pack(side="bottom", fill="x")
-    row = ttk.Frame(main_panel, padding=(14, 12, 14, 0))
-    row.pack()
-    language_label = ttk.Label(row)
-    language_label.pack(side="left", padx=(0, 8))
-    selector = ttk.Combobox(row, textvariable=language, values=tuple(TEXT), state="readonly", width=12)
-    selector.pack(side="left")
-    free = ttk.Label(footer)
-    free.pack(pady=(2, 0))
-    version_label = ttk.Label(footer)
-    version_label.pack()
-    ttk.Label(footer, text=COPYRIGHT).pack()
-    ttk.Button(footer, text=REPOSITORY, command=lambda: webbrowser.open(REPOSITORY)).pack(pady=(6, 0))
+    # Native title + menu bar; default size is wide enough for two feature columns.
+    CONTROL_W = round(520 * dpi_scale)
+    CONTROL_H = round(580 * dpi_scale)
+    MIN_W = round(420 * dpi_scale)
+    MIN_H = round(360 * dpi_scale)
+    content = ttk.Frame(root)
+    content.pack(fill="both", expand=True)
+    menubar = tk.Menu(root)
+    file_menu = tk.Menu(menubar, tearoff=0)
+    help_menu = tk.Menu(menubar, tearoff=0)
+    language_menu = tk.Menu(file_menu, tearoff=0)
+    root.config(menu=menubar)
+
+    left_host = ttk.Frame(content)
+    left_host.pack(side="left", fill="both", expand=True)
+    left_canvas = tk.Canvas(left_host, highlightthickness=0, borderwidth=0)
+    left_scroll = ttk.Scrollbar(left_host, orient="vertical", command=left_canvas.yview)
+    left_canvas.configure(yscrollcommand=left_scroll.set)
+    left_scroll.pack(side="right", fill="y")
+    left_canvas.pack(side="left", fill="both", expand=True)
+    main_panel = ttk.Frame(left_canvas, padding=(0, 0, 0, 4))
+    main_window_id = left_canvas.create_window((0, 0), window=main_panel, anchor="nw")
+
+    def sync_left_scroll(_event=None):
+        left_canvas.configure(scrollregion=left_canvas.bbox("all"))
+        width = left_canvas.winfo_width()
+        if width > 1:
+            left_canvas.itemconfigure(main_window_id, width=width)
+
+    def on_left_mousewheel(event):
+        if getattr(event, "delta", 0):
+            left_canvas.yview_scroll(int(-event.delta / 120), "units")
+        elif getattr(event, "num", None) == 4:
+            left_canvas.yview_scroll(-1, "units")
+        elif getattr(event, "num", None) == 5:
+            left_canvas.yview_scroll(1, "units")
+        return "break"
+
+    def bind_left_wheel(_event=None):
+        left_canvas.bind_all("<MouseWheel>", on_left_mousewheel)
+        left_canvas.bind_all("<Button-4>", on_left_mousewheel)
+        left_canvas.bind_all("<Button-5>", on_left_mousewheel)
+
+    def unbind_left_wheel(_event=None):
+        left_canvas.unbind_all("<MouseWheel>")
+        left_canvas.unbind_all("<Button-4>")
+        left_canvas.unbind_all("<Button-5>")
+
+    main_panel.bind("<Configure>", sync_left_scroll)
+    left_canvas.bind("<Configure>", sync_left_scroll)
+    left_host.bind("<Enter>", bind_left_wheel)
+    left_host.bind("<Leave>", unbind_left_wheel)
+
     active_build = None
     active_build_aspects = None
     unlocked_path = CACHE / "unlocked-aspects.json"
@@ -1105,13 +1182,75 @@ def main():
         prefs["hotkey_toggle_overlay"] = hotkey_specs["toggle_overlay"]
         prefs["hotkey_toggle_map"] = hotkey_specs["toggle_map"]
         prefs["hotkey_force_scan"] = hotkey_specs["force_scan"]
+        prefs["section_features_expanded"] = bool(features_expanded.get())
+        prefs["section_layers_expanded"] = bool(layers_expanded.get())
+        prefs["section_hotkeys_expanded"] = bool(hotkeys_expanded.get())
         save_settings(settings_path, prefs)
 
     col_gap = round(24 * dpi_scale)
-    features = ttk.LabelFrame(main_panel, padding=(10, 8))
-    features.pack(fill="x", padx=14, pady=(12, 0))
-    features.columnconfigure((0, 2), weight=1, uniform="feature")
-    features.columnconfigure(1, minsize=col_gap)
+    features_expanded = tk.BooleanVar(value=bool(prefs.get("section_features_expanded", True)))
+    layers_expanded = tk.BooleanVar(value=bool(prefs.get("section_layers_expanded", True)))
+    hotkeys_expanded = tk.BooleanVar(value=bool(prefs.get("section_hotkeys_expanded", True)))
+    hotkeys_checked = tk.BooleanVar(value=bool(prefs.get("hotkeys_enabled", True)))
+    hotkey_specs = {}
+    for key, fallback in DEFAULT_BINDINGS.items():
+        raw = prefs.get(f"hotkey_{key}", fallback)
+        try:
+            hotkey_specs[key] = normalize_hotkey(raw)
+        except ValueError:
+            hotkey_specs[key] = fallback
+
+    def lock_left_column(width=None):
+        """Keep the feature pane at a stable width so the build panel cannot squeeze it."""
+        target = int(width if width is not None else CONTROL_W)
+        left_host.configure(width=target)
+        left_host.pack_propagate(False)
+        left_canvas.configure(width=max(1, target - left_scroll.winfo_reqwidth()))
+
+    def unlock_left_column():
+        left_host.pack_propagate(True)
+
+    def apply_default_window_size():
+        unlock_left_column()
+        root.minsize(MIN_W, MIN_H)
+        root.geometry(f"{CONTROL_W}x{CONTROL_H}")
+        root.after_idle(sync_left_scroll)
+
+    def after_section_toggle():
+        persist_settings()
+        root.update_idletasks()
+        sync_left_scroll()
+
+    # Fixed control-panel grid contract (future rows must follow this):
+    # - Features / map layers: 2 content columns + 1 spacer, uniform column widths
+    # - Each feature/layer cell: [control][text...][optional icon], sticky="ew"
+    # - Hotkeys: 3-column table [label | chord button | reset], fixed button widths
+    GRID_COLS = 2
+    GRID_PADX = round(6 * dpi_scale)
+    GRID_PADY = round(4 * dpi_scale)
+    GRID_MIN_COL = round(240 * dpi_scale)
+    HOTKEY_CHORD_WIDTH = 16
+    HOTKEY_RESET_WIDTH = 6
+
+    def configure_two_column_grid(frame, uniform):
+        frame.columnconfigure(0, weight=1, uniform=uniform, minsize=GRID_MIN_COL)
+        frame.columnconfigure(1, minsize=col_gap)
+        frame.columnconfigure(2, weight=1, uniform=uniform, minsize=GRID_MIN_COL)
+
+    def place_two_column_item(frame, widget, index, *, sticky="ew"):
+        row, col = divmod(index, GRID_COLS)
+        widget.grid(
+            row=row,
+            column=0 if col == 0 else 2,
+            sticky=sticky,
+            padx=GRID_PADX,
+            pady=GRID_PADY,
+        )
+
+    features_title, features, sync_features = make_collapsible_section(
+        main_panel, features_expanded, on_change=after_section_toggle, pady=(10, 0),
+    )
+    configure_two_column_grid(features, "feature")
     map_enabled = threading.Event()
     worms_checked = tk.BooleanVar(value=bool(prefs.get("worms_enabled", True)))
     chest_mystery_checked = tk.BooleanVar(value=bool(prefs.get("chest_mystery_enabled", True)))
@@ -1150,20 +1289,21 @@ def main():
 
     def make_icon_checkbutton(parent, variable, command, icon_key=None):
         cell = ttk.Frame(parent)
+        cell.columnconfigure(0, weight=1)
         check = ttk.Checkbutton(cell, variable=variable, command=command)
-        check.pack(side="left")
+        check.grid(row=0, column=0, sticky="w")
         icon = legend_icons.get(icon_key) if icon_key else None
         if icon is not None:
             badge = ttk.Label(cell, image=icon, cursor="hand2")
-            badge.pack(side="left", padx=(4, 0))
+            badge.grid(row=0, column=1, sticky="e", padx=(4, 0))
             badge.bind("<Button-1>", lambda _e, target=check: target.invoke())
         return cell, check
 
     feature_entries = []
 
-    def register_feature(cell_widget, text_widget, text_builder, sticky="nw"):
+    def register_feature(cell_widget, text_widget, text_builder, sticky="ew"):
         idx = len(feature_entries)
-        cell_widget.grid(row=idx // 2, column=2 if idx % 2 else 0, sticky=sticky, padx=6, pady=4)
+        place_two_column_item(features, cell_widget, idx, sticky=sticky)
         feature_entries.append((idx + 1, text_widget, text_builder))
 
     worms_cell, worms = make_icon_checkbutton(features, worms_checked, toggle_map_layer, "worm")
@@ -1284,30 +1424,42 @@ def main():
     )
 
     build_panel = create_build_panel(
-        root, language, select_build, CACHE / "build-history.json",
+        content, language, select_build, CACHE / "build-history.json",
         unlocked_path=unlocked_path, on_build_aspects=select_build_aspects,
     )
 
     def toggle_build_panel():
         if build_panel.winfo_manager():
             build_panel.pack_forget()
-            main_panel.pack_configure(fill="both", expand=True)
+            left_host.pack_configure(side="left", fill="both", expand=True)
+            apply_default_window_size()
         else:
-            main_panel.pack_configure(fill="y", expand=False)
+            # Reserve the full control width on the left; grow the window for the build pane.
+            lock_left_column(CONTROL_W)
+            left_host.pack_configure(side="left", fill="y", expand=False)
             build_panel.pack(side="right", fill="both", expand=True)
+            root.update_idletasks()
+            build_w = max(build_panel.winfo_reqwidth(), round(480 * dpi_scale))
+            height = max(CONTROL_H, root.winfo_height(), build_panel.winfo_reqheight() + round(80 * dpi_scale))
+            total_w = CONTROL_W + build_w + left_scroll.winfo_reqwidth()
+            root.minsize(CONTROL_W + round(360 * dpi_scale), MIN_H)
+            root.geometry(f"{total_w}x{height}")
+            root.after_idle(lambda: (lock_left_column(CONTROL_W), sync_left_scroll()))
         refresh_language()
-        root.geometry("")
 
+    build_cell = ttk.Frame(features)
+    build_cell.columnconfigure(0, weight=1)
     build_button = ttk.Button(
-        features,
+        build_cell,
         image=legend_icons.get("builds", ""),
         compound="right",
-        padding=(12, 3),
+        padding=(8, 2),
         command=toggle_build_panel,
     )
+    build_button.grid(row=0, column=0, sticky="ew")
 
     # Register features in strict 2-column incremental numbering order (1, 2 / 3, 4 / 5, 6 / 7, ...).
-    register_feature(build_button, build_button, lambda strings: strings["builds_close" if build_panel.winfo_manager() else "builds"])
+    register_feature(build_cell, build_button, lambda strings: strings["builds_close" if build_panel.winfo_manager() else "builds"])
     register_feature(hud_cell, hud_toggle, lambda strings: strings["hud"])
     register_feature(timers_cell, timers_toggle, lambda strings: strings["timers"])
     register_feature(timer_ht_cell, timer_ht_check, lambda strings: strings["timer_helltide"])
@@ -1319,10 +1471,10 @@ def main():
     register_feature(loot_alert_cell, loot_alert_check, lambda strings: strings["loot_alert"])
     register_feature(sidebar_build_cell, sidebar_build_check, lambda strings: strings["sidebar_build"])
 
-    layers_frame = ttk.LabelFrame(main_panel, padding=(10, 8))
-    layers_frame.pack(fill="x", padx=14, pady=(8, 0))
-    layers_frame.columnconfigure((0, 2), weight=1, uniform="layer")
-    layers_frame.columnconfigure(1, minsize=col_gap)
+    layers_title, layers_frame, sync_layers = make_collapsible_section(
+        main_panel, layers_expanded, on_change=after_section_toggle,
+    )
+    configure_two_column_grid(layers_frame, "layer")
 
     layer_specs = (
         (chest_mystery_checked, "chest_mystery", toggle_map_layer, "chest_mystery"),
@@ -1340,34 +1492,32 @@ def main():
     layer_widgets = []
     for idx, (var, text_key, cmd, icon_key) in enumerate(layer_specs):
         cell, check = make_icon_checkbutton(layers_frame, var, cmd, icon_key)
-        cell.grid(row=idx // 2, column=2 if idx % 2 else 0, sticky="w", padx=6, pady=3)
+        place_two_column_item(layers_frame, cell, idx, sticky="ew")
         layer_widgets.append((check, text_key))
 
-    hotkey_specs = {}
-    for key, fallback in DEFAULT_BINDINGS.items():
-        raw = prefs.get(f"hotkey_{key}", fallback)
-        try:
-            hotkey_specs[key] = normalize_hotkey(raw)
-        except ValueError:
-            hotkey_specs[key] = fallback
-
-    hotkeys_frame = ttk.LabelFrame(main_panel, padding=(10, 8))
-    hotkeys_frame.pack(fill="x", padx=14, pady=(8, 0))
-    hotkeys_checked = tk.BooleanVar(value=bool(prefs.get("hotkeys_enabled", True)))
+    hotkeys_title, hotkeys_frame, sync_hotkeys_section = make_collapsible_section(
+        main_panel, hotkeys_expanded, on_change=after_section_toggle,
+    )
+    hotkeys_frame.columnconfigure(0, weight=1, minsize=GRID_MIN_COL)
+    hotkeys_frame.columnconfigure(1, minsize=round(140 * dpi_scale))
+    hotkeys_frame.columnconfigure(2, minsize=round(64 * dpi_scale))
     hotkeys_toggle = ttk.Checkbutton(hotkeys_frame, variable=hotkeys_checked)
-    hotkeys_toggle.pack(anchor="w")
-    hotkey_hint_labels = {
-        "toggle_overlay": ttk.Label(hotkeys_frame),
-        "toggle_map": ttk.Label(hotkeys_frame),
-        "force_scan": ttk.Label(hotkeys_frame),
-    }
-    for label in hotkey_hint_labels.values():
-        label.pack(anchor="w", padx=(22, 0), pady=(2, 0))
+    hotkeys_toggle.grid(row=0, column=0, columnspan=3, sticky="w", padx=GRID_PADX, pady=(0, GRID_PADY))
+    hotkey_rows = {}
+    for offset, key in enumerate(("toggle_overlay", "toggle_map", "force_scan"), start=1):
+        name_label = ttk.Label(hotkeys_frame)
+        name_label.grid(row=offset, column=0, sticky="w", padx=GRID_PADX, pady=GRID_PADY)
+        chord_btn = ttk.Button(hotkeys_frame, width=HOTKEY_CHORD_WIDTH)
+        chord_btn.grid(row=offset, column=1, sticky="e", padx=(GRID_PADX, 4), pady=GRID_PADY)
+        reset_btn = ttk.Button(hotkeys_frame, width=HOTKEY_RESET_WIDTH)
+        reset_btn.grid(row=offset, column=2, sticky="e", padx=(0, GRID_PADX), pady=GRID_PADY)
+        hotkey_rows[key] = (name_label, chord_btn, reset_btn)
     hotkeys_status = ttk.Label(hotkeys_frame)
-    hotkeys_status.pack(anchor="w", padx=(22, 0), pady=(4, 0))
+    hotkeys_status.grid(
+        row=len(hotkey_rows) + 1, column=0, columnspan=3,
+        sticky="w", padx=GRID_PADX, pady=(GRID_PADY, 0),
+    )
 
-    exit_button = ttk.Button(footer, command=root.destroy)
-    exit_button.pack(pady=(8, 0))
     overlay = Overlay(root)
     timer_store = EventTimerStore()
     stopping = threading.Event()
@@ -1379,22 +1529,117 @@ def main():
     updates = queue.Queue(maxsize=1)
     message = (None, None, [], "starting")
     hotkey_service = HotkeyService()
+    capture_key = {"name": None}
+    capture_bind_id = {"id": None}
+
+    def refresh_hotkey_rows(strings=None):
+        strings = strings or TEXT[language.get()]
+        for key, (name_label, chord_btn, reset_btn) in hotkey_rows.items():
+            name_label.configure(text=strings[f"hotkey_{key}"])
+            if capture_key["name"] == key:
+                chord_btn.configure(text="...")
+            else:
+                chord_btn.configure(text=format_hotkey_label(hotkey_specs[key]))
+            reset_btn.configure(text=strings["hotkey_reset"])
+
+    def show_about():
+        strings = TEXT[language.get()]
+        dialog = tk.Toplevel(root)
+        dialog.title(strings["about_title"])
+        dialog.transient(root)
+        dialog.resizable(False, False)
+        body = ttk.Frame(dialog, padding=16)
+        body.pack(fill="both", expand=True)
+        ttk.Label(body, text="D4Tools", font=tkfont.nametofont("TkDefaultFont")).pack(anchor="w")
+        ttk.Label(body, text=strings["version"].format(VERSION)).pack(anchor="w", pady=(4, 0))
+        ttk.Label(body, text=strings["free"]).pack(anchor="w", pady=(2, 0))
+        ttk.Label(body, text=strings["about_blurb"], wraplength=round(360 * dpi_scale), justify="left").pack(
+            anchor="w", pady=(10, 0)
+        )
+        ttk.Label(body, text=COPYRIGHT).pack(anchor="w", pady=(10, 0))
+        actions = ttk.Frame(body)
+        actions.pack(fill="x", pady=(14, 0))
+        ttk.Button(actions, text=strings["about_open_repo"], command=lambda: webbrowser.open(REPOSITORY)).pack(
+            side="left"
+        )
+        ttk.Button(actions, text=strings["about_close"], command=dialog.destroy).pack(side="right")
+        dialog.update_idletasks()
+        dialog.geometry(f"+{root.winfo_rootx() + 40}+{root.winfo_rooty() + 60}")
+        dialog.grab_set()
+        dialog.focus_set()
+
+    def check_for_updates():
+        strings = TEXT[language.get()]
+        root.config(cursor="watch")
+        root.update_idletasks()
+        try:
+            result = check_latest_release(VERSION)
+        finally:
+            root.config(cursor="")
+        if result.get("status") == "update":
+            latest = result.get("latest") or ""
+            if messagebox.askyesno(
+                strings["menu_check_updates"],
+                strings["update_available"].format(latest, VERSION),
+                parent=root,
+            ):
+                webbrowser.open(result.get("url") or REPOSITORY)
+        elif result.get("status") == "current":
+            latest = result.get("latest") or VERSION
+            messagebox.showinfo(
+                strings["menu_check_updates"],
+                strings["update_current"].format(latest),
+                parent=root,
+            )
+        else:
+            messagebox.showwarning(
+                strings["menu_check_updates"],
+                strings["update_failed"].format(result.get("message") or "unknown"),
+                parent=root,
+            )
+
+    def choose_language(name):
+        language.set(name)
+        refresh_language()
+        persist_settings()
+        try:
+            preference.write_text(name, encoding="utf-8")
+        except OSError:
+            logging.warning("Could not save language preference", exc_info=True)
+
+    def rebuild_menubar(strings):
+        file_menu.delete(0, "end")
+        help_menu.delete(0, "end")
+        language_menu.delete(0, "end")
+        for name in TEXT:
+            language_menu.add_radiobutton(
+                label=name,
+                variable=language,
+                value=name,
+                command=lambda chosen=name: choose_language(chosen),
+            )
+        file_menu.add_cascade(label=strings["menu_language"], menu=language_menu)
+        file_menu.add_separator()
+        file_menu.add_command(label=strings["menu_exit"], command=root.destroy)
+        help_menu.add_command(label=strings["menu_check_updates"], command=check_for_updates)
+        help_menu.add_separator()
+        help_menu.add_command(label=strings["menu_about"], command=show_about)
+        menubar.delete(0, "end")
+        menubar.add_cascade(label=strings["menu_file"], menu=file_menu)
+        menubar.add_cascade(label=strings["menu_help"], menu=help_menu)
 
     def refresh_language():
         strings = TEXT[language.get()]
         root.title(strings["title"])
-        language_label.configure(text=strings["language"])
-        free.configure(text=strings["free"])
-        version_label.configure(text=strings["version"].format(VERSION))
-        exit_button.configure(text=strings["exit"])
-        features.configure(text=strings["features"])
-        layers_frame.configure(text=strings["map_layers"])
-        hotkeys_frame.configure(text=strings["hotkeys"])
+        rebuild_menubar(strings)
+        features_title.configure(text=strings["features"])
+        layers_title.configure(text=strings["map_layers"])
+        hotkeys_title.configure(text=strings["hotkeys"])
         hotkeys_toggle.configure(text=strings["hotkeys_enabled"])
-        for key, label in hotkey_hint_labels.items():
-            chord = format_hotkey_label(hotkey_specs[key])
-            label.configure(text=strings[f"hotkey_{key}"].format(f"({chord})"))
-        if hotkey_service.failed:
+        refresh_hotkey_rows(strings)
+        if capture_key["name"]:
+            hotkeys_status.configure(text=strings["hotkey_listening"])
+        elif hotkey_service.failed:
             hotkeys_status.configure(text=strings["hotkeys_failed"])
         else:
             hotkeys_status.configure(text="")
@@ -1404,17 +1649,7 @@ def main():
         for check, text_key in layer_widgets:
             check.configure(text=strings[text_key])
         root.update_idletasks()
-        root.minsize(root.winfo_reqwidth(), root.winfo_reqheight())
-
-    def select_language(_event):
-        refresh_language()
-        persist_settings()
-        try:
-            preference.write_text(language.get(), encoding="utf-8")
-        except OSError:
-            logging.warning("Could not save language preference", exc_info=True)
-
-    selector.bind("<<ComboboxSelected>>", select_language)
+        sync_left_scroll()
 
     def on_ui(callback):
         """Marshal hotkey callbacks onto the Tk thread."""
@@ -1438,6 +1673,69 @@ def main():
     def request_force_scan():
         force_scan_request.set()
 
+    def cancel_hotkey_capture(restart=True):
+        name = capture_key["name"]
+        capture_key["name"] = None
+        bind_id = capture_bind_id["id"]
+        capture_bind_id["id"] = None
+        if bind_id is not None:
+            try:
+                root.unbind("<KeyPress>", bind_id)
+            except tk.TclError:
+                pass
+        if restart and hotkeys_checked.get():
+            restart_hotkeys()
+        else:
+            refresh_language()
+        return name
+
+    def on_hotkey_capture(event):
+        target = capture_key["name"]
+        if not target:
+            return None
+        keysym = str(event.keysym or "").lower()
+        strings = TEXT[language.get()]
+        if keysym == "escape":
+            cancel_hotkey_capture(restart=True)
+            return "break"
+        try:
+            chord = hotkey_from_tk_event(event)
+        except ValueError as exc:
+            message = str(exc)
+            if "modifier" in message:
+                hotkeys_status.configure(text=strings["hotkey_need_modifier"])
+            else:
+                hotkeys_status.configure(text=strings["hotkey_unsupported"])
+            return "break"
+        if chord is None:
+            return "break"
+        for other, spec in hotkey_specs.items():
+            if other != target and spec == chord:
+                hotkeys_status.configure(text=strings["hotkey_conflict"])
+                return "break"
+        hotkey_specs[target] = chord
+        cancel_hotkey_capture(restart=True)
+        return "break"
+
+    def begin_hotkey_capture(name):
+        if capture_key["name"] == name:
+            cancel_hotkey_capture(restart=True)
+            return
+        cancel_hotkey_capture(restart=False)
+        hotkey_service.stop()
+        capture_key["name"] = name
+        capture_bind_id["id"] = root.bind("<KeyPress>", on_hotkey_capture, add="+")
+        try:
+            root.focus_force()
+        except tk.TclError:
+            pass
+        refresh_language()
+
+    def reset_hotkey(name):
+        cancel_hotkey_capture(restart=False)
+        hotkey_specs[name] = DEFAULT_BINDINGS[name]
+        restart_hotkeys()
+
     def restart_hotkeys():
         hotkey_service.stop()
         if not hotkeys_checked.get():
@@ -1451,10 +1749,14 @@ def main():
         persist_settings()
         refresh_language()
 
+    for key, (_name_label, chord_btn, reset_btn) in hotkey_rows.items():
+        chord_btn.configure(command=lambda name=key: begin_hotkey_capture(name))
+        reset_btn.configure(command=lambda name=key: reset_hotkey(name))
     hotkeys_toggle.configure(command=restart_hotkeys)
     refresh_language()
     if hotkeys_checked.get():
         restart_hotkeys()
+    root.after_idle(apply_default_window_size)
 
     def publish(*result):
         try:

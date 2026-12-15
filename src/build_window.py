@@ -74,10 +74,223 @@ SLOT_LABELS = {
     "1hoff": ("单手副手", "1H Off"),
 }
 
+# Selected-tab fill that stays readable on classic ttk (Windows vista ignores plain Tab bg).
+_BUILD_TAB_SELECTED = "#c5ddf6"
+_BUILD_TAB_IDLE = "#ececec"
+_BUILD_TAB_HOVER = "#d9ebfa"
+_BUILD_NOTEBOOK_STYLE = "Build.TNotebook"
+
+
+def apply_build_notebook_style(root):
+    """Make the active build-panel tab stand out with a light-blue background."""
+    style = ttk.Style(root)
+    if getattr(root, "_build_notebook_style_ready", False):
+        return _BUILD_NOTEBOOK_STYLE
+    try:
+        # Vista/xpnative tab elements ignore background; borrow clam's paintable tab.
+        style.element_create("Build.Notebook.tab", "from", "clam")
+    except tk.TclError:
+        # Element may already exist after a previous panel open in the same process.
+        pass
+    style.layout(
+        f"{_BUILD_NOTEBOOK_STYLE}.Tab",
+        [
+            (
+                "Build.Notebook.tab",
+                {
+                    "sticky": "nswe",
+                    "children": [
+                        (
+                            "Notebook.padding",
+                            {
+                                "side": "top",
+                                "sticky": "nswe",
+                                "children": [
+                                    (
+                                        "Notebook.focus",
+                                        {
+                                            "side": "top",
+                                            "sticky": "nswe",
+                                            "children": [
+                                                ("Notebook.label", {"side": "top", "sticky": ""}),
+                                            ],
+                                        },
+                                    )
+                                ],
+                            },
+                        )
+                    ],
+                },
+            )
+        ],
+    )
+    style.configure(_BUILD_NOTEBOOK_STYLE, tabmargins=(2, 5, 2, 0))
+    style.configure(
+        f"{_BUILD_NOTEBOOK_STYLE}.Tab",
+        background=_BUILD_TAB_IDLE,
+        padding=(12, 5),
+        lightcolor=_BUILD_TAB_IDLE,
+        bordercolor="#b0b0b0",
+    )
+    style.map(
+        f"{_BUILD_NOTEBOOK_STYLE}.Tab",
+        background=[
+            ("selected", _BUILD_TAB_SELECTED),
+            ("active", _BUILD_TAB_HOVER),
+        ],
+        lightcolor=[
+            ("selected", _BUILD_TAB_SELECTED),
+            ("active", _BUILD_TAB_HOVER),
+        ],
+        expand=[("selected", [1, 1, 1, 0])],
+    )
+    root._build_notebook_style_ready = True
+    return _BUILD_NOTEBOOK_STYLE
+
 
 def format_slot_name(slot, english):
     zh, en = SLOT_LABELS.get(str(slot).strip().lower(), (str(slot), str(slot)))
     return en if english else zh
+
+
+def humanize_build_label(value):
+    """Turn planner ids / camelCase keys into readable labels; keep CJK as-is."""
+    raw = str(value or "").strip()
+    if not raw:
+        return ""
+    if re.search(r"[\u4e00-\u9fff]", raw):
+        return raw
+    tail = raw
+    if "_" in raw:
+        prefix, rest = raw.split("_", 1)
+        if prefix.isascii() and prefix.isalpha() and rest:
+            tail = rest
+    spaced = re.sub(r"[-_]+", " ", tail)
+    spaced = re.sub(r"(?<=[a-z])(?=[A-Z0-9])", " ", spaced)
+    spaced = re.sub(r"(?<=[A-Z])(?=[A-Z][a-z])", " ", spaced)
+    return " ".join(part.capitalize() if part.islower() else part for part in spaced.split())
+
+
+def configure_overview_text(widget):
+    """Apply section/item tags used by the build overview panel."""
+    base = tkfont.nametofont(widget.cget("font") if widget.cget("font") else "TkDefaultFont")
+    try:
+        size = int(base.cget("size"))
+    except (TypeError, ValueError, tk.TclError):
+        size = 10
+    header = base.copy()
+    header.configure(weight="bold", size=max(size + 1, size))
+    widget.configure(
+        font=base,
+        padx=10,
+        pady=8,
+        background="#fbfcfe",
+        foreground="#1f1f1f",
+        relief="flat",
+        borderwidth=0,
+        highlightthickness=0,
+    )
+    widget.tag_configure("section", font=header, foreground="#1f5f8b", spacing1=12, spacing3=3)
+    widget.tag_configure("item", lmargin1=14, lmargin2=28, spacing1=1)
+    widget.tag_configure("muted", foreground="#667085", lmargin1=14, lmargin2=28, spacing1=1)
+    widget.tag_configure("empty", foreground="#98a2b3", spacing1=8)
+
+
+def build_overview_segments(profile, items, *, english, skill_data, paragon_data):
+    """Return tagged overview segments: (tag, text_with_newline)."""
+    tr = (lambda zh, en: en if english else zh)
+    segments = []
+
+    def section(title):
+        if segments:
+            segments.append(("item", "\n"))
+        segments.append(("section", f"{title}\n"))
+
+    def item(text, *, muted=False):
+        tag = "muted" if muted else "item"
+        segments.append((tag, f"• {text}\n"))
+
+    skills = [humanize_build_label(name) for name in (profile.get("skillBar") or ()) if isinstance(name, str) and name]
+    section(tr("技能栏", "Skill bar"))
+    if skills:
+        for idx, name in enumerate(skills, 1):
+            item(f"{idx}. {name}")
+    else:
+        item(tr("（未配置）", "(none)"), muted=True)
+
+    for field, title in (
+        ("specialization", tr("专精", "Specialization")),
+        ("talismans", tr("护身符", "Talismans")),
+    ):
+        values = [humanize_build_label(value) for value in (profile.get(field) or ()) if value]
+        if not values:
+            continue
+        section(title)
+        for value in values:
+            item(value)
+
+    if isinstance(skill_data, dict) and skill_data:
+        section(tr("技能节点 / 点数", "Skill nodes / ranks"))
+        ranked = [
+            (humanize_build_label(node), int(rank))
+            for node, rank in skill_data.items()
+            if rank
+        ]
+        ranked.sort(key=lambda pair: (-pair[1], pair[0].lower()))
+        width = max((len(name) for name, _rank in ranked), default=0)
+        for name, rank in ranked:
+            item(f"{name.ljust(width)}  × {rank}")
+
+    if isinstance(paragon_data, list) and paragon_data:
+        section(tr("巅峰盘计划", "Paragon plan"))
+        plan_lines = format_paragon_plan(paragon_data, english=english)
+        if plan_lines:
+            for line in plan_lines:
+                item(line)
+        else:
+            for idx, board in enumerate(paragon_data, 1):
+                if not isinstance(board, dict):
+                    continue
+                name = (
+                    (board.get("name_en") if english else board.get("name_zh"))
+                    or board.get("name")
+                    or str(board.get("id") or f"Board {idx}")
+                )
+                rot = int(board.get("rotation") or 0) % 4
+                item(
+                    f"{idx}. {humanize_build_label(name)} · "
+                    + (f"Rotate {rot}x" if english else f"旋转{rot}次")
+                )
+
+    section(tr("关注的威能与暗金", "Tracked aspects & uniques"))
+    gear_rows = list(gear_targets(profile, items))
+    if gear_rows:
+        for slot, name, base, power in gear_rows:
+            slot_label = format_slot_name(slot, english)
+            title = humanize_build_label(name) or humanize_build_label(base) or str(name)
+            detail = humanize_build_label(base) if base and base != name else ""
+            suffix = f" · #{power}" if power else ""
+            if detail and detail.lower() != title.lower():
+                item(f"{slot_label}  ·  {title}{suffix}")
+                item(detail, muted=True)
+            else:
+                item(f"{slot_label}  ·  {title}{suffix}")
+    else:
+        item(tr("（无关注条目）", "(none tracked)"), muted=True)
+
+    return segments
+
+
+def write_overview_text(widget, segments):
+    """Replace overview Text contents with tagged segments."""
+    widget.configure(state="normal")
+    widget.delete("1.0", "end")
+    if not segments:
+        widget.insert("end", "", ("empty",))
+    else:
+        for tag, text in segments:
+            widget.insert("end", text, (tag,))
+    widget.configure(state="disabled")
 
 
 def attach_hover_tip(widget, text_getter, *, delay_ms=280, wrap=None, extra_hide=()):
@@ -216,8 +429,9 @@ def create_build_panel(root, language, select_highlight, history_path,
     options = ttk.Frame(frame)
     options.grid(row=1, column=2, rowspan=3, sticky="nw", padx=(4, 0))
     pinned = tk.BooleanVar(value=False)
+    window = root.winfo_toplevel()
     label(ttk.Checkbutton(options, variable=pinned,
-                          command=lambda: root.attributes("-topmost", pinned.get())),
+                          command=lambda: window.attributes("-topmost", pinned.get())),
           "置顶", "Keep on top").pack(anchor="w")
     highlight = tk.BooleanVar(value=True)
     label(ttk.Checkbutton(options, variable=highlight, command=lambda: render()),
@@ -233,7 +447,7 @@ def create_build_panel(root, language, select_highlight, history_path,
         combo.grid(row=row, column=1, sticky="ew", padx=8, pady=2)
         choices.append(combo)
     variant, skill, paragon = choices
-    tabs = ttk.Notebook(frame)
+    tabs = ttk.Notebook(frame, style=apply_build_notebook_style(root))
     tabs.grid(row=5, column=0, columnspan=3, sticky="nsew", pady=(8, 0))
 
     overview_tab = ttk.Frame(tabs)
@@ -245,6 +459,7 @@ def create_build_panel(root, language, select_highlight, history_path,
     scroll = ttk.Scrollbar(overview_tab, command=output.yview)
     scroll.grid(row=0, column=1, sticky="ns")
     output.configure(yscrollcommand=scroll.set)
+    configure_overview_text(output)
 
     gear_tab = ttk.Frame(tabs, padding=6)
     tabs.add(gear_tab, text=tr("威能与装备核对", "Aspects & Gear"))
@@ -444,6 +659,7 @@ def create_build_panel(root, language, select_highlight, history_path,
             if on_build_aspects is not None:
                 on_build_aspects(None)
             refresh_gear_controls()
+            write_overview_text(output, [("empty", tr("导入构筑后在此查看总览。", "Import a build to see the overview."))])
             return
         profile = profiles[variant.current()]
         nodes = profile.get("screenNodes") or ()
@@ -451,11 +667,12 @@ def create_build_panel(root, language, select_highlight, history_path,
         targets = ranks[skill.current()].get("data") if skill.current() >= 0 else None
         skill_targets = targets if highlight.get() and nodes and isinstance(targets, dict) else {}
         boards, board_plan = [], ()
-        if highlight_paragon.get() and paragon.current() >= 0:
+        board_data = None
+        if paragon.current() >= 0:
             board_data = steps(profile, "paragon")[paragon.current()].get("data")
-            if isinstance(board_data, list):
-                boards = [b["screenBoard"] for b in board_data if isinstance(b, dict) and "screenBoard" in b]
-                board_plan = format_paragon_plan(board_data, english=english)
+        if highlight_paragon.get() and isinstance(board_data, list):
+            boards = [b["screenBoard"] for b in board_data if isinstance(b, dict) and "screenBoard" in b]
+            board_plan = format_paragon_plan(board_data, english=english)
         select_highlight((nodes, skill_targets, boards, board_plan) if skill_targets or boards or board_plan else None)
 
         entries, duplicates = gear_audit(profile, items)
@@ -536,38 +753,19 @@ def create_build_panel(root, language, select_highlight, history_path,
             })
         refresh_gear_controls()
 
-        lines = [tr("技能栏", "Skill bar")]
-        for name in profile.get("skillBar") or ():
-            if isinstance(name, str) and name:
-                lines.append(re.sub(r"(?<=[a-z])(?=[A-Z])", " ", name.split("_", 1)[-1]))
-        for field, label in (("specialization", tr("专精", "Specialization")),
-                             ("talismans", tr("护身符", "Talismans"))):
-            values = [str(value) for value in profile.get(field) or () if value]
-            if values:
-                lines.extend(("", label, *values))
-        for combo, field, label in ((skill, "skillTree", tr("技能节点 ID / 点数", "Skill node IDs / ranks")),
-                                    (paragon, "paragon", tr("巅峰盘 / 节点 ID", "Paragon boards / node IDs"))):
-            if combo.current() < 0:
-                continue
-            data = steps(profile, field)[combo.current()].get("data")
-            lines.extend(("", label))
-            if field == "skillTree" and isinstance(data, dict):
-                lines.append(", ".join(f"{node} × {rank}" for node, rank in data.items() if rank))
-            elif field == "paragon" and isinstance(data, list):
-                plan_lines = format_paragon_plan(data, english=english)
-                if plan_lines:
-                    lines.extend(plan_lines)
-                for board in data:
-                    if isinstance(board, dict):
-                        nodes = board.get("nodes") or {}
-                        lines.extend((str(board.get("id", "")), ", ".join(str(n) for n in nodes)))
-        lines.extend(("", tr("关注的威能与暗金", "Tracked aspects and unique items")))
-        for slot, name, base, power in gear_targets(profile, items):
-            lines.append(f"{slot} · {name} · {base}" + (f" · #{power}" if power else ""))
-        output.configure(state="normal")
-        output.delete("1.0", "end")
-        output.insert("1.0", "\n".join(lines))
-        output.configure(state="disabled")
+        skill_data = targets if isinstance(targets, dict) else None
+        if skill.current() < 0:
+            skill_data = None
+        write_overview_text(
+            output,
+            build_overview_segments(
+                profile,
+                items,
+                english=english,
+                skill_data=skill_data,
+                paragon_data=board_data if isinstance(board_data, list) else None,
+            ),
+        )
 
     def select_variant():
         profile = profiles[variant.current()]
