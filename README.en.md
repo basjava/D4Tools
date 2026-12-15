@@ -52,7 +52,7 @@ All modules are organized in a numbered two-column control window (`1–11`) wit
 1. Download or build `D4Tools.exe` from [GitHub Releases](https://github.com/basjava/D4Tools/releases/latest).
 2. Enable modules `1–11` and map highlight filters in the control window, or click **2. Build reference** to paste a **D2Core**, **Maxroll**, **D4Builds**, **Mobalytics**, or **InfinityBuilds** link. The last two open a local WebView2 window; choose **Read build** after the page is visible.
 3. Switch back to Diablo IV; click **Exit overlay** in the control window when done.
-4. Default global hotkeys (can be disabled in the control window): `Ctrl+Shift+H` show/hide overlay, `Ctrl+Shift+M` toggle map text overlays, `Ctrl+Shift+R` force hover rescan.
+4. Default global hotkeys: `Ctrl+Shift+H` show/hide overlay, `Ctrl+Shift+M` toggle map text overlays, `Ctrl+Shift+R` force hover rescan — customize or disable them in the control window. Features / map layers / hotkeys sections can be collapsed via their headers.
 
 You can switch between **English** and **简体中文** at any time; settings are persisted automatically.
 
