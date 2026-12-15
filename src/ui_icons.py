@@ -130,6 +130,14 @@ def _draw_sidebar_build(img, s, k):
     cv2.circle(img, (c, 10 * k), max(1, round(1.1 * k)), _hex_bgra("#ff9438"), -1)
 
 
+def _draw_vendor(img, _s, k):
+    cv2.rectangle(img, (2 * k, 2 * k), (14 * k, 14 * k), _hex_bgra("#141010"), -1)
+    cv2.rectangle(img, (2 * k, 2 * k), (14 * k, 14 * k), _hex_bgra("#f0c35a"), round(1.0 * k), cv2.LINE_AA)
+    cv2.rectangle(img, (4 * k, 4 * k), (12 * k, 6 * k), _hex_bgra("#76e86b"), -1)
+    cv2.rectangle(img, (4 * k, 8 * k), (11 * k, 10 * k), _hex_bgra("#ffd24d"), -1)
+    cv2.rectangle(img, (4 * k, 11 * k), (10 * k, 12 * k), _hex_bgra("#c5d8e8"), -1)
+
+
 def _draw_seasonal(img, s, k):
     c = s // 2
     pts = np.array(
@@ -168,6 +176,7 @@ ICON_SPECS = {
     "builds": _draw_builds,
     "runes": _draw_runes,
     "inspector": _draw_inspector,
+    "vendor": _draw_vendor,
     "bag_grid": _draw_bag_grid,
     "loot_alert": _draw_loot_alert,
     "sidebar_build": _draw_sidebar_build,
