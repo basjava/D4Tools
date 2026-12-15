@@ -41,13 +41,14 @@ from settings import load_settings, save_settings
 from tooltip_inspector import TooltipInspector
 from tracker import MapTracker
 from translations import COPYRIGHT, REPOSITORY, TEXT
+from res_scale import overlay_px, ui_dpi_scale
 from ui_icons import build_legend_icons
 from updates import check_latest_release
 from vendor_inspector import VendorSession, vendor_panel_open
 from win_overlay import LayeredCanvas, ScreenCapture
 from world_data import REGION_SCALE
 
-VERSION = "0.7.1"
+VERSION = "0.7.2"
 FRAME_INTERVAL = 1 / 60
 HELPERS_INTERVAL = 1 / 45
 WORLD_DETAIL_MIN_ZOOM = 0.38
@@ -116,7 +117,7 @@ def world_marker_radius(locks):
 def timer_marker(width, height):
     x0, _y0, x1, y1 = minimap_bounds(width, height)
     scale = height / 720
-    size = max(8, min(28, round(8.5 * scale)))
+    size = overlay_px(height, 8.5, floor=8)
     return x0, y1 + max(1, round(2 * scale)), size, ("timers", x1 - x0)
 
 
@@ -266,15 +267,14 @@ def work(
                     markers = []
                 node_count = len(markers)
                 if board_plan:
-                    scale = height / 720
                     if paragon_side:
                         px = round(width * .635)
                         py = round(height * .012)
-                        psize = max(9, min(32, round(9.5 * scale)))
+                        psize = overlay_px(height, 9.5, floor=9)
                     else:
                         px = round(width * .988)
                         py = round(height * .145)
-                        psize = max(11, min(38, round(11.5 * scale)))
+                        psize = overlay_px(height, 11.5, floor=11)
                     markers.append((px, py, psize, ("paragon_plan", tuple(board_plan))))
                 publish(window, bounds, markers, "paragon_targets", node_count)
                 stopping.wait(max(0, FRAME_INTERVAL - (time.monotonic() - started)))
@@ -326,7 +326,7 @@ def work(
                             vendor_session.record(evaluation, title=(evaluation.get("badge") or ""), english=english)
                         if (inspect_on or vendor_on) and evaluation:
                             scale = height / 720
-                            badge_size = max(10, min(34, round(10.5 * scale)))
+                            badge_size = overlay_px(height, 10.5, floor=10)
                             bx, by, _bw, _bh = active_box
                             badge_y = max(4, by - round(badge_size * 1.9))
                             extra_marks.append((
@@ -352,11 +352,10 @@ def work(
                     panel_key = "sidebar_panel_en" if english else "sidebar_panel_zh"
                     panel_data = build_info_now.get(panel_key) or build_info_now.get("sidebar_panel")
                     if sidebar_tab and sidebar_tab_streak >= 2 and panel_data:
-                        scale = height / 720
                         extra_marks.append((
                             width,
                             height,
-                            max(8, min(26, round(8.0 * scale))),
+                            overlay_px(height, 8.0, floor=8),
                             ("sidebar_build", sidebar_tab, panel_data, active_box),
                         ))
                 else:
@@ -412,7 +411,7 @@ def work(
                         if world_zoom < WORLD_DETAIL_MIN_ZOOM:
                             continue
                     markers.append((x * sx, y * sy, radius, ("map", kind, region)))
-                dungeon_size = max(10, min(32, round(10.5 * height / 720)))
+                dungeon_size = overlay_px(height, 10.5, floor=10)
                 for x, y, region, lock_scale, meta in tracker.project_dungeons():
                     px, py = x * sx, y * sy
                     if 40 < px < width - 40 and height * .13 < py < height * .92:
@@ -1004,7 +1003,7 @@ def apply_window_icon(root):
         return None
 
 
-def make_collapsible_section(parent, expanded, *, on_change=None, padx=14, pady=(8, 0)):
+def make_collapsible_section(parent, expanded, *, on_change=None, padx=14, pady=(8, 0), body_padding=(8, 4, 8, 6)):
     """Build a clickable header + body frame. Returns (title_label, body, sync)."""
     outer = ttk.Frame(parent)
     outer.pack(fill="x", padx=padx, pady=pady)
@@ -1014,7 +1013,7 @@ def make_collapsible_section(parent, expanded, *, on_change=None, padx=14, pady=
     arrow.pack(side="left")
     title = ttk.Label(header, cursor="hand2")
     title.pack(side="left", fill="x", expand=True)
-    body = ttk.Frame(outer, padding=(8, 4, 8, 6))
+    body = ttk.Frame(outer, padding=body_padding)
 
     def sync():
         if expanded.get():
@@ -1067,7 +1066,7 @@ def main():
     set_dpi(-4)
     root = tk.Tk()
     apply_window_icon(root)
-    dpi_scale = max(1.0, root.winfo_fpixels("1i") / 96.0)
+    dpi_scale = ui_dpi_scale(root)
     try:
         default_linespace = tkfont.nametofont("TkDefaultFont", root=root).metrics("linespace")
     except tk.TclError:
@@ -1091,11 +1090,20 @@ def main():
     prefs["language"] = language.get()
     # Plain flag for the worker thread — do not call Tk StringVar from non-UI threads.
     english_ui = {"value": language.get() == "English"}
-    # Native title + menu bar; default size is wide enough for two feature columns.
-    CONTROL_W = round(520 * dpi_scale)
-    CONTROL_H = round(580 * dpi_scale)
-    MIN_W = round(420 * dpi_scale)
-    MIN_H = round(360 * dpi_scale)
+    # Two feature columns + icons + section chrome + scrollbar must fit on 1K–4K DPI.
+    GRID_PADX = round(6 * dpi_scale)
+    GRID_PADY = round(4 * dpi_scale)
+    GRID_MIN_COL = round(268 * dpi_scale)
+    col_gap = round(20 * dpi_scale)
+    SECTION_X = round(14 * dpi_scale) * 2 + round(8 * dpi_scale) * 2
+    SCROLL_RESERVE = round(20 * dpi_scale)
+    CONTROL_W = max(
+        round(600 * dpi_scale),
+        2 * GRID_MIN_COL + col_gap + 4 * GRID_PADX + SECTION_X + SCROLL_RESERVE,
+    )
+    CONTROL_H = round(660 * dpi_scale)
+    MIN_W = max(round(520 * dpi_scale), CONTROL_W - round(40 * dpi_scale))
+    MIN_H = round(420 * dpi_scale)
     content = ttk.Frame(root)
     content.pack(fill="both", expand=True)
     menubar = tk.Menu(root)
@@ -1111,14 +1119,16 @@ def main():
     left_canvas.configure(yscrollcommand=left_scroll.set)
     left_scroll.pack(side="right", fill="y")
     left_canvas.pack(side="left", fill="both", expand=True)
-    main_panel = ttk.Frame(left_canvas, padding=(0, 0, 0, 4))
+    main_panel = ttk.Frame(left_canvas, padding=(0, 0, round(4 * dpi_scale), round(4 * dpi_scale)))
     main_window_id = left_canvas.create_window((0, 0), window=main_panel, anchor="nw")
 
     def sync_left_scroll(_event=None):
         left_canvas.configure(scrollregion=left_canvas.bbox("all"))
         width = left_canvas.winfo_width()
+        req = main_panel.winfo_reqwidth()
         if width > 1:
-            left_canvas.itemconfigure(main_window_id, width=width)
+            # Never squeeze the two-column grid below its natural width (clips right-side icons).
+            left_canvas.itemconfigure(main_window_id, width=max(width, req))
 
     def on_left_mousewheel(event):
         if getattr(event, "delta", 0):
@@ -1190,7 +1200,6 @@ def main():
         prefs["section_hotkeys_expanded"] = bool(hotkeys_expanded.get())
         save_settings(settings_path, prefs)
 
-    col_gap = round(24 * dpi_scale)
     features_expanded = tk.BooleanVar(value=bool(prefs.get("section_features_expanded", True)))
     layers_expanded = tk.BooleanVar(value=bool(prefs.get("section_layers_expanded", True)))
     hotkeys_expanded = tk.BooleanVar(value=bool(prefs.get("section_hotkeys_expanded", True)))
@@ -1233,10 +1242,22 @@ def main():
     def unlock_left_column():
         left_host.pack_propagate(True)
 
+    def measure_control_size():
+        """Fit the control window to content on 1K–4K DPI without clipping icons."""
+        root.update_idletasks()
+        scroll_w = max(left_scroll.winfo_reqwidth(), SCROLL_RESERVE)
+        margin = round(16 * dpi_scale)
+        need_w = max(CONTROL_W, main_panel.winfo_reqwidth() + scroll_w + margin)
+        need_h = max(CONTROL_H, main_panel.winfo_reqheight() + round(56 * dpi_scale))
+        screen_w = max(CONTROL_W, root.winfo_screenwidth() - round(48 * dpi_scale))
+        screen_h = max(CONTROL_H, root.winfo_screenheight() - round(96 * dpi_scale))
+        return min(need_w, screen_w), min(need_h, screen_h)
+
     def apply_default_window_size():
         unlock_left_column()
-        root.minsize(MIN_W, MIN_H)
-        root.geometry(f"{CONTROL_W}x{CONTROL_H}")
+        need_w, need_h = measure_control_size()
+        root.minsize(min(MIN_W, need_w), MIN_H)
+        root.geometry(f"{need_w}x{need_h}")
         root.after_idle(sync_left_scroll)
 
     def after_section_toggle():
@@ -1249,11 +1270,12 @@ def main():
     # - Each feature/layer cell: [control][text...][optional icon], sticky="ew"
     # - Hotkeys: 3-column table [label | chord button | reset], fixed button widths
     GRID_COLS = 2
-    GRID_PADX = round(6 * dpi_scale)
-    GRID_PADY = round(4 * dpi_scale)
-    GRID_MIN_COL = round(240 * dpi_scale)
     HOTKEY_CHORD_WIDTH = 16
     HOTKEY_RESET_WIDTH = 6
+    section_padx = round(14 * dpi_scale)
+    section_body_pad = (
+        round(8 * dpi_scale), round(4 * dpi_scale), round(8 * dpi_scale), round(6 * dpi_scale),
+    )
 
     def configure_two_column_grid(frame, uniform):
         frame.columnconfigure(0, weight=1, uniform=uniform, minsize=GRID_MIN_COL)
@@ -1271,7 +1293,8 @@ def main():
         )
 
     features_title, features, sync_features = make_collapsible_section(
-        main_panel, features_expanded, on_change=after_section_toggle, pady=(10, 0),
+        main_panel, features_expanded, on_change=after_section_toggle,
+        padx=section_padx, pady=(round(10 * dpi_scale), 0), body_padding=section_body_pad,
     )
     configure_two_column_grid(features, "feature")
     map_enabled = threading.Event()
@@ -1318,7 +1341,7 @@ def main():
         icon = legend_icons.get(icon_key) if icon_key else None
         if icon is not None:
             badge = ttk.Label(cell, image=icon, cursor="hand2")
-            badge.grid(row=0, column=1, sticky="e", padx=(4, 0))
+            badge.grid(row=0, column=1, sticky="e", padx=(round(4 * dpi_scale), round(2 * dpi_scale)))
             badge.bind("<Button-1>", lambda _e, target=check: target.invoke())
         return cell, check
 
@@ -1503,6 +1526,7 @@ def main():
 
     layers_title, layers_frame, sync_layers = make_collapsible_section(
         main_panel, layers_expanded, on_change=after_section_toggle,
+        padx=section_padx, body_padding=section_body_pad,
     )
     configure_two_column_grid(layers_frame, "layer")
 
@@ -1527,10 +1551,11 @@ def main():
 
     hotkeys_title, hotkeys_frame, sync_hotkeys_section = make_collapsible_section(
         main_panel, hotkeys_expanded, on_change=after_section_toggle,
+        padx=section_padx, body_padding=section_body_pad,
     )
     hotkeys_frame.columnconfigure(0, weight=1, minsize=GRID_MIN_COL)
-    hotkeys_frame.columnconfigure(1, minsize=round(140 * dpi_scale))
-    hotkeys_frame.columnconfigure(2, minsize=round(64 * dpi_scale))
+    hotkeys_frame.columnconfigure(1, minsize=round(148 * dpi_scale))
+    hotkeys_frame.columnconfigure(2, minsize=round(72 * dpi_scale))
     hotkeys_toggle = ttk.Checkbutton(hotkeys_frame, variable=hotkeys_checked)
     hotkeys_toggle.grid(row=0, column=0, columnspan=3, sticky="w", padx=GRID_PADX, pady=(0, GRID_PADY))
     hotkey_rows = {}
@@ -1538,7 +1563,7 @@ def main():
         name_label = ttk.Label(hotkeys_frame)
         name_label.grid(row=offset, column=0, sticky="w", padx=GRID_PADX, pady=GRID_PADY)
         chord_btn = ttk.Button(hotkeys_frame, width=HOTKEY_CHORD_WIDTH)
-        chord_btn.grid(row=offset, column=1, sticky="e", padx=(GRID_PADX, 4), pady=GRID_PADY)
+        chord_btn.grid(row=offset, column=1, sticky="e", padx=(GRID_PADX, GRID_PADY), pady=GRID_PADY)
         reset_btn = ttk.Button(hotkeys_frame, width=HOTKEY_RESET_WIDTH)
         reset_btn.grid(row=offset, column=2, sticky="e", padx=(0, GRID_PADX), pady=GRID_PADY)
         hotkey_rows[key] = (name_label, chord_btn, reset_btn)
@@ -1602,6 +1627,37 @@ def main():
 
     update_check_busy = {"on": False}
 
+    def present_update_result(result, *, quiet=False):
+        """Show update UI. Startup checks use quiet=True (prompt only when newer)."""
+        if not root.winfo_exists():
+            return
+        strings = TEXT[language.get()]
+        status = result.get("status")
+        if status == "update":
+            latest = result.get("latest") or ""
+            if messagebox.askyesno(
+                strings["menu_check_updates"],
+                strings["update_available"].format(latest, VERSION),
+                parent=root,
+            ):
+                webbrowser.open(result.get("url") or REPOSITORY)
+            return
+        if quiet:
+            return
+        if status == "current":
+            latest = result.get("latest") or VERSION
+            messagebox.showinfo(
+                strings["menu_check_updates"],
+                strings["update_current"].format(latest),
+                parent=root,
+            )
+            return
+        messagebox.showwarning(
+            strings["menu_check_updates"],
+            strings["update_failed"].format(result.get("message") or "unknown"),
+            parent=root,
+        )
+
     def check_for_updates():
         if update_check_busy["on"]:
             return
@@ -1622,28 +1678,7 @@ def main():
                     root.config(cursor="")
                 except tk.TclError:
                     return
-                live = TEXT[language.get()]
-                if result.get("status") == "update":
-                    latest = result.get("latest") or ""
-                    if messagebox.askyesno(
-                        live["menu_check_updates"],
-                        live["update_available"].format(latest, VERSION),
-                        parent=root,
-                    ):
-                        webbrowser.open(result.get("url") or REPOSITORY)
-                elif result.get("status") == "current":
-                    latest = result.get("latest") or VERSION
-                    messagebox.showinfo(
-                        live["menu_check_updates"],
-                        live["update_current"].format(latest),
-                        parent=root,
-                    )
-                else:
-                    messagebox.showwarning(
-                        live["menu_check_updates"],
-                        live["update_failed"].format(result.get("message") or "unknown"),
-                        parent=root,
-                    )
+                present_update_result(result, quiet=False)
 
             try:
                 root.after(0, show)
@@ -1651,6 +1686,22 @@ def main():
                 update_check_busy["on"] = False
 
         threading.Thread(target=worker, name="d4tools-update-check", daemon=True).start()
+
+    def startup_update_check():
+        """Every launch: check GitHub Releases in the background."""
+
+        def worker():
+            try:
+                result = check_latest_release(VERSION)
+            except Exception as exc:
+                logging.info("Startup update check failed: %s", exc)
+                result = {"status": "error", "message": str(exc)}
+            try:
+                root.after(0, lambda: present_update_result(result, quiet=True))
+            except tk.TclError:
+                pass
+
+        threading.Thread(target=worker, name="d4tools-startup-update", daemon=True).start()
 
     def choose_language(name):
         language.set(name)
@@ -1707,6 +1758,13 @@ def main():
             check.configure(text=strings[text_key])
         root.update_idletasks()
         sync_left_scroll()
+        # Language switches change label widths; grow the window if icons would clip.
+        if not build_panel.winfo_manager():
+            need_w, need_h = measure_control_size()
+            cur_w = max(root.winfo_width(), 1)
+            cur_h = max(root.winfo_height(), 1)
+            if cur_w < need_w or cur_h < need_h:
+                root.geometry(f"{max(cur_w, need_w)}x{max(cur_h, need_h)}")
 
     def on_ui(callback):
         """Marshal hotkey callbacks onto the Tk thread."""
@@ -1843,6 +1901,8 @@ def main():
     if hotkeys_checked.get():
         restart_hotkeys()
     root.after_idle(apply_default_window_size)
+    # Delay slightly so the control window finishes first layout before any prompt.
+    root.after(600, startup_update_check)
 
     def publish(*result):
         try:
@@ -1983,7 +2043,7 @@ def main():
                         legend_items.append(("dungeon", strings["dungeon_aspects"]))
                 if legend_items:
                     scale = bounds[3] / 720
-                    legend_size = max(9, min(32, round(9.5 * scale)))
+                    legend_size = overlay_px(bounds[3], 9.5, floor=9)
                     legend_y = round(bounds[3] * .015)
                     filtered.append((
                         round(8 * scale),
@@ -1994,7 +2054,7 @@ def main():
             markers = filtered
         if bounds and overlay_visible.is_set() and build_info and build_info.get("duplicates"):
             scale = bounds[3] / 720
-            alert_size = max(11, min(32, round(11.5 * scale)))
+            alert_size = overlay_px(bounds[3], 11.5, floor=11)
             prefix = "⚠ Duplicate aspect: " if english else "⚠ 威能重复冲突："
             markers = list(markers) + [(
                 round(18 * scale), round(18 * scale), alert_size,

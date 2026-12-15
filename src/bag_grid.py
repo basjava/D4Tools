@@ -2,6 +2,8 @@
 import numpy as np
 import cv2
 
+from res_scale import overlay_px
+
 
 def bag_grid_bounds(width, height):
     """Return (x0, y0, x1, y1, rows, cols) for the right-side 3x11 equipment bag."""
@@ -76,8 +78,7 @@ class BagGridTracker:
         if not self._cells or gray is None:
             return []
         h, w = gray.shape[:2]
-        scale = h / 720.0
-        font_size = max(8, min(30, round(8.5 * scale)))
+        font_size = overlay_px(h, 8.5, floor=8)
         out = []
         stale = []
         for (grid_name, row, col), (saved_fp, verdict, color, short) in self._cells.items():
