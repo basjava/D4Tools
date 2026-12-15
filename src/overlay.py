@@ -1561,6 +1561,8 @@ def main():
     hotkey_service = HotkeyService()
     capture_key = {"name": None}
     capture_bind_id = {"id": None}
+    # Sticky status key shown by refresh_language: "conflict" | None
+    hotkey_note = {"key": None}
 
     def refresh_hotkey_rows(strings=None):
         strings = strings or TEXT[language.get()]
@@ -1692,6 +1694,8 @@ def main():
         refresh_hotkey_rows(strings)
         if capture_key["name"]:
             hotkeys_status.configure(text=strings["hotkey_listening"])
+        elif hotkey_note["key"] == "conflict":
+            hotkeys_status.configure(text=strings["hotkey_conflict"])
         elif hotkey_service.failed:
             hotkeys_status.configure(text=strings["hotkeys_failed"])
         else:
@@ -1793,31 +1797,42 @@ def main():
         cancel_hotkey_capture(restart=False)
         candidate = DEFAULT_BINDINGS[name]
         if first_hotkey_conflict({**hotkey_specs, name: candidate}) is not None:
-            hotkeys_status.configure(text=TEXT[language.get()]["hotkey_conflict"])
-            # Capture stopped the service — restore previous bindings.
-            restart_hotkeys()
+            # Capture may have stopped the service — restore previous bindings.
+            restart_hotkeys(note="conflict")
             return
         hotkey_specs[name] = candidate
-        restart_hotkeys()
+        restart_hotkeys(note=None)
 
-    def restart_hotkeys():
+    def restart_hotkeys(note=None):
         if not hotkeys_checked.get():
             hotkey_service.stop()
+            hotkey_note["key"] = None
             persist_settings()
             refresh_language()
             return
+        repaired = False
         # Repair duplicates before stop so capture/reset cannot leave hotkeys dead.
         if first_hotkey_conflict(hotkey_specs) is not None:
             resolve_hotkey_conflicts()
             if first_hotkey_conflict(hotkey_specs) is not None:
                 for name, candidate in DEFAULT_BINDINGS.items():
                     hotkey_specs[name] = candidate
-            hotkeys_status.configure(text=TEXT[language.get()]["hotkey_conflict"])
+            repaired = True
         hotkey_service.stop()
         hotkey_service.bind(1, hotkey_specs["toggle_overlay"], lambda: on_ui(toggle_overlay_visibility), "toggle_overlay")
         hotkey_service.bind(2, hotkey_specs["toggle_map"], lambda: on_ui(toggle_map_labels), "toggle_map")
         hotkey_service.bind(3, hotkey_specs["force_scan"], lambda: on_ui(request_force_scan), "force_scan")
-        hotkey_service.start()
+        started = hotkey_service.start()
+        if sys.platform == "win32" and not started:
+            # Keep checkbox honest when the listener fails to come up.
+            hotkeys_checked.set(False)
+            hotkey_note["key"] = None
+        elif note is not None:
+            hotkey_note["key"] = note
+        elif repaired:
+            hotkey_note["key"] = "conflict"
+        else:
+            hotkey_note["key"] = None
         persist_settings()
         refresh_language()
 

@@ -8,6 +8,7 @@ from __future__ import annotations
 import logging
 import sys
 import threading
+import time
 from typing import Callable
 
 MOD_ALT = 0x0001
@@ -166,6 +167,7 @@ class HotkeyService:
         self._thread: threading.Thread | None = None
         self._thread_id: int | None = None
         self._ready = threading.Event()
+        self._shutdown = threading.Event()
         self._failed: list[str] = []
 
     @property
@@ -178,13 +180,14 @@ class HotkeyService:
             self._bindings[hotkey_id] = (mods, vk, callback, name)
 
     def start(self) -> bool:
-        """Start the listener thread. Returns False when not on Windows."""
+        """Start the listener thread. Returns False when not on Windows or start fails."""
         if sys.platform != "win32":
             logging.info("Hotkeys skipped: RegisterHotKey is Windows-only")
             return False
         self.stop()
         with self._lock:
             self._ready.clear()
+            self._shutdown.clear()
             self._failed = []
             self._thread = threading.Thread(target=self._run, name="d4tools-hotkeys", daemon=True)
             self._thread.start()
@@ -192,11 +195,19 @@ class HotkeyService:
             logging.warning("Hotkey thread failed to become ready")
             self.stop()
             return False
+        if self._shutdown.is_set():
+            # Timed-out stop won the race; treat as failed start.
+            return False
         return True
 
     def stop(self) -> None:
-        thread_id = self._thread_id
+        self._shutdown.set()
         thread = self._thread
+        # Wait briefly so a just-started thread publishes its id before we signal quit.
+        deadline = time.monotonic() + 0.5
+        while thread is not None and self._thread_id is None and time.monotonic() < deadline:
+            time.sleep(0.01)
+        thread_id = self._thread_id
         self._thread = None
         self._thread_id = None
         if thread_id is not None and sys.platform == "win32":
@@ -233,17 +244,21 @@ class HotkeyService:
         registered: list[int] = []
         with self._lock:
             items = list(self._bindings.items())
-        for hotkey_id, (mods, vk, _cb, name) in items:
-            if user32.RegisterHotKey(None, hotkey_id, mods, vk):
-                registered.append(hotkey_id)
-            else:
-                err = ct.get_last_error()
-                self._failed.append(name)
-                logging.warning("RegisterHotKey failed for %s (err=%s)", name, err)
-        self._ready.set()
-
-        msg = wintypes.MSG()
         try:
+            for hotkey_id, (mods, vk, _cb, name) in items:
+                if self._shutdown.is_set():
+                    break
+                if user32.RegisterHotKey(None, hotkey_id, mods, vk):
+                    registered.append(hotkey_id)
+                else:
+                    err = ct.get_last_error()
+                    self._failed.append(name)
+                    logging.warning("RegisterHotKey failed for %s (err=%s)", name, err)
+            if self._shutdown.is_set():
+                return
+            self._ready.set()
+
+            msg = wintypes.MSG()
             while True:
                 result = user32.GetMessageW(ct.byref(msg), None, 0, 0)
                 if result == 0 or result == -1:
@@ -264,3 +279,4 @@ class HotkeyService:
         finally:
             for hotkey_id in registered:
                 user32.UnregisterHotKey(None, hotkey_id)
+            self._ready.set()
