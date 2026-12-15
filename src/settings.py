@@ -30,6 +30,9 @@ DEFAULTS = {
     "hotkey_toggle_overlay": "ctrl+shift+h",
     "hotkey_toggle_map": "ctrl+shift+m",
     "hotkey_force_scan": "ctrl+shift+r",
+    "section_features_expanded": True,
+    "section_layers_expanded": True,
+    "section_hotkeys_expanded": True,
 }
 
 
