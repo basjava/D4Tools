@@ -1,0 +1,204 @@
+"""Global hotkeys via Win32 RegisterHotKey (thread message pump).
+
+No third-party keyboard hooks: keys are claimed with RegisterHotKey so the game
+does not also receive them while the chord is registered.
+"""
+from __future__ import annotations
+
+import logging
+import sys
+import threading
+from typing import Callable
+
+MOD_ALT = 0x0001
+MOD_CONTROL = 0x0002
+MOD_SHIFT = 0x0004
+MOD_WIN = 0x0008
+MOD_NOREPEAT = 0x4000
+
+WM_HOTKEY = 0x0312
+WM_QUIT = 0x0012
+
+# Virtual-key codes used by our default chords (letters / digits / F-keys).
+# Letter VKs are uppercase A–Z even when the chord string is lower-cased.
+_VK_BY_NAME = {
+    **{chr(code): code for code in range(ord("0"), ord("9") + 1)},
+    **{chr(code): ord(chr(code).upper()) for code in range(ord("a"), ord("z") + 1)},
+    **{f"f{n}": 0x70 + (n - 1) for n in range(1, 13)},
+}
+
+_MOD_BY_NAME = {
+    "ctrl": MOD_CONTROL,
+    "control": MOD_CONTROL,
+    "alt": MOD_ALT,
+    "shift": MOD_SHIFT,
+    "win": MOD_WIN,
+    "windows": MOD_WIN,
+}
+
+DEFAULT_BINDINGS = {
+    "toggle_overlay": "ctrl+shift+h",
+    "toggle_map": "ctrl+shift+m",
+    "force_scan": "ctrl+shift+r",
+}
+
+
+def normalize_hotkey(spec: str) -> str:
+    """Canonicalize a chord string (lower-case, sorted modifiers, stable key)."""
+    mods, vk_name = _split_spec(spec)
+    ordered = []
+    for name, flag in (("ctrl", MOD_CONTROL), ("alt", MOD_ALT), ("shift", MOD_SHIFT), ("win", MOD_WIN)):
+        if mods & flag:
+            ordered.append(name)
+    ordered.append(vk_name)
+    return "+".join(ordered)
+
+
+def parse_hotkey(spec: str) -> tuple[int, int]:
+    """Parse ``ctrl+shift+h`` into ``(modifiers, virtual_key)``."""
+    mods, vk_name = _split_spec(spec)
+    return mods | MOD_NOREPEAT, _VK_BY_NAME[vk_name]
+
+
+def format_hotkey_label(spec: str) -> str:
+    """Human-readable chord for UI hints, e.g. ``Ctrl+Shift+H``."""
+    mods, vk_name = _split_spec(spec)
+    parts = []
+    if mods & MOD_CONTROL:
+        parts.append("Ctrl")
+    if mods & MOD_ALT:
+        parts.append("Alt")
+    if mods & MOD_SHIFT:
+        parts.append("Shift")
+    if mods & MOD_WIN:
+        parts.append("Win")
+    parts.append(vk_name.upper() if len(vk_name) == 1 else vk_name.upper())
+    return "+".join(parts)
+
+
+def _split_spec(spec: str) -> tuple[int, str]:
+    if not isinstance(spec, str) or not spec.strip():
+        raise ValueError("empty hotkey")
+    tokens = [part.strip().lower() for part in spec.replace("-", "+").split("+") if part.strip()]
+    if not tokens:
+        raise ValueError("empty hotkey")
+    vk_name = tokens[-1]
+    if vk_name not in _VK_BY_NAME:
+        raise ValueError(f"unsupported key: {vk_name}")
+    mods = 0
+    for token in tokens[:-1]:
+        flag = _MOD_BY_NAME.get(token)
+        if flag is None:
+            raise ValueError(f"unsupported modifier: {token}")
+        mods |= flag
+    if mods == 0:
+        raise ValueError("hotkey needs at least one modifier")
+    return mods, vk_name
+
+
+class HotkeyService:
+    """Register system-wide chords and marshal callbacks onto a chosen thread."""
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._bindings: dict[int, tuple[int, int, Callable[[], None], str]] = {}
+        self._thread: threading.Thread | None = None
+        self._thread_id: int | None = None
+        self._ready = threading.Event()
+        self._failed: list[str] = []
+
+    @property
+    def failed(self) -> list[str]:
+        return list(self._failed)
+
+    def bind(self, hotkey_id: int, spec: str, callback: Callable[[], None], name: str) -> None:
+        mods, vk = parse_hotkey(spec)
+        with self._lock:
+            self._bindings[hotkey_id] = (mods, vk, callback, name)
+
+    def start(self) -> bool:
+        """Start the listener thread. Returns False when not on Windows."""
+        if sys.platform != "win32":
+            logging.info("Hotkeys skipped: RegisterHotKey is Windows-only")
+            return False
+        with self._lock:
+            if self._thread and self._thread.is_alive():
+                return True
+            self._ready.clear()
+            self._failed = []
+            self._thread = threading.Thread(target=self._run, name="d4tools-hotkeys", daemon=True)
+            self._thread.start()
+        if not self._ready.wait(timeout=3.0):
+            logging.warning("Hotkey thread failed to become ready")
+            return False
+        return True
+
+    def stop(self) -> None:
+        thread_id = self._thread_id
+        thread = self._thread
+        if thread_id is not None and sys.platform == "win32":
+            try:
+                from ctypes import wintypes
+                import ctypes as ct
+
+                user32 = ct.WinDLL("user32", use_last_error=True)
+                user32.PostThreadMessageW(wintypes.DWORD(thread_id), WM_QUIT, 0, 0)
+            except Exception:
+                logging.warning("Could not signal hotkey thread to quit", exc_info=True)
+        if thread is not None:
+            thread.join(timeout=2.0)
+        self._thread = None
+        self._thread_id = None
+
+    def _run(self) -> None:
+        import ctypes as ct
+        from ctypes import wintypes
+
+        user32 = ct.WinDLL("user32", use_last_error=True)
+        kernel32 = ct.WinDLL("kernel32", use_last_error=True)
+        user32.RegisterHotKey.argtypes = [wintypes.HWND, ct.c_int, wintypes.UINT, wintypes.UINT]
+        user32.RegisterHotKey.restype = wintypes.BOOL
+        user32.UnregisterHotKey.argtypes = [wintypes.HWND, ct.c_int]
+        user32.UnregisterHotKey.restype = wintypes.BOOL
+        user32.GetMessageW.argtypes = [ct.POINTER(wintypes.MSG), wintypes.HWND, wintypes.UINT, wintypes.UINT]
+        user32.GetMessageW.restype = ct.c_int
+        user32.TranslateMessage.argtypes = [ct.POINTER(wintypes.MSG)]
+        user32.TranslateMessage.restype = wintypes.BOOL
+        user32.DispatchMessageW.argtypes = [ct.POINTER(wintypes.MSG)]
+        user32.DispatchMessageW.restype = ct.c_long
+
+        self._thread_id = int(kernel32.GetCurrentThreadId())
+        registered: list[int] = []
+        with self._lock:
+            items = list(self._bindings.items())
+        for hotkey_id, (mods, vk, _cb, name) in items:
+            if user32.RegisterHotKey(None, hotkey_id, mods, vk):
+                registered.append(hotkey_id)
+            else:
+                err = ct.get_last_error()
+                self._failed.append(name)
+                logging.warning("RegisterHotKey failed for %s (err=%s)", name, err)
+        self._ready.set()
+
+        msg = wintypes.MSG()
+        try:
+            while True:
+                result = user32.GetMessageW(ct.byref(msg), None, 0, 0)
+                if result == 0 or result == -1:
+                    break
+                if msg.message == WM_HOTKEY:
+                    hotkey_id = int(msg.wParam)
+                    with self._lock:
+                        binding = self._bindings.get(hotkey_id)
+                    if binding is not None:
+                        _mods, _vk, callback, name = binding
+                        try:
+                            callback()
+                        except Exception:
+                            logging.exception("Hotkey callback failed: %s", name)
+                    continue
+                user32.TranslateMessage(ct.byref(msg))
+                user32.DispatchMessageW(ct.byref(msg))
+        finally:
+            for hotkey_id in registered:
+                user32.UnregisterHotKey(None, hotkey_id)
