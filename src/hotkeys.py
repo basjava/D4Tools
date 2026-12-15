@@ -190,6 +190,7 @@ class HotkeyService:
             self._thread.start()
         if not self._ready.wait(timeout=3.0):
             logging.warning("Hotkey thread failed to become ready")
+            self.stop()
             return False
         return True
 

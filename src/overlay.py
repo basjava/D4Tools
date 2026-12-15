@@ -1089,6 +1089,8 @@ def main():
             saved = ""
     language = tk.StringVar(value=saved if saved in TEXT else "简体中文")
     prefs["language"] = language.get()
+    # Plain flag for the worker thread — do not call Tk StringVar from non-UI threads.
+    english_ui = {"value": language.get() == "English"}
     # Native title + menu bar; default size is wide enough for two feature columns.
     CONTROL_W = round(520 * dpi_scale)
     CONTROL_H = round(580 * dpi_scale)
@@ -1200,6 +1202,26 @@ def main():
             hotkey_specs[key] = normalize_hotkey(raw)
         except ValueError:
             hotkey_specs[key] = fallback
+
+    def resolve_hotkey_conflicts():
+        """Repair duplicate chords by resetting colliding keys to free defaults."""
+        for _ in range(len(hotkey_specs) + 1):
+            conflict = first_hotkey_conflict(hotkey_specs)
+            if conflict is None:
+                return
+            for name in conflict:
+                candidate = DEFAULT_BINDINGS[name]
+                proposed = dict(hotkey_specs)
+                proposed[name] = candidate
+                if first_hotkey_conflict(proposed) is None:
+                    hotkey_specs[name] = candidate
+                    break
+            else:
+                for name, candidate in DEFAULT_BINDINGS.items():
+                    hotkey_specs[name] = candidate
+                return
+
+    resolve_hotkey_conflicts()
 
     def lock_left_column(width=None):
         """Keep the feature pane at a stable width so the build panel cannot squeeze it."""
@@ -1432,6 +1454,9 @@ def main():
     def toggle_build_panel():
         if build_panel.winfo_manager():
             build_panel.pack_forget()
+            sync_topmost = getattr(build_panel, "sync_topmost", None)
+            if callable(sync_topmost):
+                sync_topmost(False)
             left_host.pack_configure(side="left", fill="both", expand=True)
             apply_default_window_size()
         else:
@@ -1439,10 +1464,14 @@ def main():
             lock_left_column(CONTROL_W)
             left_host.pack_configure(side="left", fill="y", expand=False)
             build_panel.pack(side="right", fill="both", expand=True)
+            sync_topmost = getattr(build_panel, "sync_topmost", None)
+            if callable(sync_topmost):
+                sync_topmost(True)
             root.update_idletasks()
             build_w = max(build_panel.winfo_reqwidth(), round(480 * dpi_scale))
             height = max(CONTROL_H, root.winfo_height(), build_panel.winfo_reqheight() + round(80 * dpi_scale))
-            total_w = CONTROL_W + build_w + left_scroll.winfo_reqwidth()
+            # left_host is already CONTROL_W wide (includes scrollbar); do not add scrollbar again.
+            total_w = CONTROL_W + build_w
             root.minsize(CONTROL_W + round(360 * dpi_scale), MIN_H)
             root.geometry(f"{total_w}x{height}")
             root.after_idle(lambda: (lock_left_column(CONTROL_W), sync_left_scroll()))
@@ -1623,6 +1652,7 @@ def main():
 
     def choose_language(name):
         language.set(name)
+        english_ui["value"] = name == "English"
         refresh_language()
         persist_settings()
         try:
@@ -1706,6 +1736,10 @@ def main():
                 root.unbind("<KeyPress>", bind_id)
             except tk.TclError:
                 pass
+        try:
+            root.grab_release()
+        except tk.TclError:
+            pass
         if restart and hotkeys_checked.get():
             restart_hotkeys()
         else:
@@ -1749,6 +1783,7 @@ def main():
         capture_key["name"] = name
         capture_bind_id["id"] = root.bind("<KeyPress>", on_hotkey_capture, add="+")
         try:
+            root.grab_set()
             root.focus_force()
         except tk.TclError:
             pass
@@ -1757,27 +1792,28 @@ def main():
     def reset_hotkey(name):
         cancel_hotkey_capture(restart=False)
         candidate = DEFAULT_BINDINGS[name]
-        conflict = first_hotkey_conflict(
-            {**hotkey_specs, name: candidate},
-        )
-        if conflict is not None:
+        if first_hotkey_conflict({**hotkey_specs, name: candidate}) is not None:
             hotkeys_status.configure(text=TEXT[language.get()]["hotkey_conflict"])
-            refresh_hotkey_rows()
+            # Capture stopped the service — restore previous bindings.
+            restart_hotkeys()
             return
         hotkey_specs[name] = candidate
         restart_hotkeys()
 
     def restart_hotkeys():
-        hotkey_service.stop()
         if not hotkeys_checked.get():
+            hotkey_service.stop()
             persist_settings()
             refresh_language()
             return
+        # Repair duplicates before stop so capture/reset cannot leave hotkeys dead.
         if first_hotkey_conflict(hotkey_specs) is not None:
+            resolve_hotkey_conflicts()
+            if first_hotkey_conflict(hotkey_specs) is not None:
+                for name, candidate in DEFAULT_BINDINGS.items():
+                    hotkey_specs[name] = candidate
             hotkeys_status.configure(text=TEXT[language.get()]["hotkey_conflict"])
-            persist_settings()
-            refresh_hotkey_rows()
-            return
+        hotkey_service.stop()
         hotkey_service.bind(1, hotkey_specs["toggle_overlay"], lambda: on_ui(toggle_overlay_visibility), "toggle_overlay")
         hotkey_service.bind(2, hotkey_specs["toggle_map"], lambda: on_ui(toggle_map_labels), "toggle_map")
         hotkey_service.bind(3, hotkey_specs["force_scan"], lambda: on_ui(request_force_scan), "force_scan")
@@ -1811,7 +1847,7 @@ def main():
                 hud_enabled,
                 timers_enabled,
                 selected_build_aspects=lambda: active_build_aspects,
-                english_enabled=lambda: language.get() == "English",
+                english_enabled=lambda: english_ui["value"],
                 hover_inspect_enabled=hover_inspect_enabled,
                 bag_grid_enabled=bag_grid_enabled,
                 loot_alert_enabled=loot_alert_enabled,
