@@ -2,6 +2,10 @@
 setlocal EnableExtensions
 cd /d "%~dp0"
 
+rem When double-clicked, keep the console open so errors are readable.
+set "PAUSE_AT_END=0"
+echo %CMDCMDLINE% | findstr /i /c:" /c " >nul && set "PAUSE_AT_END=1"
+
 set "PROJECT=%cd%"
 set "PYTHON=%PROJECT%\.venv\Scripts\python.exe"
 set "SRC=%PROJECT%\src"
@@ -14,13 +18,13 @@ set "BUILD_REQ=%PROJECT%\requirements-build.txt"
 
 echo === [1/3] Updating latest code ===
 if not exist "%PROJECT%\.git\" (
-    echo ERROR: Not a git repository: %PROJECT%
-    exit /b 1
-)
-git pull
-if errorlevel 1 (
-    echo ERROR: git pull failed.
-    exit /b 1
+    echo WARNING: Not a git repository, skip pull.
+) else (
+    git pull
+    if errorlevel 1 (
+        echo WARNING: git pull failed. Continue packaging the current local code.
+        echo Tip: check network/SSL, or commit/stash local changes first.
+    )
 )
 
 echo.
@@ -28,27 +32,27 @@ echo === [2/3] Checking build environment ===
 if not exist "%PYTHON%" (
     echo ERROR: Missing venv Python: %PYTHON%
     echo Create .venv and install requirements first.
-    exit /b 1
+    goto :fail
 )
 if not exist "%ENTRY%" (
     echo ERROR: Missing entry script: %ENTRY%
-    exit /b 1
+    goto :fail
 )
 if not exist "%BUILD_REQ%" (
     echo ERROR: Missing %BUILD_REQ%
-    exit /b 1
+    goto :fail
 )
 
 "%PYTHON%" -m pip install -r "%BUILD_REQ%"
 if errorlevel 1 (
     echo ERROR: Failed to install requirements-build.txt
-    exit /b 1
+    goto :fail
 )
 
 "%PYTHON%" -m PyInstaller --version >nul 2>&1
 if errorlevel 1 (
     echo ERROR: PyInstaller is not available in .venv after install.
-    exit /b 1
+    goto :fail
 )
 
 echo.
@@ -58,12 +62,13 @@ if exist "%DIST%\" (
 )
 if exist "%DIST%\" (
     echo ERROR: Could not clean dist folder: %DIST%
-    exit /b 1
+    echo Tip: close D4Tools.exe if it is running, then retry.
+    goto :fail
 )
 mkdir "%DIST%"
 if errorlevel 1 (
     echo ERROR: Could not create dist folder: %DIST%
-    exit /b 1
+    goto :fail
 )
 
 if exist "%ICON%" goto :build_with_icon
@@ -90,14 +95,21 @@ goto :after_build
 :after_build
 if errorlevel 1 (
     echo ERROR: PyInstaller failed to build D4Tools.exe.
-    exit /b 1
+    goto :fail
 )
 if not exist "%EXE%" (
     echo ERROR: Build finished but EXE was not found: %EXE%
-    exit /b 1
+    goto :fail
 )
 
 echo.
 echo Build OK: %EXE%
 for %%I in ("%EXE%") do echo Size: %%~zI bytes
+if "%PAUSE_AT_END%"=="1" pause
 exit /b 0
+
+:fail
+echo.
+echo Build FAILED.
+if "%PAUSE_AT_END%"=="1" pause
+exit /b 1

@@ -3,6 +3,7 @@ import cv2
 import numpy as np
 
 from paragon_highlight import paragon_tab_active
+from res_scale import overlay_px
 from skill_highlight import skill_tab_active
 
 
@@ -129,8 +130,8 @@ def read_hud(frame, sidebar_open=None):
     if frame_tone > 72 or (life is None and (resource or 0) < 15):
         return []
     experience = experience_fill(bar)
-    size = max(11, min(42, round(13 * scale)))
-    xp_size = max(10, min(34, round(10 * scale)))
+    size = overlay_px(height, 13, floor=11)
+    xp_size = overlay_px(height, 10, floor=10)
     markers = []
     for x, y, item_size, kind, value in (
         (round(origin + 404 * scale), round(662 * scale), size, "life", life),

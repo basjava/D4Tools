@@ -240,10 +240,18 @@ def fetch_d2core(url):
         for slot, item in (variant.get("gear") or {}).items():
             if not isinstance(item, dict):
                 continue
-            key = item.get("key", "")
+            # D2Core may emit numeric keys for some legendary/unique slots.
+            key = str(item.get("key") or "")
+            key_l = key.lower()
             item_type_raw = str(item.get("type") or "").lower()
-            is_mythic = bool(item.get("mythic")) or "mythic" in item_type_raw or "mythic" in key.lower()
-            is_tracked = "unique" in key.lower() or "unique" in item_type_raw or is_mythic or "legendary" in item_type_raw or key.lower().startswith("affix_legendary")
+            is_mythic = bool(item.get("mythic")) or "mythic" in item_type_raw or "mythic" in key_l
+            is_tracked = (
+                "unique" in key_l
+                or "unique" in item_type_raw
+                or is_mythic
+                or "legendary" in item_type_raw
+                or key_l.startswith("affix_legendary")
+            )
             mods = item.get("mods") or []
             mod_zh = [affixes_zh.get(m.get("name", ""), "") for m in mods if isinstance(m, dict)]
             mod_en = [affixes_en.get(m.get("name", ""), "") for m in mods if isinstance(m, dict)]
@@ -254,7 +262,7 @@ def fetch_d2core(url):
             sock_en = _format_sockets(raw_sockets, sockets_en_map, english=True)
             rarity = (
                 "mythic" if is_mythic else
-                "unique" if ("unique" in item_type_raw or "unique" in key.lower()) else
+                "unique" if ("unique" in item_type_raw or "unique" in key_l) else
                 item_type_raw
             )
             if is_tracked or item.get("name") or mod_zh or mod_en or sock_zh or sock_en:
