@@ -89,14 +89,13 @@ py -3.12 -m venv .venv
 .\.venv\Scripts\python.exe -m unittest discover -s tests -v
 ```
 
-如需生成独立 EXE：
+如需生成独立 EXE（CMD 可直接运行；会先 `git pull` 再打包）：
 
-```powershell
-.\.venv\Scripts\python.exe -m pip install -r requirements-build.txt
-.\build.ps1
+```bat
+build.cmd
 ```
 
-构建脚本会生成带有自定义图标的 `dist\D4Tools.exe`。
+构建脚本会拉取最新代码、安装 `requirements-build.txt`，并生成带有自定义图标的 `dist\D4Tools.exe`。
 
 ## 排查与反馈
 
