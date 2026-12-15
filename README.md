@@ -39,7 +39,7 @@
 - **Phase 1 — 地图与世界事件**（`F-01` ~ `F-03`）：✅ 已完成（含本体 `:00` + 资料片 `:30` 双狂潮周期、宝箱/事件/祭坛/世界事件/地窖与大地图图例）
 - **Phase 2 — 构筑、技能/巅峰与威能闭环**（`F-04`, `F-05`, `F-07`）：✅ 已完成（D2Core/Maxroll/D4Builds 导入，以及 Mobalytics/InfinityBuilds 的 WebView2 弹窗导入、侧边栏装备与护身符标注、巅峰加速高亮与解锁/旋转/雕文清单、重复威能告警）
 - **Phase 3 — 战利品与背包视觉智能**（`F-06`, `F-08`, `F-09`）：✅ 核心已完成（WinRT Tooltip OCR 评分、地面掉落高亮、背包网格置灰/角标；`F-10` 独立图鉴窗口已按实用性反馈精简）
-- **Phase 4 — 生态与扩展打磨**（`F-11`, `F-12`）：⏳ 进行中（✅ `F-12` 可插拔赛季点位 JSON 层；✅ `F-11` 商人命中会话清单；待补全局热键）
+- **Phase 4 — 生态与扩展打磨**（`F-11`, `F-12`）：⏳ 进行中（✅ `F-12` 可插拔赛季点位 JSON 层；✅ `F-11` 商人命中会话清单；✅ 全局热键）
 
 ## 系统要求
 
@@ -52,6 +52,7 @@
 1. 从 [GitHub Releases](https://github.com/basjava/D4Tools/releases/latest) 下载或自行构建 `D4Tools.exe`。
 2. 在控制窗按需勾选 `1~11` 项功能与地图筛选图层，也可点击「2. 构筑对照」导入 **D2Core**、**Maxroll**、**D4Builds**、**Mobalytics** 或 **InfinityBuilds** 构筑链接。后两个站点会打开本机 WebView2 窗口，验证通过后点击「读取构筑」。
 3. 切回《暗黑破坏神 IV》即可使用；结束时在控制窗点击「退出浮窗」。
+4. 默认全局热键（可在控制窗关闭）：`Ctrl+Shift+H` 显示/隐藏浮窗，`Ctrl+Shift+M` 开关地图文字叠加，`Ctrl+Shift+R` 手动触发悬停扫描。
 
 控制窗支持随时切换「简体中文」与「English」，设置会自动保存。本工具完全免费，源码采用 MIT 协议。
 
@@ -88,14 +89,13 @@ py -3.12 -m venv .venv
 .\.venv\Scripts\python.exe -m unittest discover -s tests -v
 ```
 
-如需生成独立 EXE：
+如需生成独立 EXE（CMD 可直接运行；会先 `git pull` 再打包）：
 
-```powershell
-.\.venv\Scripts\python.exe -m pip install -r requirements-build.txt
-.\build.ps1
+```bat
+build.cmd
 ```
 
-构建脚本会生成带有自定义图标的 `dist\D4Tools.exe`。
+构建脚本会拉取最新代码、安装 `requirements-build.txt`，并生成带有自定义图标的 `dist\D4Tools.exe`。
 
 ## 排查与反馈
 
