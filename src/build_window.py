@@ -430,9 +430,18 @@ def create_build_panel(root, language, select_highlight, history_path,
     options.grid(row=1, column=2, rowspan=3, sticky="nw", padx=(4, 0))
     pinned = tk.BooleanVar(value=False)
     window = root.winfo_toplevel()
-    label(ttk.Checkbutton(options, variable=pinned,
-                          command=lambda: window.attributes("-topmost", pinned.get())),
+
+    def sync_topmost(panel_visible=None):
+        """Apply Keep-on-top only while the build panel is packed."""
+        visible = frame.winfo_manager() if panel_visible is None else bool(panel_visible)
+        try:
+            window.attributes("-topmost", bool(pinned.get() and visible))
+        except tk.TclError:
+            pass
+
+    label(ttk.Checkbutton(options, variable=pinned, command=sync_topmost),
           "置顶", "Keep on top").pack(anchor="w")
+    frame.sync_topmost = sync_topmost
     highlight = tk.BooleanVar(value=True)
     label(ttk.Checkbutton(options, variable=highlight, command=lambda: render()),
           "高亮技能", "Highlight skills").pack(anchor="w", pady=(4, 0))
@@ -632,11 +641,16 @@ def create_build_panel(root, language, select_highlight, history_path,
         result_label.pack(fill="x", pady=(8, 4))
         btn_row = ttk.Frame(body)
         btn_row.pack(fill="x")
+        def clear_audit():
+            for var in slot_vars.values():
+                var.set("")
+            check_audit()
+
         ttk.Button(btn_row, text=tr("立即检测", "Check now"), command=check_audit).pack(side="right")
         ttk.Button(
             btn_row,
             text=tr("清空自查", "Clear audit"),
-            command=lambda: [v.set("") for v in slot_vars.values()] or check_audit(),
+            command=clear_audit,
         ).pack(side="right", padx=(0, 6))
         check_audit()
 

@@ -1,6 +1,8 @@
 """Load and save persistent user preferences for D4Tools."""
 import json
 import logging
+import tempfile
+from pathlib import Path
 
 DEFAULTS = {
     "worms_enabled": True,
@@ -60,9 +62,21 @@ def load_settings(path):
 
 
 def save_settings(path, settings):
-    """Persist settings JSON to disk."""
+    """Persist settings JSON to disk atomically (temp file + replace)."""
+    path = Path(path)
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps(settings, ensure_ascii=False, indent=2), encoding="utf-8")
+        payload = json.dumps(settings, ensure_ascii=False, indent=2)
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            dir=path.parent,
+            prefix=f".{path.name}.",
+            suffix=".tmp",
+            delete=False,
+        ) as handle:
+            handle.write(payload)
+            temporary = Path(handle.name)
+        temporary.replace(path)
     except OSError:
         logging.warning("Could not save settings to %s", path, exc_info=True)

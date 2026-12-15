@@ -45,6 +45,13 @@ jobs:
           echo "sha=$SHA" >> "$GITHUB_OUTPUT"
           echo "artifact_name=D4Tools-$VERSION-$SHA" >> "$GITHUB_OUTPUT"
           echo "Building D4Tools $VERSION ($SHA)"
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            TAG="${GITHUB_REF_NAME#v}"
+            if [[ "$TAG" != "$VERSION" ]]; then
+              echo "::error::Git tag v$TAG does not match overlay.VERSION=$VERSION"
+              exit 1
+            fi
+          fi
 
       - name: Build EXE
         shell: pwsh

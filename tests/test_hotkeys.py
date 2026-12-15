@@ -42,6 +42,18 @@ class HotkeySettingsTests(unittest.TestCase):
             self.assertEqual(loaded["hotkey_toggle_overlay"], "ctrl+alt+o")
             self.assertEqual(loaded["hotkey_toggle_map"], "ctrl+shift+m")
 
+    def test_settings_save_is_atomic_replace(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "settings.json"
+            path.write_text("{}", encoding="utf-8")
+            payload = dict(settings.DEFAULTS)
+            payload["hotkeys_enabled"] = False
+            settings.save_settings(path, payload)
+            self.assertTrue(path.is_file())
+            self.assertFalse(any(path.parent.glob(".settings.json.*.tmp")))
+            loaded = settings.load_settings(path)
+            self.assertFalse(loaded["hotkeys_enabled"])
+
 
 class HotkeyFromTkEventTests(unittest.TestCase):
     def test_builds_chord_from_modifiers_and_key(self):
@@ -70,6 +82,10 @@ class HotkeyConflictTests(unittest.TestCase):
 
     def test_no_conflict_for_unique_chords(self):
         self.assertIsNone(hotkeys.first_hotkey_conflict(dict(hotkeys.DEFAULT_BINDINGS)))
+
+    def test_defaults_are_unique(self):
+        specs = dict(hotkeys.DEFAULT_BINDINGS)
+        self.assertEqual(len(specs), len({hotkeys.normalize_hotkey(v) for v in specs.values()}))
 
 
 class HotkeyServiceNonWindowsTests(unittest.TestCase):
