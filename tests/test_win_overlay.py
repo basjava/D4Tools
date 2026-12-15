@@ -473,7 +473,11 @@ class WinOverlayTests(unittest.TestCase):
         self.assertTrue(entries[0]["is_legendary"])
         self.assertEqual(entries[0]["zh_name"], "傲慢之威能")
 
-        root = tk.Tk()
+        import customtkinter as ctk
+        from ui_theme import apply_app_theme
+
+        apply_app_theme()
+        root = ctk.CTk()
         root.withdraw()
         try:
             lang = tk.StringVar(master=root, value="简体中文")

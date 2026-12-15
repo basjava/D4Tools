@@ -32,6 +32,7 @@ All modules are organized in a numbered two-column control window (`1–11`) wit
 - **10. Ground Loot Alerts**: Periodically scans combat frames for Mythic/Unique/Greater-Affix item label strips and highlights high-value drops on screen.
 - **11. Sidebar Gear & Talisman**: Automatically detects the in-game Character sidebar's **Equipment** and **Talisman** tabs (with multi-anchor & minimap guards so it never flickers in open-world combat), placing 2-line **Aspect/Unique + Gem/Rune** labels next to each paper-doll slot and quality-colored Seal/Charm labels directly beneath each Talisman wheel socket (hiding only pills overlapped by hover tooltips).
 - **4K High-DPI & Flicker-Free Click-Through Canvas**: Dynamically scales `Treeview` row heights, column widths, modals, and 2160p overlay font caps for 4K monitors, rendered via Win32 `UpdateLayeredWindow` + GDI+ so cursor clicks and scrolling pass straight through to the game without cursor flicker.
+- **CustomTkinter control window**: Dark rounded control panel and build sidebar with parchment-gold accents, replacing the classic `ttk` chrome.
 
 ## Development Progress ([PRD](docs/PRD.md))
 

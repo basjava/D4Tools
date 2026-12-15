@@ -6,6 +6,8 @@ import re
 import tkinter as tk
 from tkinter import font as tkfont, ttk
 
+import customtkinter as ctk
+
 from aspects_data import (
     ASPECTS,
     clean_aspect_search,
@@ -24,6 +26,7 @@ from builds import (
     gear_targets,
     steps,
 )
+from ui_theme import COLORS, IndexedCombo, set_enabled
 
 SLOT_LABELS = {
     "0": ("头盔", "Helm"),
@@ -155,7 +158,7 @@ def create_build_panel(root, language, select_highlight, history_path,
     equipped_overrides = {}
     audit_window = None
 
-    frame = ttk.Frame(root, padding=12, relief="groove")
+    frame = ctk.CTkFrame(root, fg_color=COLORS["panel"], corner_radius=12, border_width=1, border_color=COLORS["border"])
     dpi_scale = max(1.0, root.winfo_fpixels("1i") / 96.0)
     try:
         default_linespace = tkfont.nametofont("TkDefaultFont", root=root).metrics("linespace")
@@ -166,15 +169,48 @@ def create_build_panel(root, language, select_highlight, history_path,
         rowheight=max(round(24 * dpi_scale), default_linespace + round(8 * dpi_scale)),
     )
     localized = []
+    combo_kwargs = dict(
+        fg_color=COLORS["entry"],
+        border_color=COLORS["border"],
+        button_color=COLORS["border"],
+        button_hover_color=COLORS["accent"],
+        dropdown_fg_color=COLORS["panel_alt"],
+        dropdown_hover_color=COLORS["border"],
+        text_color=COLORS["text"],
+        height=max(30, round(30 * dpi_scale)),
+    )
 
     def label(widget, zh, en):
         localized.append((widget, zh, en))
         widget.configure(text=tr(zh, en))
         return widget
 
-    frame.columnconfigure(1, weight=1)
-    frame.rowconfigure(5, weight=1)
-    sources_label = label(ttk.Label(frame, cursor="question_arrow"), "可支持站点", "Supported sites")
+    def make_check(parent, variable, command, zh, en):
+        box = ctk.CTkCheckBox(
+            parent,
+            text=tr(zh, en),
+            variable=variable,
+            command=command,
+            onvalue=True,
+            offvalue=False,
+            fg_color=COLORS["accent"],
+            hover_color=COLORS["accent_hover"],
+            border_color=COLORS["border"],
+            checkmark_color=COLORS["bg"],
+            text_color=COLORS["text"],
+        )
+        localized.append((box, zh, en))
+        return box
+
+    body = ctk.CTkFrame(frame, fg_color="transparent")
+    body.pack(fill="both", expand=True, padx=14, pady=14)
+    body.columnconfigure(1, weight=1)
+    body.rowconfigure(5, weight=1)
+    sources_label = label(
+        ctk.CTkLabel(body, text="", text_color=COLORS["muted"], cursor="question_arrow"),
+        "可支持站点",
+        "Supported sites",
+    )
     sources_label.grid(row=0, column=0, sticky="w")
 
     def supported_sources_tip():
@@ -202,80 +238,124 @@ def create_build_panel(root, language, select_highlight, history_path,
     def history_choices():
         return {f"{url}（{' '.join(title.split())}）": url for url, title in history.items()}
 
-    link = ttk.Combobox(frame, values=tuple(history_choices()), width=43)
-    link.grid(row=0, column=1, sticky="ew", padx=8)
+    link = IndexedCombo(ctk.CTkComboBox(body, values=list(history_choices()) or [""], width=round(420 * dpi_scale), **combo_kwargs))
+    link.widget.grid(row=0, column=1, sticky="ew", padx=8)
     show_full_link_on_hover(link)
     if last_url:
         link.set(next(display for display, address in history_choices().items() if address == last_url))
-    button = label(ttk.Button(frame, command=lambda: start()), "导入", "Import")
+    button = label(
+        ctk.CTkButton(
+            body,
+            command=lambda: start(),
+            fg_color=COLORS["accent"],
+            hover_color=COLORS["accent_hover"],
+            text_color=COLORS["bg"],
+            height=max(30, round(30 * dpi_scale)),
+        ),
+        "导入",
+        "Import",
+    )
     button.grid(row=0, column=2)
     title = tk.StringVar(value=tr("粘贴构筑链接后点击导入", "Paste a planner link, then import"))
-    ttk.Label(frame, textvariable=title, width=1, anchor="w").grid(
+    ctk.CTkLabel(body, textvariable=title, anchor="w", text_color=COLORS["text"]).grid(
         row=1, column=0, columnspan=2, sticky="ew", pady=8
     )
-    options = ttk.Frame(frame)
+    options = ctk.CTkFrame(body, fg_color="transparent")
     options.grid(row=1, column=2, rowspan=3, sticky="nw", padx=(4, 0))
     pinned = tk.BooleanVar(value=False)
-    label(ttk.Checkbutton(options, variable=pinned,
-                          command=lambda: root.attributes("-topmost", pinned.get())),
-          "置顶", "Keep on top").pack(anchor="w")
+    make_check(options, pinned, lambda: root.attributes("-topmost", pinned.get()), "置顶", "Keep on top").pack(anchor="w")
     highlight = tk.BooleanVar(value=True)
-    label(ttk.Checkbutton(options, variable=highlight, command=lambda: render()),
-          "高亮技能", "Highlight skills").pack(anchor="w", pady=(4, 0))
+    make_check(options, highlight, lambda: render(), "高亮技能", "Highlight skills").pack(anchor="w", pady=(6, 0))
     highlight_paragon = tk.BooleanVar(value=True)
-    label(ttk.Checkbutton(options, variable=highlight_paragon, command=lambda: render()),
-          "高亮巅峰盘", "Highlight Paragon").pack(anchor="w", pady=(4, 0))
+    make_check(options, highlight_paragon, lambda: render(), "高亮巅峰盘", "Highlight Paragon").pack(anchor="w", pady=(6, 0))
     choices = []
     for row, (zh, en) in enumerate((("构筑变体", "Variant"), ("技能树阶段", "Skill tree step"),
                                     ("巅峰盘阶段", "Paragon step")), 2):
-        label(ttk.Label(frame), zh, en).grid(row=row, column=0, sticky="w")
-        combo = ttk.Combobox(frame, state="readonly")
-        combo.grid(row=row, column=1, sticky="ew", padx=8, pady=2)
+        label(ctk.CTkLabel(body, text="", text_color=COLORS["muted"]), zh, en).grid(row=row, column=0, sticky="w")
+        combo = IndexedCombo(ctk.CTkComboBox(body, values=[""], width=round(420 * dpi_scale), **combo_kwargs))
+        combo.widget.grid(row=row, column=1, sticky="ew", padx=8, pady=3)
         choices.append(combo)
     variant, skill, paragon = choices
-    tabs = ttk.Notebook(frame)
-    tabs.grid(row=5, column=0, columnspan=3, sticky="nsew", pady=(8, 0))
-
-    overview_tab = ttk.Frame(tabs)
-    tabs.add(overview_tab, text=tr("构筑总览", "Overview"))
-    overview_tab.columnconfigure(0, weight=1)
-    overview_tab.rowconfigure(0, weight=1)
-    output = tk.Text(overview_tab, width=52, height=18, wrap="word", state="disabled")
+    tab_names = [tr("构筑总览", "Overview"), tr("威能与装备核对", "Aspects & Gear")]
+    tabs = ctk.CTkTabview(
+        body,
+        fg_color=COLORS["panel_alt"],
+        segmented_button_fg_color=COLORS["panel"],
+        segmented_button_selected_color=COLORS["accent"],
+        segmented_button_selected_hover_color=COLORS["accent_hover"],
+        segmented_button_unselected_color=COLORS["panel"],
+        segmented_button_unselected_hover_color=COLORS["border"],
+        text_color=COLORS["bg"],
+    )
+    tabs.grid(row=5, column=0, columnspan=3, sticky="nsew", pady=(10, 0))
+    overview_tab = tabs.add(tab_names[0])
+    overview_tab.grid_columnconfigure(0, weight=1)
+    overview_tab.grid_rowconfigure(0, weight=1)
+    output = ctk.CTkTextbox(
+        overview_tab,
+        width=round(520 * dpi_scale),
+        height=round(280 * dpi_scale),
+        fg_color=COLORS["entry"],
+        text_color=COLORS["text"],
+        border_color=COLORS["border"],
+        border_width=1,
+        wrap="word",
+    )
     output.grid(row=0, column=0, sticky="nsew")
-    scroll = ttk.Scrollbar(overview_tab, command=output.yview)
-    scroll.grid(row=0, column=1, sticky="ns")
-    output.configure(yscrollcommand=scroll.set)
+    output.configure(state="disabled")
 
-    gear_tab = ttk.Frame(tabs, padding=6)
-    tabs.add(gear_tab, text=tr("威能与装备核对", "Aspects & Gear"))
-    gear_tab.columnconfigure(0, weight=1)
-    gear_tab.rowconfigure(1, weight=1)
+    gear_tab = tabs.add(tab_names[1])
+    gear_tab.grid_columnconfigure(0, weight=1)
+    gear_tab.grid_rowconfigure(1, weight=1)
     conflict_var = tk.StringVar(value=tr("导入构筑后自动核对威能冲突", "Import a build to check aspect conflicts"))
-    conflict_label = tk.Label(gear_tab, textvariable=conflict_var, anchor="w", justify="left", wraplength=round(440 * dpi_scale))
+    conflict_label = ctk.CTkLabel(
+        gear_tab,
+        textvariable=conflict_var,
+        anchor="w",
+        justify="left",
+        wraplength=round(440 * dpi_scale),
+        text_color=COLORS["muted"],
+    )
     conflict_label.grid(row=0, column=0, columnspan=2, sticky="ew", pady=(0, 6))
 
     gear_columns = ("slot", "name", "kind", "status", "search")
-    gear_tree = ttk.Treeview(gear_tab, columns=gear_columns, show="headings", selectmode="browse", height=12)
+    tree_host = tk.Frame(gear_tab, bg=COLORS["panel_alt"], highlightthickness=0)
+    tree_host.grid(row=1, column=0, sticky="nsew")
+    tree_host.grid_columnconfigure(0, weight=1)
+    tree_host.grid_rowconfigure(0, weight=1)
+    gear_tree = ttk.Treeview(tree_host, columns=gear_columns, show="headings", selectmode="browse", height=12)
     for col, width in zip(gear_columns, (68, 165, 76, 92, 105)):
         gear_tree.column(col, width=round(width * dpi_scale), minwidth=round(55 * dpi_scale), anchor="w")
-    gear_scroll = ttk.Scrollbar(gear_tab, command=gear_tree.yview)
+    gear_scroll = ttk.Scrollbar(tree_host, command=gear_tree.yview)
     gear_tree.configure(yscrollcommand=gear_scroll.set)
-    gear_tree.grid(row=1, column=0, sticky="nsew")
-    gear_scroll.grid(row=1, column=1, sticky="ns")
-    gear_tree.tag_configure("duplicate", foreground="#b42318")
-    gear_tree.tag_configure("unlocked", foreground="#247338")
-    gear_tree.tag_configure("unique", foreground="#9a5b00")
+    gear_tree.grid(row=0, column=0, sticky="nsew")
+    gear_scroll.grid(row=0, column=1, sticky="ns")
+    gear_tree.tag_configure("duplicate", foreground=COLORS["danger"])
+    gear_tree.tag_configure("unlocked", foreground=COLORS["success"])
+    gear_tree.tag_configure("unique", foreground="#d4a017")
 
-    gear_actions = ttk.Frame(gear_tab)
-    gear_actions.grid(row=2, column=0, columnspan=2, sticky="ew", pady=(6, 0))
-    copy_button = label(ttk.Button(gear_actions), "复制搜索词", "Copy search")
+    gear_actions = ctk.CTkFrame(gear_tab, fg_color="transparent")
+    gear_actions.grid(row=2, column=0, columnspan=2, sticky="ew", pady=(8, 0))
+    copy_button = label(
+        ctk.CTkButton(gear_actions, fg_color=COLORS["panel"], hover_color=COLORS["border"], text_color=COLORS["text"], border_width=1, border_color=COLORS["border"]),
+        "复制搜索词",
+        "Copy search",
+    )
     copy_button.pack(side="left")
-    unlock_button = label(ttk.Button(gear_actions), "标记已解锁", "Mark unlocked")
+    unlock_button = label(
+        ctk.CTkButton(gear_actions, fg_color=COLORS["panel"], hover_color=COLORS["border"], text_color=COLORS["text"], border_width=1, border_color=COLORS["border"]),
+        "标记已解锁",
+        "Mark unlocked",
+    )
     unlock_button.pack(side="left", padx=(6, 0))
-    audit_button = label(ttk.Button(gear_actions), "自查身上冲突", "Audit equipped")
+    audit_button = label(
+        ctk.CTkButton(gear_actions, fg_color=COLORS["accent"], hover_color=COLORS["accent_hover"], text_color=COLORS["bg"]),
+        "自查身上冲突",
+        "Audit equipped",
+    )
     audit_button.pack(side="right")
     copy_hint = tk.StringVar()
-    ttk.Label(gear_tab, textvariable=copy_hint, anchor="w").grid(
+    ctk.CTkLabel(gear_tab, textvariable=copy_hint, anchor="w", text_color=COLORS["muted"]).grid(
         row=3, column=0, columnspan=2, sticky="ew", pady=(4, 0)
     )
 
@@ -286,20 +366,17 @@ def create_build_panel(root, language, select_highlight, history_path,
     def refresh_gear_controls(_event=None):
         selected = gear_tree.selection()
         if not selected or selected[0] not in row_meta:
-            copy_button.state(["disabled"])
-            unlock_button.state(["disabled"])
+            set_enabled(copy_button, False)
+            set_enabled(unlock_button, False)
             return
         entry = row_meta[selected[0]]
-        if entry["search"]:
-            copy_button.state(["!disabled"])
-        else:
-            copy_button.state(["disabled"])
+        set_enabled(copy_button, bool(entry["search"]))
         if entry["aspect_key"]:
-            unlock_button.state(["!disabled"])
+            set_enabled(unlock_button, True)
             is_unlocked = entry["aspect_key"] in unlocked_aspects
             unlock_button.configure(text=tr("取消解锁", "Unmark") if is_unlocked else tr("标记已解锁", "Mark unlocked"))
         else:
-            unlock_button.state(["disabled"])
+            set_enabled(unlock_button, False)
             unlock_button.configure(text=tr("标记已解锁", "Mark unlocked"))
 
     def copy_selected_search():
@@ -340,17 +417,21 @@ def create_build_panel(root, language, select_highlight, history_path,
             audit_window.lift()
             audit_window.focus_set()
             return
-        audit_window = tk.Toplevel(root)
+        audit_window = ctk.CTkToplevel(root)
         audit_window.title(tr("已穿戴装备威能自查", "Equipped Aspects Conflict Audit"))
         audit_window.geometry(f"{round(520 * dpi_scale)}x{round(450 * dpi_scale)}")
         audit_window.minsize(round(440 * dpi_scale), round(380 * dpi_scale))
-        body = ttk.Frame(audit_window, padding=12)
-        body.pack(fill="both", expand=True)
-        ttk.Label(
-            body,
+        audit_window.configure(fg_color=COLORS["bg"])
+        audit_body = ctk.CTkFrame(audit_window, fg_color="transparent")
+        audit_body.pack(fill="both", expand=True, padx=14, pady=14)
+        ctk.CTkLabel(
+            audit_body,
             text=tr("为身上各部位选择或输入当前穿戴的威能，自动检测重复威能冲突：",
                     "Select or type your currently equipped aspect per slot to check duplicates:"),
             wraplength=round(460 * dpi_scale),
+            anchor="w",
+            justify="left",
+            text_color=COLORS["text"],
         ).pack(anchor="w", pady=(0, 8))
 
         english = language.get() == "English"
@@ -365,9 +446,9 @@ def create_build_panel(root, language, select_highlight, history_path,
         if not slot_list:
             slot_list = list(default_slots)
 
-        grid_frame = ttk.Frame(body)
+        grid_frame = ctk.CTkScrollableFrame(audit_body, fg_color=COLORS["panel"], corner_radius=8)
         grid_frame.pack(fill="both", expand=True)
-        grid_frame.columnconfigure(1, weight=1)
+        grid_frame.grid_columnconfigure(1, weight=1)
         slot_vars = {}
         result_var = tk.StringVar()
 
@@ -388,16 +469,20 @@ def create_build_panel(root, language, select_highlight, history_path,
             dups = [resolved[k] for k, c in counts.items() if c > 1]
             if dups:
                 result_var.set(tr("⚠ 检测到重复威能：", "⚠ Duplicate aspects: ") + "、".join(dups))
-                result_label.configure(foreground="#b42318")
+                result_label.configure(text_color=COLORS["danger"])
             else:
                 result_var.set(tr("✓ 当前自查槽位无重复威能冲突", "✓ No duplicate equipped aspects"))
-                result_label.configure(foreground="#247338")
+                result_label.configure(text_color=COLORS["success"])
             render()
 
         for row_idx, sl in enumerate(slot_list[:12]):
-            ttk.Label(grid_frame, text=format_slot_name(sl, english), width=10).grid(
-                row=row_idx, column=0, sticky="w", pady=2
-            )
+            ctk.CTkLabel(
+                grid_frame,
+                text=format_slot_name(sl, english),
+                width=70,
+                anchor="w",
+                text_color=COLORS["muted"],
+            ).grid(row=row_idx, column=0, sticky="w", pady=2)
             initial = equipped_overrides.get(sl, ("", ""))[1]
             if not initial and variant.current() >= 0:
                 entries, _ = gear_audit(profiles[variant.current()], items)
@@ -406,22 +491,47 @@ def create_build_panel(root, language, select_highlight, history_path,
                         initial = e["en_name"] if english else e["zh_name"]
                         break
             var = tk.StringVar(master=audit_window, value=initial)
-            combo = ttk.Combobox(grid_frame, textvariable=var, values=all_names, width=36)
+            combo = ctk.CTkComboBox(
+                grid_frame,
+                variable=var,
+                values=all_names or [""],
+                width=round(320 * dpi_scale),
+                command=lambda _v: check_audit(),
+                **combo_kwargs,
+            )
             combo.grid(row=row_idx, column=1, sticky="ew", padx=(6, 0), pady=2)
-            combo.bind("<<ComboboxSelected>>", check_audit)
             combo.bind("<FocusOut>", check_audit)
             combo.bind("<Return>", check_audit)
             slot_vars[sl] = var
 
-        result_label = tk.Label(body, textvariable=result_var, anchor="w", justify="left", wraplength=round(460 * dpi_scale))
+        result_label = ctk.CTkLabel(
+            audit_body,
+            textvariable=result_var,
+            anchor="w",
+            justify="left",
+            wraplength=round(460 * dpi_scale),
+            text_color=COLORS["muted"],
+        )
         result_label.pack(fill="x", pady=(8, 4))
-        btn_row = ttk.Frame(body)
+        btn_row = ctk.CTkFrame(audit_body, fg_color="transparent")
         btn_row.pack(fill="x")
-        ttk.Button(btn_row, text=tr("立即检测", "Check now"), command=check_audit).pack(side="right")
-        ttk.Button(
+        ctk.CTkButton(
+            btn_row,
+            text=tr("立即检测", "Check now"),
+            command=check_audit,
+            fg_color=COLORS["accent"],
+            hover_color=COLORS["accent_hover"],
+            text_color=COLORS["bg"],
+        ).pack(side="right")
+        ctk.CTkButton(
             btn_row,
             text=tr("清空自查", "Clear audit"),
             command=lambda: [v.set("") for v in slot_vars.values()] or check_audit(),
+            fg_color=COLORS["panel"],
+            hover_color=COLORS["border"],
+            text_color=COLORS["text"],
+            border_width=1,
+            border_color=COLORS["border"],
         ).pack(side="right", padx=(0, 6))
         check_audit()
 
@@ -429,8 +539,11 @@ def create_build_panel(root, language, select_highlight, history_path,
 
     def render():
         english = language.get() == "English"
-        tabs.tab(0, text=tr("构筑总览", "Overview"))
-        tabs.tab(1, text=tr("威能与装备核对", "Aspects & Gear"))
+        new_tab_names = [tr("构筑总览", "Overview"), tr("威能与装备核对", "Aspects & Gear")]
+        for old_name, new_name in zip(tab_names, new_tab_names):
+            if old_name != new_name:
+                tabs.rename(old_name, new_name)
+        tab_names[:] = new_tab_names
         for col, title_text in zip(
             gear_columns,
             (tr("部位", "Slot"), tr("威能 / 暗金", "Aspect / Item"),
@@ -512,13 +625,13 @@ def create_build_panel(root, language, select_highlight, history_path,
 
         if dup_names:
             conflict_var.set(tr("⚠ 重复威能冲突：", "⚠ Duplicate aspect conflict: ") + "、".join(dup_names))
-            conflict_label.configure(foreground="#b42318")
+            conflict_label.configure(text_color=COLORS["danger"])
         elif entries:
             conflict_var.set(tr("✓ 构筑威能无重复冲突", "✓ No duplicate aspect conflicts"))
-            conflict_label.configure(foreground="#247338")
+            conflict_label.configure(text_color=COLORS["success"])
         else:
             conflict_var.set(tr("该构筑未包含装备威能条目", "No aspect gear slots in this build"))
-            conflict_label.configure(foreground="#444444")
+            conflict_label.configure(text_color=COLORS["muted"])
 
         if on_build_aspects is not None:
             on_build_aspects({
@@ -605,7 +718,7 @@ def create_build_panel(root, language, select_highlight, history_path,
         nonlocal pending_callback
         selected = link.get().strip()
         url = history_choices().get(selected, selected)
-        button.state(["disabled"])
+        set_enabled(button, False)
         from planner_import import BrowserImportError, browser_build_host
         if browser_build_host(url):
             title.set(tr(
@@ -622,7 +735,7 @@ def create_build_panel(root, language, select_highlight, history_path,
                 pending_callback = frame.after(80, finish)
                 return
             pending_callback = None
-            button.state(["!disabled"])
+            set_enabled(button, True)
             try:
                 name, profiles, items = future.result()
             except BrowserImportError as exc:

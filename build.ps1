@@ -43,7 +43,7 @@ try {
     if (Test-Path -LiteralPath $assets) {
         $pyInstallerArgs += @('--add-data', "${assets};assets")
     }
-    $pyInstallerArgs += @('--collect-all', 'webview', '--hidden-import', 'clr')
+    $pyInstallerArgs += @('--collect-all', 'webview', '--collect-all', 'customtkinter', '--hidden-import', 'clr', '--hidden-import', 'darkdetect')
     $pyInstallerArgs += $entry
     & $python -m PyInstaller @pyInstallerArgs
     if ($LASTEXITCODE -ne 0) {

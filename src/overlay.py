@@ -16,6 +16,7 @@ import tkinter as tk
 from tkinter import font as tkfont, ttk
 import webbrowser
 
+import customtkinter as ctk
 import cv2
 import numpy as np
 
@@ -34,6 +35,7 @@ from tooltip_inspector import TooltipInspector
 from tracker import MapTracker
 from translations import COPYRIGHT, REPOSITORY, TEXT
 from ui_icons import build_legend_icons
+from ui_theme import COLORS, apply_app_theme, section, style_root
 from vendor_inspector import VendorSession, vendor_panel_open
 from win_overlay import LayeredCanvas, ScreenCapture
 from world_data import REGION_SCALE
@@ -1018,17 +1020,27 @@ def main():
         return
 
     set_dpi(-4)
-    root = tk.Tk()
+    apply_app_theme()
+    root = ctk.CTk()
+    style_root(root)
     apply_window_icon(root)
     dpi_scale = max(1.0, root.winfo_fpixels("1i") / 96.0)
     try:
         default_linespace = tkfont.nametofont("TkDefaultFont", root=root).metrics("linespace")
     except tk.TclError:
         default_linespace = round(16 * dpi_scale)
-    ttk.Style(root).configure(
+    style = ttk.Style(root)
+    style.theme_use(style.theme_use())
+    style.configure(
         "Treeview",
         rowheight=max(round(24 * dpi_scale), default_linespace + round(8 * dpi_scale)),
+        background=COLORS["panel_alt"],
+        fieldbackground=COLORS["panel_alt"],
+        foreground=COLORS["text"],
+        borderwidth=0,
     )
+    style.configure("Treeview.Heading", background=COLORS["panel"], foreground=COLORS["accent"], relief="flat")
+    style.map("Treeview", background=[("selected", COLORS["border"])], foreground=[("selected", COLORS["text"])])
     legend_icons = build_legend_icons(root, size=max(22, round(20 * dpi_scale)))
     root._legend_icons = legend_icons
     settings_path = CACHE / "settings.json"
@@ -1042,22 +1054,43 @@ def main():
             saved = ""
     language = tk.StringVar(value=saved if saved in TEXT else "简体中文")
     prefs["language"] = language.get()
-    main_panel = ttk.Frame(root, padding=(0, 0, 0, 4))
+    main_panel = ctk.CTkFrame(root, fg_color="transparent")
     main_panel.pack(side="left", fill="both", expand=True)
-    footer = ttk.Frame(main_panel, padding=(12, 10))
-    footer.pack(side="bottom", fill="x")
-    row = ttk.Frame(main_panel, padding=(14, 12, 14, 0))
-    row.pack()
-    language_label = ttk.Label(row)
+    footer = ctk.CTkFrame(main_panel, fg_color="transparent")
+    footer.pack(side="bottom", fill="x", padx=14, pady=(4, 12))
+    row = ctk.CTkFrame(main_panel, fg_color="transparent")
+    row.pack(fill="x", padx=14, pady=(14, 0))
+    language_label = ctk.CTkLabel(row, text="", text_color=COLORS["muted"])
     language_label.pack(side="left", padx=(0, 8))
-    selector = ttk.Combobox(row, textvariable=language, values=tuple(TEXT), state="readonly", width=12)
+    selector = ctk.CTkOptionMenu(
+        row,
+        variable=language,
+        values=list(TEXT),
+        width=148,
+        fg_color=COLORS["panel_alt"],
+        button_color=COLORS["border"],
+        button_hover_color=COLORS["accent"],
+        dropdown_fg_color=COLORS["panel"],
+        dropdown_hover_color=COLORS["border"],
+        text_color=COLORS["text"],
+    )
     selector.pack(side="left")
-    free = ttk.Label(footer)
+    free = ctk.CTkLabel(footer, text="", text_color=COLORS["muted"])
     free.pack(pady=(2, 0))
-    version_label = ttk.Label(footer)
+    version_label = ctk.CTkLabel(footer, text="", text_color=COLORS["muted"])
     version_label.pack()
-    ttk.Label(footer, text=COPYRIGHT).pack()
-    ttk.Button(footer, text=REPOSITORY, command=lambda: webbrowser.open(REPOSITORY)).pack(pady=(6, 0))
+    ctk.CTkLabel(footer, text=COPYRIGHT, text_color=COLORS["muted"]).pack()
+    ctk.CTkButton(
+        footer,
+        text=REPOSITORY,
+        command=lambda: webbrowser.open(REPOSITORY),
+        fg_color="transparent",
+        hover_color=COLORS["panel_alt"],
+        text_color=COLORS["accent"],
+        border_width=1,
+        border_color=COLORS["border"],
+        height=28,
+    ).pack(pady=(8, 0))
     active_build = None
     active_build_aspects = None
     unlocked_path = CACHE / "unlocked-aspects.json"
@@ -1098,8 +1131,8 @@ def main():
         save_settings(settings_path, prefs)
 
     col_gap = round(24 * dpi_scale)
-    features = ttk.LabelFrame(main_panel, padding=(10, 8))
-    features.pack(fill="x", padx=14, pady=(12, 0))
+    features_shell, features, features_title = section(main_panel, "")
+    features_shell.pack(fill="x", padx=14, pady=(12, 0))
     features.columnconfigure((0, 2), weight=1, uniform="feature")
     features.columnconfigure(1, minsize=col_gap)
     map_enabled = threading.Event()
@@ -1139,14 +1172,29 @@ def main():
     sync_map_enabled()
 
     def make_icon_checkbutton(parent, variable, command, icon_key=None):
-        cell = ttk.Frame(parent)
-        check = ttk.Checkbutton(cell, variable=variable, command=command)
+        cell = ctk.CTkFrame(parent, fg_color="transparent")
+        check = ctk.CTkCheckBox(
+            cell,
+            text="",
+            variable=variable,
+            command=command,
+            onvalue=True,
+            offvalue=False,
+            checkbox_width=max(18, round(18 * dpi_scale)),
+            checkbox_height=max(18, round(18 * dpi_scale)),
+            fg_color=COLORS["accent"],
+            hover_color=COLORS["accent_hover"],
+            border_color=COLORS["border"],
+            checkmark_color=COLORS["bg"],
+            text_color=COLORS["text"],
+            font=ctk.CTkFont(size=max(12, round(12 * dpi_scale))),
+        )
         check.pack(side="left")
         icon = legend_icons.get(icon_key) if icon_key else None
         if icon is not None:
-            badge = ttk.Label(cell, image=icon, cursor="hand2")
-            badge.pack(side="left", padx=(4, 0))
-            badge.bind("<Button-1>", lambda _e, target=check: target.invoke())
+            badge = tk.Label(cell, image=icon, cursor="hand2", bg=COLORS["panel"], bd=0, highlightthickness=0)
+            badge.pack(side="left", padx=(6, 0))
+            badge.bind("<Button-1>", lambda _e, target=check: target.toggle())
         return cell, check
 
     feature_entries = []
@@ -1288,13 +1336,21 @@ def main():
         refresh_language()
         root.geometry("")
 
-    build_button = ttk.Button(
-        features,
-        image=legend_icons.get("builds", ""),
-        compound="right",
-        padding=(12, 3),
+    build_button_kwargs = dict(
+        text="",
         command=toggle_build_panel,
+        fg_color=COLORS["panel_alt"],
+        hover_color=COLORS["border"],
+        text_color=COLORS["text"],
+        border_width=1,
+        border_color=COLORS["border"],
+        height=max(30, round(30 * dpi_scale)),
     )
+    builds_icon = legend_icons.get("builds")
+    if builds_icon is not None:
+        build_button_kwargs["image"] = builds_icon
+        build_button_kwargs["compound"] = "right"
+    build_button = ctk.CTkButton(features, **build_button_kwargs)
 
     # Register features in strict 2-column incremental numbering order (1, 2 / 3, 4 / 5, 6 / 7, ...).
     register_feature(build_button, build_button, lambda strings: strings["builds_close" if build_panel.winfo_manager() else "builds"])
@@ -1309,8 +1365,8 @@ def main():
     register_feature(loot_alert_cell, loot_alert_check, lambda strings: strings["loot_alert"])
     register_feature(sidebar_build_cell, sidebar_build_check, lambda strings: strings["sidebar_build"])
 
-    layers_frame = ttk.LabelFrame(main_panel, padding=(10, 8))
-    layers_frame.pack(fill="x", padx=14, pady=(8, 0))
+    layers_shell, layers_frame, layers_title = section(main_panel, "")
+    layers_shell.pack(fill="x", padx=14, pady=(10, 0))
     layers_frame.columnconfigure((0, 2), weight=1, uniform="layer")
     layers_frame.columnconfigure(1, minsize=col_gap)
 
@@ -1330,10 +1386,17 @@ def main():
     layer_widgets = []
     for idx, (var, text_key, cmd, icon_key) in enumerate(layer_specs):
         cell, check = make_icon_checkbutton(layers_frame, var, cmd, icon_key)
-        cell.grid(row=idx // 2, column=2 if idx % 2 else 0, sticky="w", padx=6, pady=3)
+        cell.grid(row=idx // 2, column=2 if idx % 2 else 0, sticky="w", padx=6, pady=4)
         layer_widgets.append((check, text_key))
-    exit_button = ttk.Button(footer, command=root.destroy)
-    exit_button.pack(pady=(8, 0))
+    exit_button = ctk.CTkButton(
+        footer,
+        command=root.destroy,
+        fg_color=COLORS["danger"],
+        hover_color="#c84a3d",
+        text_color="#fff8f0",
+        height=34,
+    )
+    exit_button.pack(pady=(10, 0))
     overlay = Overlay(root)
     timer_store = EventTimerStore()
     stopping = threading.Event()
@@ -1347,8 +1410,8 @@ def main():
         free.configure(text=strings["free"])
         version_label.configure(text=strings["version"].format(VERSION))
         exit_button.configure(text=strings["exit"])
-        features.configure(text=strings["features"])
-        layers_frame.configure(text=strings["map_layers"])
+        features_title.configure(text=strings["features"])
+        layers_title.configure(text=strings["map_layers"])
         for number, widget, text_builder in feature_entries:
             suffix = " " if widget is build_button else ""
             widget.configure(text=f"{number}. {text_builder(strings)}{suffix}")
@@ -1357,7 +1420,7 @@ def main():
         root.update_idletasks()
         root.minsize(root.winfo_reqwidth(), root.winfo_reqheight())
 
-    def select_language(_event):
+    def select_language(_choice=None):
         refresh_language()
         persist_settings()
         try:
@@ -1365,7 +1428,7 @@ def main():
         except OSError:
             logging.warning("Could not save language preference", exc_info=True)
 
-    selector.bind("<<ComboboxSelected>>", select_language)
+    selector.configure(command=select_language)
     refresh_language()
 
     def publish(*result):
