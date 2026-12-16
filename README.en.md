@@ -18,17 +18,17 @@ A completely free, open-source, zero-injection Windows visual overlay for Diablo
 
 All modules are organized in a numbered two-column control window (`1–11`) with shape/color map legend icons:
 
-- **1. Map & Helltide Overlay**: Follows world map panning/zooming and the top-right minimap with independent toggles for **Hellwyrms, Mystery chests, Steel chests, Helltide events, Blood Maiden altars, World events, Cellars, and Dungeon aspects**, plus an **Active zone only** filter and a compact top-left world map legend.
+- **1. Map & Helltide Overlay**: Follows world map panning/zooming and the top-right minimap with independent toggles for **Hellwyrms, Mystery chests, Helltide events, Blood Maiden altars, World events, and Cellars**, plus an **Active zone only** filter and a compact top-left world map legend.
 - **2. Multi-Platform Build Tracker (D2Core / Maxroll / D4Builds / Mobalytics / InfinityBuilds)**:
   - Direct URL import supporting **D2Core**, **Maxroll** (including `#N` variant selection and Season 16 formats), and **D4Builds** (including `?var=N` variants and automatic Chinese/English localization);
   - **Mobalytics** and **InfinityBuilds** open a local Edge WebView2 window (the runtime that ships with Windows 11). After you pass Cloudflare once and the build page is visible, choose **Read build**. The window reads the planner payload, including the canvas skill tree and paragon nodes. Public InfinityBuilds skill and paragon coordinates are cached under `%LOCALAPPDATA%\D4HelltideOverlay\infinity-catalog`.
   - Highlights target nodes on both **Skill Tree** and **Paragon** panels (fullscreen and sidebar, including minimum-zoom sidebar detection, fast weighted pitch matching, and tooltip occlusion retention);
   - Displays **Paragon board unlock order, rotation counts**, and aligned **Legendary Node - Glyph** pairs alongside the board without obstructing the keyword search bar;
-  - Includes a full-slot gear/aspect checklist, **dungeon aspect map labels & build highlights** (with build-only & hide-unlocked filters), and **duplicate equipped aspect conflict warnings**.
+  - Includes a full-slot gear/aspect checklist and **duplicate equipped aspect conflict warnings**.
 - **3. Health & Resource Percentages**: Draws clean percentage readouts directly on the health and primary resource globes (e.g., `85%`) and auto-hides in menus.
 - **4–7. World Event Timers (Helltide / Boss / Legion)**: Hugs the outer bottom edge of the minimap without covering the Torment badge, tracking **both the `:00` base-Sanctuary Helltide and `:30` Expansion Helltide (Nahantu / Skovos)** alongside World Boss and Legion timers.
 - **8. Hover Item Scoring (Tooltip OCR)**: Uses native `Windows.Media.Ocr` to evaluate item quality, Item Power, Greater Affixes, and build affix matches when hovering item tooltips; the same pipeline powers the **vendor session hit list** while a merchant panel is open.
-- **9. Bag Grid Helper**: Tracks `3×11` backpack slot pixel hashes, dimming low-match gear and keeping green badges on matches (auto-clearing when slot contents change).
+- **9. Bag Grid Helper**: Tracks `3×11` backpack slot pixel hashes, dimming low-match gear and keeping green badges on matches (auto-clearing when slot contents change). Backpack and stash also get **rune icon recognition**: runes are labelled in-cell without hovering (Ritual/Invocation colors) and runes in `watched-runes.json` get a gold frame (icon templates come from InfinityBuilds and are cached locally).
 - **10. Ground Loot Alerts**: Periodically scans combat frames for Mythic/Unique/Greater-Affix item label strips and highlights high-value drops on screen.
 - **11. Sidebar Gear & Talisman**: Automatically detects the in-game Character sidebar's **Equipment** and **Talisman** tabs (with multi-anchor & minimap guards so it never flickers in open-world combat), placing 2-line **Aspect/Unique + Gem/Rune** labels next to each paper-doll slot and quality-colored Seal/Charm labels directly beneath each Talisman wheel socket (hiding only pills overlapped by hover tooltips).
 - **Seasonal markers / Global hotkeys / Update check**: Optional pluggable seasonal JSON map markers; customizable global hotkeys with automatic conflict repair; quiet startup update check against GitHub Releases, plus **Help → Check for updates**.
@@ -38,7 +38,7 @@ All modules are organized in a numbered two-column control window (`1–11`) wit
 
 - **Core Architecture & Layered Overlay**: ✅ Done (`win_overlay.py`, atomic `settings.py` writes, 4K DPI scaling, bilingual numbered control window)
 - **Phase 1 — Maps & Event Timers** (`F-01`–`F-03`): ✅ Done (dual `:00`/`:30` Helltides, chests, events, rituals, cellars, compact world legend)
-- **Phase 2 — Build, Paragon & Aspect Loop** (`F-04`, `F-05`, `F-07`): ✅ Done (D2Core/Maxroll/D4Builds imports, Mobalytics/InfinityBuilds WebView2 import, sidebar gear & talisman annotations, fast Paragon matching, unlock/rotation/glyph plan, duplicate aspect conflict warnings)
+- **Phase 2 — Build, Paragon & Aspect Loop** (`F-05`, `F-07`): ✅ Done (D2Core/Maxroll/D4Builds imports, Mobalytics/InfinityBuilds WebView2 import, sidebar gear & talisman annotations, fast Paragon matching, unlock/rotation/glyph plan, duplicate aspect conflict warnings)
 - **Phase 3 — Loot & Bag Intelligence** (`F-06`, `F-08`, `F-09`): ✅ Core Implemented (`win_ocr.py`, `tooltip_inspector.py`, `bag_grid.py`, `loot_detector.py`; `F-10` reference window simplified out of the main UI)
 - **Phase 4 — Vendors, Seasonal Layers & Polish** (`F-11`, `F-12`): ⏳ In progress (stable release **v0.7.3**)
   - ✅ `F-12` pluggable seasonal JSON map packs
