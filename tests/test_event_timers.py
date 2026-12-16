@@ -39,24 +39,28 @@ class EventTimersTests(unittest.TestCase):
         self.assertEqual(event_timers.format_countdown(3661), "1:01:01")
 
     def test_helltide_cycle_fallback(self):
-        # 10:20:00 UTC -> active for 40 more minutes (3.3.0: one full hour, always up)
+        # 10:20:00 UTC -> active for 35 more minutes (55 minute window, ends 10:55)
         active, left, zone = event_timers.evaluate_helltide({}, 1700043600)
         self.assertTrue(active)
-        self.assertEqual(int(left), 40 * 60)
+        self.assertEqual(int(left), 35 * 60)
         self.assertEqual(zone, "")
-        # 10:57:00 UTC -> still active, 3 minutes until the next hour starts
+        # 10:57:00 UTC -> cooldown, 3 minutes until the next hour starts
         active, left, _ = event_timers.evaluate_helltide({}, 1700043600 + 37 * 60)
-        self.assertTrue(active)
+        self.assertFalse(active)
         self.assertEqual(int(left), 3 * 60)
-        # Expansion offset (+30m) at 10:04:00 UTC (active 09:30..10:30 -> 26m left)
+        # Expansion (+30m, 55m window) at 10:04:00 UTC (09:30..10:25 -> 21m left)
         now_1004 = 1700043600 - 16 * 60
-        exp_active, exp_left, _ = event_timers.evaluate_helltide(
-            {},
-            now_1004,
+        exp_kwargs = dict(
             offset_seconds=event_timers.EXPANSION_HELLTIDE_OFFSET_SECONDS,
+            active_seconds=event_timers.EXPANSION_HELLTIDE_ACTIVE_SECONDS,
         )
+        exp_active, exp_left, _ = event_timers.evaluate_helltide({}, now_1004, **exp_kwargs)
         self.assertTrue(exp_active)
-        self.assertEqual(int(exp_left), 26 * 60)
+        self.assertEqual(int(exp_left), 21 * 60)
+        # 10:27:00 UTC -> cooldown, 3 minutes until the next window starts at 10:30
+        exp_active, exp_left, _ = event_timers.evaluate_helltide({}, now_1004 + 23 * 60, **exp_kwargs)
+        self.assertFalse(exp_active)
+        self.assertEqual(int(exp_left), 3 * 60)
 
     def test_evaluate_timed_event_windows(self):
         data = {

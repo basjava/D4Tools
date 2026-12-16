@@ -20,9 +20,12 @@ DEFAULT_RTDB_MIRRORS = (
 DIABLO4_LIFE_URL = "https://diablo4.life/api/trackers/list"
 TIMERS_CACHE = CACHE / "event-timers.json"
 
-HELLTIDE_ACTIVE_SECONDS = 60 * 60
+# Base game Helltide: starts on the hour, lasts 55 minutes, then a 5 minute cooldown.
+# Expansion zones (Nahantu / Skovos): same 55 minute window, but starting at :30.
+HELLTIDE_ACTIVE_SECONDS = 55 * 60
 HELLTIDE_PERIOD_SECONDS = 60 * 60
 EXPANSION_HELLTIDE_OFFSET_SECONDS = 30 * 60
+EXPANSION_HELLTIDE_ACTIVE_SECONDS = 55 * 60
 WORLD_BOSS_ACTIVE_SECONDS = 15 * 60
 LEGION_ACTIVE_SECONDS = 3 * 60
 URGENT_SECONDS = 5 * 60
@@ -64,15 +67,19 @@ def parse_iso_timestamp(value):
     return parsed.timestamp()
 
 
-def helltide_cycle_bounds(now, offset_seconds=0):
-    """Compute a deterministic hourly Helltide window (always up for one full hour since 3.3.0)."""
+def helltide_cycle_bounds(now, offset_seconds=0, active_seconds=HELLTIDE_ACTIVE_SECONDS):
+    """Compute a deterministic hourly Helltide window.
+
+    Returns (active, start, end). ``active_seconds`` shorter than the hourly period leaves a
+    cooldown gap; a full-period value means the event is always up.
+    """
     shifted = now - offset_seconds
     cycle_start = (shifted - (shifted % HELLTIDE_PERIOD_SECONDS)) + offset_seconds
-    active_end = cycle_start + HELLTIDE_ACTIVE_SECONDS
+    active_end = cycle_start + active_seconds
     if now < active_end:
         return True, cycle_start, active_end
     next_start = cycle_start + HELLTIDE_PERIOD_SECONDS
-    return False, next_start, next_start + HELLTIDE_ACTIVE_SECONDS
+    return False, next_start, next_start + active_seconds
 
 
 def format_countdown(seconds):
@@ -140,7 +147,7 @@ def fetch_remote_schedule():
     raise RuntimeError("No event schedule endpoint responded")
 
 
-def evaluate_helltide(data, now, offset_seconds=0):
+def evaluate_helltide(data, now, offset_seconds=0, active_seconds=HELLTIDE_ACTIVE_SECONDS):
     """Return (active, seconds_left, zone_id) for Helltide."""
     start = parse_iso_timestamp(data.get("startTime"))
     end = parse_iso_timestamp(data.get("endTime"))
@@ -149,7 +156,9 @@ def evaluate_helltide(data, now, offset_seconds=0):
         if now >= start:
             return True, end - now, zone
         return False, start - now, zone
-    active, target_start, target_end = helltide_cycle_bounds(now, offset_seconds=offset_seconds)
+    active, target_start, target_end = helltide_cycle_bounds(
+        now, offset_seconds=offset_seconds, active_seconds=active_seconds
+    )
     remaining = (target_end - now) if active else (target_start - now)
     return active, remaining, ""
 
@@ -255,6 +264,7 @@ class EventTimerStore:
                 data.get("helltide_expansion") or {},
                 now,
                 offset_seconds=EXPANSION_HELLTIDE_OFFSET_SECONDS,
+                active_seconds=EXPANSION_HELLTIDE_ACTIVE_SECONDS,
             )
             prefix = "HT" if english else "狂潮"
             exp_prefix = "Exp" if english else "资料片"

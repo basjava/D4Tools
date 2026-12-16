@@ -1006,7 +1006,15 @@ def main():
     main_window_id = left_canvas.create_window((0, 0), window=main_panel, anchor="nw")
 
     def sync_left_scroll(_event=None):
-        left_canvas.configure(scrollregion=left_canvas.bbox("all"))
+        bbox = left_canvas.bbox("all")
+        if bbox:
+            # Anchor the region at the origin and never let it be shorter than the viewport,
+            # otherwise the canvas can be scrolled past the content, showing blank space.
+            region_w = max(bbox[2], 1)
+            region_h = max(bbox[3], left_canvas.winfo_height(), 1)
+            left_canvas.configure(scrollregion=(0, 0, region_w, region_h))
+            if bbox[3] <= left_canvas.winfo_height():
+                left_canvas.yview_moveto(0)
         width = left_canvas.winfo_width()
         req = main_panel.winfo_reqwidth()
         if width > 1:
@@ -1014,6 +1022,11 @@ def main():
             left_canvas.itemconfigure(main_window_id, width=max(width, req))
 
     def on_left_mousewheel(event):
+        content_h = main_panel.winfo_reqheight()
+        if content_h <= left_canvas.winfo_height():
+            # Everything fits; nothing to scroll (avoids scrolling into blank space).
+            left_canvas.yview_moveto(0)
+            return "break"
         if getattr(event, "delta", 0):
             left_canvas.yview_scroll(int(-event.delta / 120), "units")
         elif getattr(event, "num", None) == 4:
