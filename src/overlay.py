@@ -47,7 +47,7 @@ from updates import check_latest_release
 from win_overlay import LayeredCanvas, ScreenCapture
 from world_data import REGION_SCALE
 
-VERSION = "0.7.3"
+VERSION = "0.7.4"
 FRAME_INTERVAL = 1 / 60
 HELPERS_INTERVAL = 1 / 45
 WORLD_DETAIL_MIN_ZOOM = 0.38
