@@ -55,12 +55,6 @@ def _draw_triangle(img, s, k, dark, bright):
     cv2.polylines(img, [pts], True, _hex_bgra(bright), round(1.3 * k), cv2.LINE_AA)
 
 
-def _draw_dungeon(img, _s, k):
-    cv2.rectangle(img, (2 * k, 4 * k), (14 * k, 12 * k), _hex_bgra("#172613"), -1)
-    cv2.rectangle(img, (2 * k, 4 * k), (14 * k, 12 * k), _hex_bgra("#76e86b"), round(1.1 * k), cv2.LINE_AA)
-    cv2.rectangle(img, (4 * k, 7 * k), (12 * k, 9 * k), _hex_bgra("#a3ff94"), -1)
-
-
 def _draw_hud(img, _s, k):
     cv2.rectangle(img, (1 * k, 2 * k), (15 * k, 14 * k), _hex_bgra("#251d1b"), -1)
     cv2.rectangle(img, (1 * k, 2 * k), (15 * k, 14 * k), _hex_bgra("#6e5c4b"), round(0.8 * k))
@@ -167,7 +161,6 @@ ICON_SPECS = {
     "world_event": lambda i, s, k: _draw_ring(i, s, k, "#102330", "#7cb8ff"),
     "cellar": lambda i, s, k: _draw_square(i, s, k, "#0b261d", "#5ce0a8"),
     "seasonal": _draw_seasonal,
-    "dungeon_aspects": _draw_dungeon,
     "hud": _draw_hud,
     "timers": _draw_timers,
     "timer_helltide": lambda i, s, k: _draw_timer_badge(i, s, k, "#ff846b"),

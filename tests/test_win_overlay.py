@@ -41,8 +41,6 @@ class WinOverlayTests(unittest.TestCase):
                 (280, 80, 10, ("map", "ritual")),
                 (320, 80, 10, ("map", "world_event")),
                 (360, 80, 10, ("map", "cellar")),
-                (200, 180, 12, ("dungeon", "急速冻结威能", True)),
-                (360, 180, 12, ("dungeon", "Regular Aspect", False)),
                 (20, 20, 12, ("conflict", "⚠ Duplicate aspect: Test")),
                 (400, 240, 12, ("timers", 180, [
                     ("helltide", "地狱狂潮 12:34", "active"),
@@ -61,8 +59,6 @@ class WinOverlayTests(unittest.TestCase):
                     ("ritual", "血之少女祭坛"),
                     ("world_event", "世界事件"),
                     ("cellar", "地窖"),
-                    ("dungeon_build", "构筑所需威能"),
-                    ("dungeon", "地下城威能"),
                 ))),
                 (100, 420, 14, ("life", 95)),
                 (540, 420, 14, ("resource", 68)),

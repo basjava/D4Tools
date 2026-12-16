@@ -19,7 +19,6 @@ import webbrowser
 import cv2
 import numpy as np
 
-from aspects_data import load_unlocked_aspects
 from bag_grid import BagGridTracker, RuneIconScanner
 from icon_catalog import ensure_rune_templates, load_watched_runes
 from build_window import create_build_panel
@@ -54,8 +53,6 @@ VERSION = "0.7.3"
 FRAME_INTERVAL = 1 / 60
 HELPERS_INTERVAL = 1 / 45
 WORLD_DETAIL_MIN_ZOOM = 0.38
-DUNGEON_MIN_ZOOM = 0.38
-DUNGEON_BUILD_MIN_ZOOM = 0.26
 HELLTIDE_MARKER_KINDS = {"worm", "chest_mystery", "chest_steel", "helltide_event", "ritual"}
 
 USER32 = ct.WinDLL("user32", use_last_error=True)
@@ -436,12 +433,6 @@ def work(
                         if world_zoom < WORLD_DETAIL_MIN_ZOOM:
                             continue
                     markers.append((x * sx, y * sy, radius, ("map", kind, region)))
-                dungeon_size = overlay_px(height, 10.5, floor=10)
-                for x, y, region, lock_scale, meta in tracker.project_dungeons():
-                    px, py = x * sx, y * sy
-                    if 40 < px < width - 40 and height * .13 < py < height * .92:
-                        world_zoom = lock_scale * sx * (REGION_SCALE.get(region, 14.4) / 14.4)
-                        markers.append((px, py, dungeon_size, ("dungeon_raw", world_zoom, meta)))
             else:
                 x0, y0, x1, y1 = minimap_bounds(width, height)
                 crop = full[y0:y1, x0:x1]
@@ -580,22 +571,6 @@ class Overlay:
         self.surface.draw_oval(x - inner, y - inner, x + inner, y + inner, outline="#ef76ff", width=2)
         self.surface.draw_oval(x - 2, y - 2, x + 2, y + 2, fill="#fff4ff")
 
-    def _draw_dungeon_aspect(self, x, y, size, label, highlighted):
-        pad_x = max(4, round(size * .35))
-        pad_y = max(2, round(size * .18))
-        text_w, _ = self.surface.measure_text(label, size)
-        box_w = text_w + 2 * pad_x
-        box_h = size + 2 * pad_y + 3
-        top_y = y + max(8, round(size * .9))
-        left_x = x - box_w / 2
-        if highlighted:
-            fill, outline, width, fg = "#172613", "#76e86b", 2, "#a3ff94"
-        else:
-            fill, outline, width, fg = "#141110", "#4b4238", 1, "#d8cfc4"
-        self.surface.draw_rect(left_x, top_y, left_x + box_w, top_y + box_h, fill=fill, outline=outline, width=width)
-        self.surface.draw_text(x + 1, top_y + pad_y + 2, label, "#0d0a09", size, anchor="n")
-        self.surface.draw_text(x, top_y + pad_y + 1, label, fg, size, anchor="n")
-
     def _draw_conflict_banner(self, x, y, size, text):
         pad_x = max(6, round(size * .5))
         pad_y = max(3, round(size * .25))
@@ -709,17 +684,7 @@ class Overlay:
             col_x = col_offsets[col]
             cy = y + pad_y + row * (row_h + row_gap) + row_h * 0.5
             cx = col_x + icon_r
-            if kind in {"dungeon", "dungeon_build"}:
-                bw, bh = icon_r * 2.1, icon_r * 1.35
-                if kind == "dungeon_build":
-                    fill, outline, bar = "#172613", "#76e86b", "#a3ff94"
-                else:
-                    fill, outline, bar = "#141110", "#4b4238", "#d8cfc4"
-                self.surface.draw_rect(cx - bw * .5, cy - bh * .5, cx + bw * .5, cy + bh * .5,
-                                       fill=fill, outline=outline, width=1.5)
-                self.surface.draw_rect(cx - bw * .3, cy - bh * .14, cx + bw * .3, cy + bh * .14, fill=bar)
-            else:
-                self._draw_map_marker(cx, cy, icon_r, kind)
+            self._draw_map_marker(cx, cy, icon_r, kind)
             tx = col_x + icon_col_w
             self.surface.draw_text(tx + 1, cy + 1, label, "#0f0b0a", size, anchor="w")
             self.surface.draw_text(tx, cy, label, "#efe7dc", size, anchor="w")
@@ -912,9 +877,6 @@ class Overlay:
                 if isinstance(rank[0], tuple):
                     if rank[0][0] == "map":
                         self._draw_map_marker(x, y, radius, rank[0][1])
-                        continue
-                    if rank[0][0] == "dungeon":
-                        self._draw_dungeon_aspect(x, y, radius, rank[0][1], rank[0][2])
                         continue
                     if rank[0][0] == "conflict":
                         self._draw_conflict_banner(x, y, radius, rank[0][1])
@@ -1193,8 +1155,6 @@ def main():
 
     active_build = None
     active_build_aspects = None
-    unlocked_path = CACHE / "unlocked-aspects.json"
-    initial_unlocked = load_unlocked_aspects(unlocked_path)
 
     def select_build(build):
         nonlocal active_build
@@ -1215,9 +1175,6 @@ def main():
         prefs["world_events_enabled"] = bool(world_events_checked.get())
         prefs["cellars_enabled"] = bool(cellars_checked.get())
         prefs["seasonal_layer_enabled"] = bool(seasonal_checked.get())
-        prefs["dungeon_aspects_enabled"] = bool(dungeon_aspects_checked.get())
-        prefs["only_build_aspects"] = bool(only_build_aspects_checked.get())
-        prefs["hide_unlocked_aspects"] = bool(hide_unlocked_checked.get())
         prefs["hud_enabled"] = bool(hud_checked.get())
         prefs["timers_enabled"] = bool(timers_checked.get())
         prefs["timer_helltide"] = bool(timer_helltide.get())
@@ -1326,9 +1283,6 @@ def main():
     world_events_checked = tk.BooleanVar(value=bool(prefs.get("world_events_enabled", False)))
     cellars_checked = tk.BooleanVar(value=bool(prefs.get("cellars_enabled", False)))
     seasonal_checked = tk.BooleanVar(value=bool(prefs.get("seasonal_layer_enabled", False)))
-    dungeon_aspects_checked = tk.BooleanVar(value=bool(prefs.get("dungeon_aspects_enabled", True)))
-    only_build_aspects_checked = tk.BooleanVar(value=bool(prefs.get("only_build_aspects", False)))
-    hide_unlocked_checked = tk.BooleanVar(value=bool(prefs.get("hide_unlocked_aspects", True)))
 
     def sync_map_enabled():
         if any((
@@ -1340,7 +1294,6 @@ def main():
             world_events_checked.get(),
             cellars_checked.get(),
             seasonal_checked.get(),
-            dungeon_aspects_checked.get(),
         )):
             map_enabled.set()
         else:
@@ -1490,7 +1443,7 @@ def main():
 
     build_panel = create_build_panel(
         content, language, select_build, CACHE / "build-history.json",
-        unlocked_path=unlocked_path, on_build_aspects=select_build_aspects,
+        on_build_aspects=select_build_aspects,
     )
 
     def toggle_build_panel():
@@ -1557,10 +1510,7 @@ def main():
         (world_events_checked, "world_events", toggle_map_layer, "world_event"),
         (cellars_checked, "cellars", toggle_map_layer, "cellar"),
         (seasonal_checked, "seasonal_layer", toggle_map_layer, "seasonal"),
-        (dungeon_aspects_checked, "dungeon_aspects", toggle_map_layer, "dungeon_aspects"),
         (active_zone_checked, "active_zone_only", persist_settings, None),
-        (only_build_aspects_checked, "only_build_aspects", persist_settings, None),
-        (hide_unlocked_checked, "hide_unlocked_aspects", persist_settings, None),
     )
     layer_widgets = []
     for idx, (var, text_key, cmd, icon_key) in enumerate(layer_specs):
@@ -1975,10 +1925,6 @@ def main():
                 "seasonal": seasonal_checked.get(),
             }
             zone_filter = timer_store.active_helltide_zone() if active_zone_checked.get() else None
-            build_keys = build_info["keys"] if build_info else set()
-            build_nids = build_info["nids"] if build_info else set()
-            build_names = build_info["names"] if build_info else set()
-            unlocked_set = build_info["unlocked"] if build_info else initial_unlocked
             map_visible_count = 0
             for mark in markers:
                 if len(mark) == 4 and isinstance(mark[3], tuple):
@@ -1991,31 +1937,6 @@ def main():
                         if enabled_map_kinds.get(kind) and in_zone:
                             filtered.append((mark[0], mark[1], mark[2], ("map", kind)))
                             map_visible_count += 1
-                    elif tag == "dungeon_raw":
-                        if not map_labels_enabled.is_set() or not dungeon_aspects_checked.get():
-                            continue
-                        _, world_zoom, meta = mark[3]
-                        aspect_key, nid, zh_name, en_name, _dungeon = meta
-                        aspect_key = str(aspect_key or "")
-                        zh_name = str(zh_name or "")
-                        en_name = str(en_name or "")
-                        if hide_unlocked_checked.get() and aspect_key in unlocked_set:
-                            continue
-                        highlighted = bool(
-                            build_info and (
-                                aspect_key.lower() in build_keys
-                                or (nid and nid in build_nids)
-                                or zh_name.lower() in build_names
-                                or en_name.lower() in build_names
-                            )
-                        )
-                        if only_build_aspects_checked.get() and not highlighted:
-                            continue
-                        min_zoom = DUNGEON_BUILD_MIN_ZOOM if highlighted else DUNGEON_MIN_ZOOM
-                        if world_zoom < min_zoom:
-                            continue
-                        label = en_name if english else zh_name
-                        filtered.append((mark[0], mark[1], mark[2], ("dungeon", label, highlighted)))
                     elif tag == "timers":
                         if timers_enabled.is_set():
                             entries = timer_store.snapshot(
@@ -2052,11 +1973,6 @@ def main():
                 ):
                     if enabled_map_kinds.get(kind):
                         legend_items.append((kind, strings[label_key]))
-                if dungeon_aspects_checked.get():
-                    if build_info:
-                        legend_items.append(("dungeon_build", strings["build_aspects"]))
-                    if not only_build_aspects_checked.get():
-                        legend_items.append(("dungeon", strings["dungeon_aspects"]))
                 if legend_items:
                     scale = bounds[3] / 720
                     legend_size = overlay_px(bounds[3], 9.5, floor=9)
