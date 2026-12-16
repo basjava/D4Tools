@@ -20,7 +20,7 @@ DEFAULT_RTDB_MIRRORS = (
 DIABLO4_LIFE_URL = "https://diablo4.life/api/trackers/list"
 TIMERS_CACHE = CACHE / "event-timers.json"
 
-HELLTIDE_ACTIVE_SECONDS = 55 * 60
+HELLTIDE_ACTIVE_SECONDS = 60 * 60
 HELLTIDE_PERIOD_SECONDS = 60 * 60
 EXPANSION_HELLTIDE_OFFSET_SECONDS = 30 * 60
 WORLD_BOSS_ACTIVE_SECONDS = 15 * 60
@@ -65,7 +65,7 @@ def parse_iso_timestamp(value):
 
 
 def helltide_cycle_bounds(now, offset_seconds=0):
-    """Compute a deterministic hourly Helltide window (55m active, 5m break)."""
+    """Compute a deterministic hourly Helltide window (always up for one full hour since 3.3.0)."""
     shifted = now - offset_seconds
     cycle_start = (shifted - (shifted % HELLTIDE_PERIOD_SECONDS)) + offset_seconds
     active_end = cycle_start + HELLTIDE_ACTIVE_SECONDS

@@ -35,7 +35,7 @@ D4Tools 是一款面向《暗黑破坏神 IV》（Diablo IV）PC 端的**纯免�
 | --- | --- | --- |
 | Win32 无闪烁浮窗与截屏 | `ScreenCapture` 前台客户区捕获、`LayeredCanvas` GDI+ 分层鼠标穿透绘制 | [win_overlay.py](../src/win_overlay.py), [overlay.py](../src/overlay.py) |
 | 地图地形追踪引擎 | 世界大地图特征匹配与光流跟踪、右上角小地图多尺度地形定位、左上角紧凑双列图例 | [tracker.py](../src/tracker.py), [minimap.py](../src/minimap.py) |
-| 地狱狂潮与世界事件点位 | 狂潮蠕虫、神秘宝箱、狂潮事件、祭坛、世界事件、地窖 | [helltides_data.py](../src/helltides_data.py), [world_data.py](../src/world_data.py) |
+| 地狱狂潮与世界事件点位 | 狂潮蠕虫、神秘/钢铁宝箱、狂潮事件、祭坛、世界事件、地窖 | [helltides_data.py](../src/helltides_data.py), [world_data.py](../src/world_data.py) |
 | 双周期世界事件倒计时 | 小地图下方贴边展示旧大陆整点狂潮与资料片半点狂潮（纳汉图/斯科沃斯）、世界首领、军团倒计时 | [event_timers.py](../src/event_timers.py) |
 | 构筑导入、技能树与巅峰对照 | D2Core / Maxroll / D4Builds 直接导入；Mobalytics / InfinityBuilds 通过本机 WebView2 弹窗读取页面构筑数据（含技能树与巅峰节点）。技能树/巅峰盘全屏与侧边栏自动对齐高亮、解锁顺序与旋转次数悬浮面板、威能重复告警 | [builds.py](../src/builds.py), [d2core.py](../src/d2core.py), [planner_import.py](../src/planner_import.py), [webview_host.py](../src/webview_host.py), [build_window.py](../src/build_window.py), [skill_highlight.py](../src/skill_highlight.py), [paragon_highlight.py](../src/paragon_highlight.py) |
 | HUD 实时读数 | 底部血球与资源球百分比直读（如 `85%`），菜单打开时自动隐藏 | [hud_readout.py](../src/hud_readout.py) |
@@ -107,7 +107,7 @@ D4Tools 是一款面向《暗黑破坏神 IV》（Diablo IV）PC 端的**纯免�
   3. 视觉状态区分：进行中或即将开启（如 `< 5 分钟`）采用醒目高亮色（橙/金），常规倒计时采用低干扰半透明浅米色，与暗黑4原生 UI 风格融合。
   4. 控制窗支持单独开关三类事件显示、调整字体大小与纵向偏移微调。
 - **技术实现方案**：
-  - 数据源：复用/扩展 `helltides_data.py` 接入 `Helltides.com` API（或 Diablo4.life / 固定整点周期算法作为离线兜底，如现代赛季狂潮为每小时整点开启 55 分钟、休整 5 分钟），后台线程定期异步刷新并缓存，不阻塞主渲染帧。
+  - 数据源：复用/扩展 `helltides_data.py` 接入 `Helltides.com` API（或 Diablo4.life / 固定整点周期算法作为离线兜底，3.3.0 起基础区域每小时整点开启并持续 1 小时、资料片区域错开 30 分钟），后台线程定期异步刷新并缓存，不阻塞主渲染帧。
   - 坐标锚定：基于 `minimap.py` 的 `minimap_bounds(width, height)` 计算小地图左下角坐标，避开游戏自带的坐标/世界层级角标，并通过 `hud_readout.py` 的菜单状态检测在打开技能树/巅峰盘/大地图时自动隐藏。
 - **验收标准**：
   - [x] 游戏在前台且处于野外/主城界面时，小地图外侧下沿紧贴显示狂潮（含本体 `:00` 与资料片 `:30` 双轮倒计时）、世界首领、军团倒计时，不遮挡小地图与折磨度。
@@ -122,7 +122,7 @@ D4Tools 是一款面向《暗黑破坏神 IV》（Diablo IV）PC 端的**纯免�
 - **参考来源**：`Helltides/Helltides.cs`、`MysteriousChestsFeature.cs`、`HelltideEventsFeature.cs`、`HelltideCinderCachesFeature.cs`
 - **优先级**：P0（Phase 1）
 - **实现文件**：[helltides_data.py](../src/helltides_data.py)、[tracker.py](../src/tracker.py)、[minimap.py](../src/minimap.py)、[overlay.py](../src/overlay.py)、[settings.py](../src/settings.py)、[translations.py](../src/translations.py)
-- **用户价值**：从单一的“蠕虫点位”升级为完整的“地狱狂潮刷余烬/开箱导航”，在大地图与小地图同时标出高价值神秘宝箱、狂潮区域事件点（活体钢铁宝箱已于 2.0 移除）及已知余烬/恶魔玫瑰刷新簇。
+- **用户价值**：从单一的“蠕虫点位”升级为完整的“地狱狂潮刷余烬/开箱导航”，在大地图与小地图同时标出高价值神秘宝箱、活体钢铁（Living Steel）宝箱、狂潮区域事件点及已知余烬/恶魔玫瑰刷新簇。
 - **功能规格**：
   1. **图层分类与图例区分**（可在控制窗分别勾选开关）：
      - 地狱狂潮蠕虫（紫色圆环，已有）。

@@ -18,7 +18,7 @@ A completely free, open-source, zero-injection Windows visual overlay for Diablo
 
 All modules are organized in a numbered two-column control window (`1–11`) with shape/color map legend icons:
 
-- **1. Map & Helltide Overlay**: Follows world map panning/zooming and the top-right minimap with independent toggles for **Hellwyrms, Mystery chests, Helltide events, Blood Maiden altars, World events, and Cellars**, plus an **Active zone only** filter and a compact top-left world map legend.
+- **1. Map & Helltide Overlay**: Follows world map panning/zooming and the top-right minimap with independent toggles for **Hellwyrms, Mystery chests, Steel chests, Helltide events, Blood Maiden altars, World events, and Cellars**, plus an **Active zone only** filter and a compact top-left world map legend.
 - **2. Multi-Platform Build Tracker (D2Core / Maxroll / D4Builds / Mobalytics / InfinityBuilds)**:
   - Direct URL import supporting **D2Core**, **Maxroll** (including `#N` variant selection and Season 16 formats), and **D4Builds** (including `?var=N` variants and automatic Chinese/English localization);
   - **Mobalytics** and **InfinityBuilds** open a local Edge WebView2 window (the runtime that ships with Windows 11). After you pass Cloudflare once and the build page is visible, choose **Read build**. The window reads the planner payload, including the canvas skill tree and paragon nodes. Public InfinityBuilds skill and paragon coordinates are cached under `%LOCALAPPDATA%\D4HelltideOverlay\infinity-catalog`.
