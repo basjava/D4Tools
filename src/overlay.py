@@ -20,7 +20,8 @@ import cv2
 import numpy as np
 
 from aspects_data import load_unlocked_aspects
-from bag_grid import BagGridTracker
+from bag_grid import BagGridTracker, RuneIconScanner
+from icon_catalog import ensure_rune_templates, load_watched_runes
 from build_window import create_build_panel
 from event_timers import EventTimerStore
 from helltides_data import CACHE, load_maps, read_image
@@ -165,6 +166,18 @@ def work(
     tracking_maps = False
     tooltip_inspector = TooltipInspector()
     bag_grid = BagGridTracker()
+    rune_icons = RuneIconScanner()
+    rune_icon_templates = {"ready": None}
+    watched_runes = {"keys": frozenset(), "at": float("-inf")}
+
+    def load_rune_icons():
+        try:
+            rune_icon_templates["ready"] = ensure_rune_templates()
+        except Exception:
+            logging.exception("Rune icon templates unavailable")
+            rune_icon_templates["ready"] = []
+
+    threading.Thread(target=load_rune_icons, name="d4tools-rune-icons", daemon=True).start()
     vendor_session = VendorSession()
     last_loot_scan = 0.0
     cached_loot = []
@@ -192,6 +205,7 @@ def work(
                 paragon_tracking.reset()
                 tooltip_inspector.reset()
                 bag_grid.reset()
+                rune_icons.reset()
                 vendor_session.reset()
                 cached_loot = []
                 last_sidebar_tab = None
@@ -337,6 +351,16 @@ def work(
                 if bag_on:
                     bag_gray = gray if gray is not None else gray_frame()
                     extra_marks.extend(bag_grid.markers(bag_gray, tooltip_box=active_box))
+                    if rune_icon_templates["ready"] is not None:
+                        rune_icons.set_templates(rune_icon_templates["ready"])
+                        rune_icon_templates["ready"] = None
+                    if sidebar_open and rune_icons.ready:
+                        if started - watched_runes["at"] >= 2.0:
+                            watched_runes["keys"] = load_watched_runes()
+                            watched_runes["at"] = started
+                        extra_marks.extend(rune_icons.markers(
+                            bag_gray, watched=watched_runes["keys"], english=english, tooltip_box=active_box,
+                        ))
                 if vendor_on:
                     vendor_mark = vendor_session.marker(width, height, english=english)
                     if vendor_mark is not None:
@@ -936,6 +960,18 @@ class Overlay:
                         pill_h = radius + 4
                         self.surface.draw_rect(x, y, x + pill_w, y + pill_h, fill="#DC141010", outline=color, width=1)
                         self.surface.draw_text(x + 3, y + 1, short, color, radius, anchor="nw")
+                        continue
+                    if rank[0][0] == "icon_label":
+                        _, color, text = rank[0]
+                        tw, _ = self.surface.measure_text(text, radius)
+                        pill_w = tw + 6
+                        pill_h = radius + 4
+                        self.surface.draw_rect(x, y, x + pill_w, y + pill_h, fill="#DC141010", outline=color, width=1)
+                        self.surface.draw_text(x + 3, y + 1, text, color, radius, anchor="nw")
+                        continue
+                    if rank[0][0] == "icon_watch":
+                        _, bw, bh = rank[0]
+                        self.surface.draw_rect(x, y, x + bw, y + bh, outline="#ffd54a", width=3)
                         continue
                     if rank[0][0] == "loot":
                         _, bw, bh, color, _kind = rank[0]
@@ -1990,7 +2026,10 @@ def main():
                             )
                             if entries:
                                 filtered.append((mark[0], mark[1], mark[2], ("timers", mark[3][1], entries)))
-                    elif tag in {"tooltip_badge", "vendor_hits", "bag_grey", "bag_badge", "loot", "sidebar_build"}:
+                    elif tag in {
+                        "tooltip_badge", "vendor_hits", "bag_grey", "bag_badge", "icon_label", "icon_watch",
+                        "loot", "sidebar_build",
+                    }:
                         filtered.append(mark)
                     elif hud_enabled.is_set():
                         filtered.append(mark)
