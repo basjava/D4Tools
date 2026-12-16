@@ -33,7 +33,7 @@ from hotkeys import (
     normalize_hotkey,
     resolve_hotkey_conflicts,
 )
-from hud_readout import character_sidebar_tab, read_hud, right_sidebar_open
+from hud_readout import HudSmoother, character_sidebar_tab, read_hud, right_sidebar_open
 from minimap import MinimapTracker, minimap_bounds, terrain_patch
 from skill_highlight import SkillTracking, skill_tab_active, target_markers
 from paragon_highlight import ParagonTracking, paragon_tab_active
@@ -156,6 +156,7 @@ def work(
     paragon_layout = None
     tracking_maps = False
     tooltip_box = TooltipBoxTracker()
+    hud_smoother = HudSmoother()
     rune_icons = RuneIconScanner()
     rune_icon_templates = {"ready": None}
     watched_runes = {"keys": frozenset(), "at": float("-inf")}
@@ -191,6 +192,7 @@ def work(
                 last_skill_tab = float("-inf")
                 paragon_tracking.reset()
                 tooltip_box.reset()
+                hud_smoother.reset()
                 rune_icons.reset()
                 last_sidebar_tab = None
                 sidebar_tab_streak = 0
@@ -341,7 +343,7 @@ def work(
             if not enabled:
                 sidebar_open = right_sidebar_open(pixels)
                 need_hud = (hud_enabled.is_set() or timers_enabled.is_set()) and not sidebar_open
-                hud_marks = read_hud(pixels, sidebar_open=False) if need_hud else []
+                hud_marks = hud_smoother.update(read_hud(pixels, sidebar_open=False), started) if need_hud else []
                 markers = list(hud_marks) if hud_enabled.is_set() and not sidebar_open else []
                 if timers_enabled.is_set() and not sidebar_open and hud_marks:
                     markers.append(timer_marker(width, height))
@@ -391,7 +393,7 @@ def work(
             if not world_visible:
                 sidebar_open = right_sidebar_open(pixels)
                 need_hud = (hud_enabled.is_set() or timers_enabled.is_set()) and not sidebar_open
-                hud_marks = read_hud(pixels, sidebar_open=False) if need_hud else []
+                hud_marks = hud_smoother.update(read_hud(pixels, sidebar_open=False), started) if need_hud else []
                 if hud_enabled.is_set() and not sidebar_open:
                     markers.extend(hud_marks)
                 if timers_enabled.is_set() and not sidebar_open and (hud_marks or match):
