@@ -59,6 +59,10 @@ def parse_bundle(script):
                     [c for c in chests if c.get("type") == "mystery"],
                     width, height, region["id"], "mystery chest",
                 ),
+                "chest_steel": _extract_coords(
+                    [c for c in chests if c.get("type") == "living_steel"],
+                    width, height, region["id"], "living steel chest",
+                ),
                 "helltide_event": _extract_coords(region.get("events"), width, height, region["id"], "event"),
                 "ritual": _extract_coords(region.get("accursedRituals"), width, height, region["id"], "ritual"),
             }

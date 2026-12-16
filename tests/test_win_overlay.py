@@ -36,6 +36,7 @@ class WinOverlayTests(unittest.TestCase):
                 (80, 80, 10),
                 (120, 80, 10, ("map", "worm")),
                 (160, 80, 10, ("map", "chest_mystery")),
+                (200, 80, 10, ("map", "chest_steel")),
                 (240, 80, 10, ("map", "helltide_event")),
                 (280, 80, 10, ("map", "ritual")),
                 (320, 80, 10, ("map", "world_event")),
@@ -53,6 +54,7 @@ class WinOverlayTests(unittest.TestCase):
                 (14, 94, 11, ("legend", (
                     ("worm", "地狱狂潮蠕虫"),
                     ("chest_mystery", "神秘宝箱"),
+                    ("chest_steel", "钢铁宝箱"),
                     ("helltide_event", "狂潮事件"),
                     ("ritual", "血之少女祭坛"),
                     ("world_event", "世界事件"),

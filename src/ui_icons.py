@@ -155,6 +155,7 @@ def _draw_seasonal(img, s, k):
 ICON_SPECS = {
     "worm": lambda i, s, k: _draw_ring(i, s, k, "#220b26", "#ef76ff", "#fff4ff"),
     "chest_mystery": lambda i, s, k: _draw_diamond(i, s, k, "#332005", "#ffd24d", "#fff7cc"),
+    "chest_steel": lambda i, s, k: _draw_square(i, s, k, "#2b1203", "#ff8c38", "#ffe0c2"),
     "helltide_event": lambda i, s, k: _draw_triangle(i, s, k, "#072430", "#54d6ff"),
     "ritual": lambda i, s, k: _draw_diamond(i, s, k, "#2e060a", "#ff4d5a", "#ffd6d9"),
     "world_event": lambda i, s, k: _draw_ring(i, s, k, "#102330", "#7cb8ff"),
