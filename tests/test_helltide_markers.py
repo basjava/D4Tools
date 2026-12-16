@@ -32,7 +32,6 @@ class HelltideBundleTests(unittest.TestCase):
                 ],
                 "chests": [
                     {"id": "c1", "type": "mystery", "coords": {"lat": 250, "lng": 300}},
-                    {"id": "c2", "type": "living_steel", "coords": {"lat": 350, "lng": 400}},
                 ],
                 "events": [{"id": "e1", "coords": {"lat": 500, "lng": 600}}],
                 "accursedRituals": [{"id": "r1", "coords": {"lat": 700, "lng": 750}}],
@@ -44,7 +43,6 @@ class HelltideBundleTests(unittest.TestCase):
         markers = regions[0]["markers"]
         self.assertEqual(markers["worm"], [[200, 700]])
         self.assertEqual(markers["chest_mystery"], [[300, 550]])
-        self.assertEqual(markers["chest_steel"], [[400, 450]])
         self.assertEqual(markers["helltide_event"], [[600, 300]])
         self.assertEqual(markers["ritual"], [[750, 100]])
 

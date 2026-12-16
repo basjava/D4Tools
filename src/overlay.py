@@ -53,7 +53,7 @@ VERSION = "0.7.3"
 FRAME_INTERVAL = 1 / 60
 HELPERS_INTERVAL = 1 / 45
 WORLD_DETAIL_MIN_ZOOM = 0.38
-HELLTIDE_MARKER_KINDS = {"worm", "chest_mystery", "chest_steel", "helltide_event", "ritual"}
+HELLTIDE_MARKER_KINDS = {"worm", "chest_mystery", "helltide_event", "ritual"}
 
 USER32 = ct.WinDLL("user32", use_last_error=True)
 KERNEL32 = ct.WinDLL("kernel32", use_last_error=True)
@@ -521,12 +521,6 @@ class Overlay:
             self.surface.draw_polygon(pts, outline="#332005", width=4)
             self.surface.draw_polygon(pts, outline="#ffd24d", width=2)
             self.surface.draw_oval(x - 2, y - 2, x + 2, y + 2, fill="#fff7cc")
-            return
-        if kind == "chest_steel":
-            r = radius * .85
-            self.surface.draw_rect(x - r, y - r, x + r, y + r, outline="#2b1203", width=4)
-            self.surface.draw_rect(x - r, y - r, x + r, y + r, outline="#ff8c38", width=2)
-            self.surface.draw_oval(x - 2, y - 2, x + 2, y + 2, fill="#ffe0c2")
             return
         if kind == "helltide_event":
             r = radius * .95
@@ -1168,7 +1162,6 @@ def main():
         prefs["language"] = language.get()
         prefs["worms_enabled"] = bool(worms_checked.get())
         prefs["chest_mystery_enabled"] = bool(chest_mystery_checked.get())
-        prefs["chest_steel_enabled"] = bool(chest_steel_checked.get())
         prefs["helltide_events_enabled"] = bool(events_checked.get())
         prefs["rituals_enabled"] = bool(rituals_checked.get())
         prefs["active_zone_only"] = bool(active_zone_checked.get())
@@ -1276,7 +1269,6 @@ def main():
     map_enabled = threading.Event()
     worms_checked = tk.BooleanVar(value=bool(prefs.get("worms_enabled", True)))
     chest_mystery_checked = tk.BooleanVar(value=bool(prefs.get("chest_mystery_enabled", True)))
-    chest_steel_checked = tk.BooleanVar(value=bool(prefs.get("chest_steel_enabled", True)))
     events_checked = tk.BooleanVar(value=bool(prefs.get("helltide_events_enabled", True)))
     rituals_checked = tk.BooleanVar(value=bool(prefs.get("rituals_enabled", True)))
     active_zone_checked = tk.BooleanVar(value=bool(prefs.get("active_zone_only", False)))
@@ -1288,7 +1280,6 @@ def main():
         if any((
             worms_checked.get(),
             chest_mystery_checked.get(),
-            chest_steel_checked.get(),
             events_checked.get(),
             rituals_checked.get(),
             world_events_checked.get(),
@@ -1504,7 +1495,6 @@ def main():
 
     layer_specs = (
         (chest_mystery_checked, "chest_mystery", toggle_map_layer, "chest_mystery"),
-        (chest_steel_checked, "chest_steel", toggle_map_layer, "chest_steel"),
         (events_checked, "helltide_events", toggle_map_layer, "helltide_event"),
         (rituals_checked, "rituals", toggle_map_layer, "ritual"),
         (world_events_checked, "world_events", toggle_map_layer, "world_event"),
@@ -1917,7 +1907,6 @@ def main():
             enabled_map_kinds = {
                 "worm": worms_checked.get(),
                 "chest_mystery": chest_mystery_checked.get(),
-                "chest_steel": chest_steel_checked.get(),
                 "helltide_event": events_checked.get(),
                 "ritual": rituals_checked.get(),
                 "world_event": world_events_checked.get(),
@@ -1964,7 +1953,6 @@ def main():
                 for kind, label_key in (
                     ("worm", "worms"),
                     ("chest_mystery", "chest_mystery"),
-                    ("chest_steel", "chest_steel"),
                     ("helltide_event", "helltide_events"),
                     ("ritual", "rituals"),
                     ("world_event", "world_events"),

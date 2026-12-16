@@ -7,7 +7,6 @@ from pathlib import Path
 DEFAULTS = {
     "worms_enabled": True,
     "chest_mystery_enabled": True,
-    "chest_steel_enabled": True,
     "helltide_events_enabled": True,
     "rituals_enabled": True,
     "active_zone_only": False,
