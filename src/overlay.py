@@ -375,7 +375,7 @@ def work(
                 for x, y, kind, region, lock_scale in points:
                     if not (radius < x * sx < width - radius and height * .13 < y * sy < height * .94):
                         continue
-                    if kind in {"world_event", "cellar", "seasonal"}:
+                    if kind in {"world_event", "cellar"}:
                         world_zoom = lock_scale * sx * (REGION_SCALE.get(region, 14.4) / 14.4)
                         if world_zoom < WORLD_DETAIL_MIN_ZOOM:
                             continue
@@ -497,21 +497,6 @@ class Overlay:
             r = radius * .78
             self.surface.draw_rect(x - r, y - r, x + r, y + r, outline="#0b261d", width=4)
             self.surface.draw_rect(x - r, y - r, x + r, y + r, outline="#5ce0a8", width=2)
-            return
-        if kind == "seasonal":
-            r = radius * .95
-            pts = (
-                x, y - radius,
-                x + r * .7, y - r * .35,
-                x + r, y + r * .2,
-                x + r * .45, y + radius,
-                x - r * .45, y + radius,
-                x - r, y + r * .2,
-                x - r * .7, y - r * .35,
-            )
-            self.surface.draw_polygon(pts, outline="#2a1a08", width=4)
-            self.surface.draw_polygon(pts, outline="#f0c35a", width=2)
-            self.surface.draw_oval(x - 2, y - 2, x + 2, y + 2, fill="#ffe9b0")
             return
         inner = radius - 1
         self.surface.draw_oval(x - radius, y - radius, x + radius, y + radius, outline="#220b26", width=4)
@@ -991,16 +976,16 @@ def main():
     # Two feature columns + icons + section chrome + scrollbar must fit on 1K–4K DPI.
     GRID_PADX = round(6 * dpi_scale)
     GRID_PADY = round(4 * dpi_scale)
-    GRID_MIN_COL = round(268 * dpi_scale)
+    GRID_MIN_COL = round(215 * dpi_scale)
     col_gap = round(20 * dpi_scale)
     SECTION_X = round(14 * dpi_scale) * 2 + round(8 * dpi_scale) * 2
     SCROLL_RESERVE = round(20 * dpi_scale)
     CONTROL_W = max(
-        round(600 * dpi_scale),
+        round(440 * dpi_scale),
         2 * GRID_MIN_COL + col_gap + 4 * GRID_PADX + SECTION_X + SCROLL_RESERVE,
     )
     CONTROL_H = round(660 * dpi_scale)
-    MIN_W = max(round(520 * dpi_scale), CONTROL_W - round(40 * dpi_scale))
+    MIN_W = max(round(420 * dpi_scale), CONTROL_W - round(40 * dpi_scale))
     MIN_H = round(420 * dpi_scale)
     content = ttk.Frame(root)
     content.pack(fill="both", expand=True)
@@ -1073,7 +1058,6 @@ def main():
         prefs["active_zone_only"] = bool(active_zone_checked.get())
         prefs["world_events_enabled"] = bool(world_events_checked.get())
         prefs["cellars_enabled"] = bool(cellars_checked.get())
-        prefs["seasonal_layer_enabled"] = bool(seasonal_checked.get())
         prefs["hud_enabled"] = bool(hud_checked.get())
         prefs["timers_enabled"] = bool(timers_checked.get())
         prefs["timer_helltide"] = bool(timer_helltide.get())
@@ -1177,7 +1161,6 @@ def main():
     active_zone_checked = tk.BooleanVar(value=bool(prefs.get("active_zone_only", False)))
     world_events_checked = tk.BooleanVar(value=bool(prefs.get("world_events_enabled", False)))
     cellars_checked = tk.BooleanVar(value=bool(prefs.get("cellars_enabled", False)))
-    seasonal_checked = tk.BooleanVar(value=bool(prefs.get("seasonal_layer_enabled", False)))
 
     def sync_map_enabled():
         if any((
@@ -1188,7 +1171,6 @@ def main():
             rituals_checked.get(),
             world_events_checked.get(),
             cellars_checked.get(),
-            seasonal_checked.get(),
         )):
             map_enabled.set()
         else:
@@ -1202,13 +1184,13 @@ def main():
 
     def make_icon_checkbutton(parent, variable, command, icon_key=None):
         cell = ttk.Frame(parent)
-        cell.columnconfigure(0, weight=1)
+        cell.columnconfigure(1, weight=1)
         check = ttk.Checkbutton(cell, variable=variable, command=command)
         check.grid(row=0, column=0, sticky="w")
         icon = legend_icons.get(icon_key) if icon_key else None
         if icon is not None:
             badge = ttk.Label(cell, image=icon, cursor="hand2")
-            badge.grid(row=0, column=1, sticky="e", padx=(round(4 * dpi_scale), round(2 * dpi_scale)))
+            badge.grid(row=0, column=1, sticky="w", padx=(round(2 * dpi_scale), round(2 * dpi_scale)))
             badge.bind("<Button-1>", lambda _e, target=check: target.invoke())
         return cell, check
 
@@ -1353,7 +1335,6 @@ def main():
         (rituals_checked, "rituals", toggle_map_layer, "ritual"),
         (world_events_checked, "world_events", toggle_map_layer, "world_event"),
         (cellars_checked, "cellars", toggle_map_layer, "cellar"),
-        (seasonal_checked, "seasonal_layer", toggle_map_layer, "seasonal"),
         (active_zone_checked, "active_zone_only", persist_settings, None),
     )
     layer_widgets = []
@@ -1366,19 +1347,20 @@ def main():
         main_panel, hotkeys_expanded, on_change=after_section_toggle,
         padx=section_padx, body_padding=section_body_pad,
     )
-    hotkeys_frame.columnconfigure(0, weight=1, minsize=GRID_MIN_COL)
-    hotkeys_frame.columnconfigure(1, minsize=round(148 * dpi_scale))
-    hotkeys_frame.columnconfigure(2, minsize=round(72 * dpi_scale))
+    # Same column contract as features/layers so the chord buttons line up with the right column.
+    configure_two_column_grid(hotkeys_frame, "hotkey")
     hotkeys_toggle = ttk.Checkbutton(hotkeys_frame, variable=hotkeys_checked)
     hotkeys_toggle.grid(row=0, column=0, columnspan=3, sticky="w", padx=GRID_PADX, pady=(0, GRID_PADY))
     hotkey_rows = {}
     for offset, key in enumerate(("toggle_overlay", "toggle_map"), start=1):
         name_label = ttk.Label(hotkeys_frame)
         name_label.grid(row=offset, column=0, sticky="w", padx=GRID_PADX, pady=GRID_PADY)
-        chord_btn = ttk.Button(hotkeys_frame, width=HOTKEY_CHORD_WIDTH)
-        chord_btn.grid(row=offset, column=1, sticky="e", padx=(GRID_PADX, GRID_PADY), pady=GRID_PADY)
-        reset_btn = ttk.Button(hotkeys_frame, width=HOTKEY_RESET_WIDTH)
-        reset_btn.grid(row=offset, column=2, sticky="e", padx=(0, GRID_PADX), pady=GRID_PADY)
+        button_cell = ttk.Frame(hotkeys_frame)
+        button_cell.grid(row=offset, column=2, sticky="w", padx=GRID_PADX, pady=GRID_PADY)
+        chord_btn = ttk.Button(button_cell, width=HOTKEY_CHORD_WIDTH)
+        chord_btn.grid(row=0, column=0, sticky="w")
+        reset_btn = ttk.Button(button_cell, width=HOTKEY_RESET_WIDTH)
+        reset_btn.grid(row=0, column=1, sticky="w", padx=(GRID_PADX, 0))
         hotkey_rows[key] = (name_label, chord_btn, reset_btn)
     hotkeys_status = ttk.Label(hotkeys_frame)
     hotkeys_status.grid(
@@ -1757,7 +1739,6 @@ def main():
                 "ritual": rituals_checked.get(),
                 "world_event": world_events_checked.get(),
                 "cellar": cellars_checked.get(),
-                "seasonal": seasonal_checked.get(),
             }
             zone_filter = timer_store.active_helltide_zone() if active_zone_checked.get() else None
             map_visible_count = 0
@@ -1804,7 +1785,6 @@ def main():
                     ("ritual", "rituals"),
                     ("world_event", "world_events"),
                     ("cellar", "cellars"),
-                    ("seasonal", "seasonal_layer"),
                 ):
                     if enabled_map_kinds.get(kind):
                         legend_items.append((kind, strings[label_key]))

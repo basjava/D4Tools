@@ -10,7 +10,6 @@ from urllib.request import Request, urlopen
 import cv2
 import numpy as np
 
-from seasonal_data import markers_by_region
 from world_data import CELLARS, WORLD_EVENTS
 
 ORIGIN = "https://helltides.com"
@@ -129,10 +128,6 @@ def materialize(regions, download):
         for pt in CELLARS.get(region["id"], ()):
             coords.append(pt)
             kinds.append("cellar")
-        seasonal = markers_by_region().get(region["id"], ())
-        for x, y, kind in seasonal:
-            coords.append((x, y))
-            kinds.append(kind)
         array = np.asarray(coords, dtype=np.float32) if coords else np.empty((0, 2), dtype=np.float32)
         result.append((region["id"], image, array, tuple(kinds)))
     return result

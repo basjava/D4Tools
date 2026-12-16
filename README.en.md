@@ -29,7 +29,7 @@ All modules are organized in a numbered two-column control window (`1–9`) with
 - **4–7. World Event Timers (Helltide / Boss / Legion)**: Hugs the outer bottom edge of the minimap without covering the Torment badge, tracking **both the `:00` base-Sanctuary Helltide and `:30` Expansion Helltide (Nahantu / Skovos)** alongside World Boss and Legion timers.
 - **8. Bag Rune Icon Recognition**: Backpack (`3×11`) and stash (`5×10`) runes are labelled in-cell without hovering (Ritual/Invocation colors) and runes in `watched-runes.json` get a gold frame (icon templates come from InfinityBuilds and are cached locally).
 - **9. Sidebar Gear & Talisman**: Automatically detects the in-game Character sidebar's **Equipment** and **Talisman** tabs (with multi-anchor & minimap guards so it never flickers in open-world combat), placing 2-line **Aspect/Unique + Gem/Rune** labels next to each paper-doll slot and quality-colored Seal/Charm labels directly beneath each Talisman wheel socket (hiding only pills overlapped by hover tooltips).
-- **Seasonal markers / Global hotkeys / Update check**: Optional pluggable seasonal JSON map markers; customizable global hotkeys with automatic conflict repair; quiet startup update check against GitHub Releases, plus **Help → Check for updates**.
+- **Global hotkeys / Update check**: Customizable global hotkeys with automatic conflict repair; quiet startup update check against GitHub Releases, plus **Help → Check for updates**.
 - **4K High-DPI & Flicker-Free Click-Through Canvas**: Dynamically scales the two-column control grid, modals, and 2160p overlay font caps for 4K monitors, rendered via Win32 `UpdateLayeredWindow` + GDI+ so cursor clicks and scrolling pass straight through to the game without cursor flicker.
 
 ## Development Progress ([PRD](docs/PRD.md))
@@ -38,8 +38,7 @@ All modules are organized in a numbered two-column control window (`1–9`) with
 - **Phase 1 — Maps & Event Timers** (`F-01`–`F-03`): ✅ Done (dual `:00`/`:30` Helltides, chests, events, rituals, cellars, compact world legend)
 - **Phase 2 — Build, Paragon & Aspect Loop** (`F-05`, `F-07`): ✅ Done (D2Core/Maxroll/D4Builds imports, Mobalytics/InfinityBuilds WebView2 import, sidebar gear & talisman annotations, fast Paragon matching, unlock/rotation/glyph plan, duplicate aspect conflict warnings)
 - **Phase 3 — Bag Intelligence** (`F-09`): ✅ Done (backpack/stash rune icon recognition; `F-06` hover scoring and `F-08` ground loot highlight were removed as low value, `F-10` reference window simplified out of the main UI)
-- **Phase 4 — Seasonal Layers & Polish** (`F-12`; the `F-11` vendor list was removed together with hover scoring): ⏳ In progress (stable release **v0.7.3**)
-  - ✅ `F-12` pluggable seasonal JSON map packs
+- **Phase 4 — Polish** (the `F-11` vendor list was removed together with hover scoring, and the `F-12` seasonal marker layer was removed): ⏳ In progress (stable release **v0.7.3**)
   - ✅ Global hotkeys (customizable; conflict auto-repair; registration failures take priority in status)
   - ✅ GitHub Actions: EXE build on every branch push; `v*` tags publish Releases
   - ✅ Quiet startup update check + **Help → Check for updates** (non-blocking)

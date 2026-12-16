@@ -13,7 +13,6 @@ DEFAULTS = {
     "active_zone_only": False,
     "world_events_enabled": False,
     "cellars_enabled": False,
-    "seasonal_layer_enabled": False,
     "build_hud_enabled": False,
     "hud_enabled": True,
     "timers_enabled": True,
