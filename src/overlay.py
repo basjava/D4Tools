@@ -19,7 +19,7 @@ import webbrowser
 import cv2
 import numpy as np
 
-from bag_grid import BagGridTracker, RuneIconScanner
+from bag_grid import RuneIconScanner
 from icon_catalog import ensure_rune_templates, load_watched_runes
 from build_window import create_build_panel
 from event_timers import EventTimerStore
@@ -34,18 +34,16 @@ from hotkeys import (
     resolve_hotkey_conflicts,
 )
 from hud_readout import character_sidebar_tab, read_hud, right_sidebar_open
-from loot_detector import detect_ground_loot
 from minimap import MinimapTracker, minimap_bounds, terrain_patch
 from skill_highlight import SkillTracking, skill_tab_active, target_markers
 from paragon_highlight import ParagonTracking, paragon_tab_active
 from settings import load_settings, save_settings
-from tooltip_inspector import TooltipInspector
+from tooltip_box import TooltipBoxTracker
 from tracker import MapTracker
 from translations import COPYRIGHT, REPOSITORY, TEXT
 from res_scale import overlay_px, ui_dpi_scale
 from ui_icons import build_legend_icons
 from updates import check_latest_release
-from vendor_inspector import VendorSession, vendor_panel_open
 from win_overlay import LayeredCanvas, ScreenCapture
 from world_data import REGION_SCALE
 
@@ -139,12 +137,8 @@ def work(
     timers_enabled,
     selected_build_aspects=lambda: None,
     english_enabled=lambda: False,
-    hover_inspect_enabled=None,
     bag_grid_enabled=None,
-    loot_alert_enabled=None,
     sidebar_build_enabled=None,
-    vendor_inspect_enabled=None,
-    force_scan_request=None,
 ):
     publish(None, None, [], "loading")
     maps = load_maps()
@@ -161,8 +155,7 @@ def work(
     last_skill_tab = float("-inf")
     paragon_layout = None
     tracking_maps = False
-    tooltip_inspector = TooltipInspector()
-    bag_grid = BagGridTracker()
+    tooltip_box = TooltipBoxTracker()
     rune_icons = RuneIconScanner()
     rune_icon_templates = {"ready": None}
     watched_runes = {"keys": frozenset(), "at": float("-inf")}
@@ -175,16 +168,13 @@ def work(
             rune_icon_templates["ready"] = []
 
     threading.Thread(target=load_rune_icons, name="d4tools-rune-icons", daemon=True).start()
-    vendor_session = VendorSession()
-    last_loot_scan = 0.0
-    cached_loot = []
     last_sidebar_tab = None
     sidebar_tab_streak = 0
     gray_slots = [None, None]
     gray_active = 0
     with (closing(skill_tracking), closing(MinimapTracker(maps)) as minimap,
           closing(ParagonTracking()) as paragon_tracking,
-          closing(tooltip_inspector), closing(tracker), ScreenCapture() as capture):
+          closing(tracker), ScreenCapture() as capture):
         while not stopping.is_set():
             started = time.monotonic()
             window = foreground()
@@ -200,23 +190,13 @@ def work(
                 skill_tracking.reset()
                 last_skill_tab = float("-inf")
                 paragon_tracking.reset()
-                tooltip_inspector.reset()
-                bag_grid.reset()
+                tooltip_box.reset()
                 rune_icons.reset()
-                vendor_session.reset()
-                cached_loot = []
                 last_sidebar_tab = None
                 sidebar_tab_streak = 0
                 previous_bounds = bounds
-            if force_scan_request is not None and force_scan_request.is_set():
-                force_scan_request.clear()
-                tooltip_inspector.force_rescan()
-                last_loot_scan = 0.0
             enabled = map_enabled.is_set()
-            inspect_on = bool(hover_inspect_enabled and hover_inspect_enabled.is_set())
             bag_on = bool(bag_grid_enabled and bag_grid_enabled.is_set())
-            loot_on = bool(loot_alert_enabled and loot_alert_enabled.is_set())
-            vendor_on = bool(vendor_inspect_enabled and vendor_inspect_enabled.is_set())
             sidebar_build_on = bool(sidebar_build_enabled is None or sidebar_build_enabled.is_set())
             if enabled != tracking_maps:
                 tracker.reset()
@@ -227,8 +207,7 @@ def work(
             build_info_now = selected_build_aspects()
             if (
                 not enabled and not build and not build_info_now and not hud_enabled.is_set()
-                and not timers_enabled.is_set() and not inspect_on and not bag_on and not loot_on
-                and not vendor_on
+                and not timers_enabled.is_set() and not bag_on
             ):
                 publish(None, None, [], "worms_disabled", count)
                 stopping.wait(.15)
@@ -320,34 +299,12 @@ def work(
                 extra_marks = []
                 active_box = None
                 english = english_enabled()
-                vendor_open = False
-                if vendor_on:
-                    vendor_open = vendor_session.observe(vendor_panel_open(pixels))
-                elif vendor_session.open:
-                    vendor_session.reset()
-                if inspect_on or bag_on or vendor_on:
-                    cursor_xy = cursor_client_pos(left, top, width, height)
-                    res = tooltip_inspector.update(
-                        pixels, cursor_xy, started, build_info_now, None, english,
+                if sidebar_open:
+                    active_box = tooltip_box.update(
+                        pixels, cursor_client_pos(left, top, width, height), started,
                     )
-                    if res is not None:
-                        active_box, evaluation, eval_cursor = res
-                        if bag_on:
-                            bag_grid.record(gray if gray is not None else gray_frame(), eval_cursor, evaluation)
-                        if vendor_on and vendor_open and evaluation:
-                            vendor_session.record(evaluation, title=(evaluation.get("badge") or ""), english=english)
-                        if (inspect_on or vendor_on) and evaluation:
-                            scale = height / 720
-                            badge_size = overlay_px(height, 10.5, floor=10)
-                            bx, by, _bw, _bh = active_box
-                            badge_y = max(4, by - round(badge_size * 1.9))
-                            extra_marks.append((
-                                bx, badge_y, badge_size,
-                                ("tooltip_badge", evaluation["badge"], evaluation["color"]),
-                            ))
                 if bag_on:
                     bag_gray = gray if gray is not None else gray_frame()
-                    extra_marks.extend(bag_grid.markers(bag_gray, tooltip_box=active_box))
                     if rune_icon_templates["ready"] is not None:
                         rune_icons.set_templates(rune_icon_templates["ready"])
                         rune_icon_templates["ready"] = None
@@ -358,10 +315,6 @@ def work(
                         extra_marks.extend(rune_icons.markers(
                             bag_gray, watched=watched_runes["keys"], english=english, tooltip_box=active_box,
                         ))
-                if vendor_on:
-                    vendor_mark = vendor_session.marker(width, height, english=english)
-                    if vendor_mark is not None:
-                        extra_marks.append(vendor_mark)
                 nonlocal last_sidebar_tab, sidebar_tab_streak
                 if sidebar_open and sidebar_build_on and build_info_now and not minimap_matched:
                     sidebar_tab = character_sidebar_tab(pixels, sidebar_open=True)
@@ -383,19 +336,11 @@ def work(
                 else:
                     sidebar_tab_streak = 0
                     last_sidebar_tab = None
-                nonlocal last_loot_scan, cached_loot
-                if loot_on and hud_active:
-                    if started - last_loot_scan >= 0.28:
-                        cached_loot = detect_ground_loot(pixels)
-                        last_loot_scan = started
-                    extra_marks.extend(cached_loot)
-                else:
-                    cached_loot = []
                 return extra_marks
 
             if not enabled:
                 sidebar_open = right_sidebar_open(pixels)
-                need_hud = (hud_enabled.is_set() or timers_enabled.is_set() or loot_on) and not sidebar_open
+                need_hud = (hud_enabled.is_set() or timers_enabled.is_set()) and not sidebar_open
                 hud_marks = read_hud(pixels, sidebar_open=False) if need_hud else []
                 markers = list(hud_marks) if hud_enabled.is_set() and not sidebar_open else []
                 if timers_enabled.is_set() and not sidebar_open and hud_marks:
@@ -445,7 +390,7 @@ def work(
             map_count = len(markers)
             if not world_visible:
                 sidebar_open = right_sidebar_open(pixels)
-                need_hud = (hud_enabled.is_set() or timers_enabled.is_set() or loot_on) and not sidebar_open
+                need_hud = (hud_enabled.is_set() or timers_enabled.is_set()) and not sidebar_open
                 hud_marks = read_hud(pixels, sidebar_open=False) if need_hud else []
                 if hud_enabled.is_set() and not sidebar_open:
                     markers.extend(hud_marks)
@@ -689,22 +634,6 @@ class Overlay:
             self.surface.draw_text(tx + 1, cy + 1, label, "#0f0b0a", size, anchor="w")
             self.surface.draw_text(tx, cy, label, "#efe7dc", size, anchor="w")
 
-    def _draw_vendor_hits(self, x, y, size, title, lines, colors):
-        pad_x = max(6, round(size * .45))
-        pad_y = max(3, round(size * .22))
-        gap = max(2, round(size * .18))
-        widths = [self.surface.measure_text(title, size)[0]]
-        widths.extend(self.surface.measure_text(line, size)[0] for line in lines)
-        box_w = max(widths) + 2 * pad_x
-        box_h = pad_y * 2 + size + 2 + (size + gap) * len(lines)
-        self.surface.draw_rect(x, y, x + box_w, y + box_h, fill="#E4141010", outline="#f0c35a", width=2)
-        self.surface.draw_text(x + pad_x, y + pad_y, title, "#f0c35a", size, anchor="nw")
-        cursor_y = y + pad_y + size + 2
-        for index, line in enumerate(lines):
-            color = colors[index] if index < len(colors) else "#ffd24d"
-            self.surface.draw_text(x + pad_x, cursor_y, line, color, size, anchor="nw")
-            cursor_y += size + gap
-
     def _draw_sidebar_build(self, width, height, size, tab_kind, panel_data, tooltip_box=None):
         if not isinstance(panel_data, dict):
             return
@@ -895,34 +824,6 @@ class Overlay:
                         _, tab_kind, panel_data, tooltip_box = rank[0]
                         self._draw_sidebar_build(x, y, radius, tab_kind, panel_data, tooltip_box)
                         continue
-                    if rank[0][0] == "tooltip_badge":
-                        _, text, color = rank[0]
-                        pad_x = max(6, round(radius * .55))
-                        pad_y = max(3, round(radius * .28))
-                        text_w, _ = self.surface.measure_text(text, radius)
-                        box_w = text_w + 2 * pad_x
-                        box_h = radius + 2 * pad_y + 4
-                        self.surface.draw_rect(x, y, x + box_w, y + box_h, fill="#E4141010", outline=color, width=2)
-                        self.surface.draw_text(x + pad_x + 1, y + pad_y + 2, text, "#0f0b0a", radius, anchor="nw")
-                        self.surface.draw_text(x + pad_x, y + pad_y + 1, text, color, radius, anchor="nw")
-                        continue
-                    if rank[0][0] == "vendor_hits":
-                        _, title, lines, colors = rank[0]
-                        self._draw_vendor_hits(x, y, radius, title, lines, colors)
-                        continue
-                    if rank[0][0] == "bag_grey":
-                        _, bw, bh = rank[0]
-                        self.surface.draw_rect(x, y, x + bw, y + bh, fill="#AD060608", outline="#5a504a", width=1)
-                        continue
-                    if rank[0][0] == "bag_badge":
-                        _, bw, bh, color, short = rank[0]
-                        self.surface.draw_rect(x, y, x + bw, y + bh, outline=color, width=2)
-                        tw, _ = self.surface.measure_text(short, radius)
-                        pill_w = tw + 6
-                        pill_h = radius + 4
-                        self.surface.draw_rect(x, y, x + pill_w, y + pill_h, fill="#DC141010", outline=color, width=1)
-                        self.surface.draw_text(x + 3, y + 1, short, color, radius, anchor="nw")
-                        continue
                     if rank[0][0] == "icon_label":
                         _, color, text = rank[0]
                         tw, _ = self.surface.measure_text(text, radius)
@@ -934,10 +835,6 @@ class Overlay:
                     if rank[0][0] == "icon_watch":
                         _, bw, bh = rank[0]
                         self.surface.draw_rect(x, y, x + bw, y + bh, outline="#ffd54a", width=3)
-                        continue
-                    if rank[0][0] == "loot":
-                        _, bw, bh, color, _kind = rank[0]
-                        self.surface.draw_rect(x, y, x + bw, y + bh, outline=color, width=2)
                         continue
                     if rank[0][0] == "timers":
                         _, max_width, entries = rank[0]
@@ -1180,15 +1077,11 @@ def main():
         prefs["timer_helltide"] = bool(timer_helltide.get())
         prefs["timer_boss"] = bool(timer_boss.get())
         prefs["timer_legion"] = bool(timer_legion.get())
-        prefs["hover_inspect_enabled"] = bool(hover_inspect_checked.get())
-        prefs["vendor_inspect_enabled"] = bool(vendor_inspect_checked.get())
         prefs["bag_grid_enabled"] = bool(bag_grid_checked.get())
-        prefs["loot_alert_enabled"] = bool(loot_alert_checked.get())
         prefs["sidebar_build_enabled"] = bool(sidebar_build_checked.get())
         prefs["hotkeys_enabled"] = bool(hotkeys_checked.get())
         prefs["hotkey_toggle_overlay"] = hotkey_specs["toggle_overlay"]
         prefs["hotkey_toggle_map"] = hotkey_specs["toggle_map"]
-        prefs["hotkey_force_scan"] = hotkey_specs["force_scan"]
         prefs["section_features_expanded"] = bool(features_expanded.get())
         prefs["section_layers_expanded"] = bool(layers_expanded.get())
         prefs["section_hotkeys_expanded"] = bool(hotkeys_expanded.get())
@@ -1361,38 +1254,6 @@ def main():
     timer_boss_cell, timer_boss_check = make_icon_checkbutton(features, timer_boss, persist_settings, "timer_boss")
     timer_legion_cell, timer_legion_check = make_icon_checkbutton(features, timer_legion, persist_settings, "timer_legion")
 
-    hover_inspect_enabled = threading.Event()
-    hover_inspect_checked = tk.BooleanVar(value=bool(prefs.get("hover_inspect_enabled", True)))
-    if hover_inspect_checked.get():
-        hover_inspect_enabled.set()
-
-    def toggle_hover_inspect():
-        if hover_inspect_checked.get():
-            hover_inspect_enabled.set()
-        else:
-            hover_inspect_enabled.clear()
-        persist_settings()
-
-    hover_inspect_cell, hover_inspect_check = make_icon_checkbutton(
-        features, hover_inspect_checked, toggle_hover_inspect, "inspector"
-    )
-
-    vendor_inspect_enabled = threading.Event()
-    vendor_inspect_checked = tk.BooleanVar(value=bool(prefs.get("vendor_inspect_enabled", True)))
-    if vendor_inspect_checked.get():
-        vendor_inspect_enabled.set()
-
-    def toggle_vendor_inspect():
-        if vendor_inspect_checked.get():
-            vendor_inspect_enabled.set()
-        else:
-            vendor_inspect_enabled.clear()
-        persist_settings()
-
-    vendor_inspect_cell, vendor_inspect_check = make_icon_checkbutton(
-        features, vendor_inspect_checked, toggle_vendor_inspect, "vendor"
-    )
-
     bag_grid_enabled = threading.Event()
     bag_grid_checked = tk.BooleanVar(value=bool(prefs.get("bag_grid_enabled", True)))
     if bag_grid_checked.get():
@@ -1407,22 +1268,6 @@ def main():
 
     bag_grid_cell, bag_grid_check = make_icon_checkbutton(
         features, bag_grid_checked, toggle_bag_grid, "bag_grid"
-    )
-
-    loot_alert_enabled = threading.Event()
-    loot_alert_checked = tk.BooleanVar(value=bool(prefs.get("loot_alert_enabled", True)))
-    if loot_alert_checked.get():
-        loot_alert_enabled.set()
-
-    def toggle_loot_alert():
-        if loot_alert_checked.get():
-            loot_alert_enabled.set()
-        else:
-            loot_alert_enabled.clear()
-        persist_settings()
-
-    loot_alert_cell, loot_alert_check = make_icon_checkbutton(
-        features, loot_alert_checked, toggle_loot_alert, "loot_alert"
     )
 
     sidebar_build_enabled = threading.Event()
@@ -1490,10 +1335,7 @@ def main():
     register_feature(timer_ht_cell, timer_ht_check, lambda strings: strings["timer_helltide"])
     register_feature(timer_boss_cell, timer_boss_check, lambda strings: strings["timer_boss"])
     register_feature(timer_legion_cell, timer_legion_check, lambda strings: strings["timer_legion"])
-    register_feature(hover_inspect_cell, hover_inspect_check, lambda strings: strings["hover_inspect"])
-    register_feature(vendor_inspect_cell, vendor_inspect_check, lambda strings: strings["vendor_inspect"])
     register_feature(bag_grid_cell, bag_grid_check, lambda strings: strings["bag_grid"])
-    register_feature(loot_alert_cell, loot_alert_check, lambda strings: strings["loot_alert"])
     register_feature(sidebar_build_cell, sidebar_build_check, lambda strings: strings["sidebar_build"])
 
     layers_title, layers_frame, sync_layers = make_collapsible_section(
@@ -1528,7 +1370,7 @@ def main():
     hotkeys_toggle = ttk.Checkbutton(hotkeys_frame, variable=hotkeys_checked)
     hotkeys_toggle.grid(row=0, column=0, columnspan=3, sticky="w", padx=GRID_PADX, pady=(0, GRID_PADY))
     hotkey_rows = {}
-    for offset, key in enumerate(("toggle_overlay", "toggle_map", "force_scan"), start=1):
+    for offset, key in enumerate(("toggle_overlay", "toggle_map"), start=1):
         name_label = ttk.Label(hotkeys_frame)
         name_label.grid(row=offset, column=0, sticky="w", padx=GRID_PADX, pady=GRID_PADY)
         chord_btn = ttk.Button(hotkeys_frame, width=HOTKEY_CHORD_WIDTH)
@@ -1549,7 +1391,6 @@ def main():
     overlay_visible.set()
     map_labels_enabled = threading.Event()
     map_labels_enabled.set()
-    force_scan_request = threading.Event()
     updates = queue.Queue(maxsize=1)
     message = (None, None, [], "starting")
     hotkey_service = HotkeyService()
@@ -1754,9 +1595,6 @@ def main():
         else:
             map_labels_enabled.set()
 
-    def request_force_scan():
-        force_scan_request.set()
-
     def cancel_hotkey_capture(restart=True):
         name = capture_key["name"]
         capture_key["name"] = None
@@ -1842,7 +1680,6 @@ def main():
         hotkey_service.stop()
         hotkey_service.bind(1, hotkey_specs["toggle_overlay"], lambda: on_ui(toggle_overlay_visibility), "toggle_overlay")
         hotkey_service.bind(2, hotkey_specs["toggle_map"], lambda: on_ui(toggle_map_labels), "toggle_map")
-        hotkey_service.bind(3, hotkey_specs["force_scan"], lambda: on_ui(request_force_scan), "force_scan")
         started = hotkey_service.start()
         if (sys.platform == "win32" and not started) or hotkey_service.failed:
             # Keep preference enabled so the next launch retries; registration beats conflict text.
@@ -1885,12 +1722,8 @@ def main():
                 timers_enabled,
                 selected_build_aspects=lambda: active_build_aspects,
                 english_enabled=lambda: english_ui["value"],
-                hover_inspect_enabled=hover_inspect_enabled,
                 bag_grid_enabled=bag_grid_enabled,
-                loot_alert_enabled=loot_alert_enabled,
                 sidebar_build_enabled=sidebar_build_enabled,
-                vendor_inspect_enabled=vendor_inspect_enabled,
-                force_scan_request=force_scan_request,
             )
         except Exception:
             logging.exception("Overlay stopped")
@@ -1948,8 +1781,8 @@ def main():
                             if entries:
                                 filtered.append((mark[0], mark[1], mark[2], ("timers", mark[3][1], entries)))
                     elif tag in {
-                        "tooltip_badge", "vendor_hits", "bag_grey", "bag_badge", "icon_label", "icon_watch",
-                        "loot", "sidebar_build",
+                        "icon_label", "icon_watch",
+                        "sidebar_build",
                     }:
                         filtered.append(mark)
                     elif hud_enabled.is_set():
