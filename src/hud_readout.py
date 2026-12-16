@@ -141,3 +141,41 @@ def read_hud(frame, sidebar_open=None):
         if value is not None:
             markers.append((x, y, item_size, (kind, value)))
     return markers
+
+
+class HudSmoother:
+    """Stabilise per-frame percentages: median of recent reads, bounded dropout hold, no flicker."""
+
+    def __init__(self, window=5, hold_seconds=0.6):
+        self.window = window
+        self.hold_seconds = hold_seconds
+        self._history = {}
+        self._last = {}
+
+    def reset(self):
+        self._history.clear()
+        self._last.clear()
+
+    def update(self, markers, now):
+        if not markers:
+            self.reset()
+            return []
+        seen = set()
+        out = []
+        for x, y, size, (kind, value) in markers:
+            seen.add(kind)
+            hist = self._history.setdefault(kind, [])
+            hist.append(value)
+            del hist[:-self.window]
+            smooth = sorted(hist)[len(hist) // 2]
+            self._last[kind] = (now, (x, y, size, (kind, smooth)))
+            out.append((x, y, size, (kind, smooth)))
+        for kind, (stamp, marker) in list(self._last.items()):
+            if kind in seen:
+                continue
+            if now - stamp <= self.hold_seconds:
+                out.append(marker)
+            else:
+                del self._last[kind]
+                self._history.pop(kind, None)
+        return out

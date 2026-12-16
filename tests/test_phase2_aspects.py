@@ -1,6 +1,5 @@
 from pathlib import Path
 import sys
-import tempfile
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
@@ -41,26 +40,6 @@ class AspectAndGearAuditTests(unittest.TestCase):
             aspects_data.clean_aspect_search("Recharging Aspect", english=True),
             "Recharging",
         )
-
-    def test_unlocked_aspects_roundtrip(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            path = Path(tmp) / "unlocked-aspects.json"
-            self.assertEqual(aspects_data.load_unlocked_aspects(path), set())
-            aspects_data.save_unlocked_aspects(path, {"Affix_legendary_barb_001", "Affix_legendary_sorc_118_x2"})
-            reloaded = aspects_data.load_unlocked_aspects(path)
-            self.assertEqual(reloaded, {"Affix_legendary_barb_001", "Affix_legendary_sorc_118_x2"})
-
-    def test_dungeon_aspects_data_integrity(self):
-        total = sum(len(rows) for rows in aspects_data.DUNGEON_ASPECTS.values())
-        self.assertGreater(total, 100)
-        for rows in aspects_data.DUNGEON_ASPECTS.values():
-            for x, y, key, nid, zh, en, dungeon in rows:
-                self.assertGreater(x, 0)
-                self.assertGreater(y, 0)
-                self.assertTrue(key)
-                self.assertTrue(zh)
-                self.assertTrue(en)
-                self.assertTrue(dungeon)
 
     def test_gear_audit_detects_duplicate_legendary_aspects(self):
         profile = {

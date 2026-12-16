@@ -9,9 +9,7 @@ from tkinter import font as tkfont, ttk
 from aspects_data import (
     ASPECTS,
     clean_aspect_search,
-    load_unlocked_aspects,
     lookup_aspect,
-    save_unlocked_aspects,
 )
 from builds import (
     SUPPORTED_BUILD_SOURCES,
@@ -360,12 +358,10 @@ def show_full_link_on_hover(link):
 
 
 def create_build_panel(root, language, select_highlight, history_path,
-                       unlocked_path=None, on_build_aspects=None):
+                       on_build_aspects=None):
     def tr(zh, en):
         return en if language.get() == "English" else zh
 
-    unlocked_path = unlocked_path or history_path.with_name("unlocked-aspects.json")
-    unlocked_aspects = load_unlocked_aspects(unlocked_path)
     equipped_overrides = {}
     audit_window = None
 
@@ -488,15 +484,12 @@ def create_build_panel(root, language, select_highlight, history_path,
     gear_tree.grid(row=1, column=0, sticky="nsew")
     gear_scroll.grid(row=1, column=1, sticky="ns")
     gear_tree.tag_configure("duplicate", foreground="#b42318")
-    gear_tree.tag_configure("unlocked", foreground="#247338")
     gear_tree.tag_configure("unique", foreground="#9a5b00")
 
     gear_actions = ttk.Frame(gear_tab)
     gear_actions.grid(row=2, column=0, columnspan=2, sticky="ew", pady=(6, 0))
     copy_button = label(ttk.Button(gear_actions), "复制搜索词", "Copy search")
     copy_button.pack(side="left")
-    unlock_button = label(ttk.Button(gear_actions), "标记已解锁", "Mark unlocked")
-    unlock_button.pack(side="left", padx=(6, 0))
     audit_button = label(ttk.Button(gear_actions), "自查身上冲突", "Audit equipped")
     audit_button.pack(side="right")
     copy_hint = tk.StringVar()
@@ -512,20 +505,12 @@ def create_build_panel(root, language, select_highlight, history_path,
         selected = gear_tree.selection()
         if not selected or selected[0] not in row_meta:
             copy_button.state(["disabled"])
-            unlock_button.state(["disabled"])
             return
         entry = row_meta[selected[0]]
         if entry["search"]:
             copy_button.state(["!disabled"])
         else:
             copy_button.state(["disabled"])
-        if entry["aspect_key"]:
-            unlock_button.state(["!disabled"])
-            is_unlocked = entry["aspect_key"] in unlocked_aspects
-            unlock_button.configure(text=tr("取消解锁", "Unmark") if is_unlocked else tr("标记已解锁", "Mark unlocked"))
-        else:
-            unlock_button.state(["disabled"])
-            unlock_button.configure(text=tr("标记已解锁", "Mark unlocked"))
 
     def copy_selected_search():
         selected = gear_tree.selection()
@@ -539,24 +524,8 @@ def create_build_panel(root, language, select_highlight, history_path,
         copy_hint.set(tr(f"已复制“{keyword}”，可在游戏法典中 Ctrl+V 搜索",
                          f"Copied '{keyword}' for in-game Codex search"))
 
-    def toggle_selected_unlock(_event=None):
-        selected = gear_tree.selection()
-        if not selected or selected[0] not in row_meta:
-            return
-        aspect_key = row_meta[selected[0]]["aspect_key"]
-        if not aspect_key:
-            return
-        if aspect_key in unlocked_aspects:
-            unlocked_aspects.remove(aspect_key)
-        else:
-            unlocked_aspects.add(aspect_key)
-        save_unlocked_aspects(unlocked_path, unlocked_aspects)
-        render()
-
     copy_button.configure(command=copy_selected_search)
-    unlock_button.configure(command=toggle_selected_unlock)
     gear_tree.bind("<<TreeviewSelect>>", refresh_gear_controls)
-    gear_tree.bind("<Double-1>", toggle_selected_unlock)
 
     def open_slot_audit_dialog():
         nonlocal audit_window
@@ -694,7 +663,6 @@ def create_build_panel(root, language, select_highlight, history_path,
         keys, nids, names = build_aspect_targets(profile, items)
         slot_zh, slot_en, unique_names = build_gear_targets(profile, items)
         dup_names = []
-        remaining_names = []
         for idx, entry in enumerate(entries):
             aspect_key = entry["aspect_key"]
             disp_name = (entry["en_name"] if english else entry["zh_name"]) or entry["name"]
@@ -705,20 +673,14 @@ def create_build_panel(root, language, select_highlight, history_path,
                 tag = ("unique",)
             elif entry["is_legendary"]:
                 kind_lbl = tr("传奇威能", "Aspect")
-                is_unlocked = bool(aspect_key and aspect_key in unlocked_aspects)
                 if entry["duplicate"]:
                     status_lbl = tr("⚠ 威能重复", "⚠ Duplicate")
                     tag = ("duplicate",)
                     if disp_name not in dup_names:
                         dup_names.append(disp_name)
-                elif is_unlocked:
-                    status_lbl = tr("✓ 已解锁", "✓ Unlocked")
-                    tag = ("unlocked",)
                 else:
-                    status_lbl = tr("未解锁", "Locked")
+                    status_lbl = "-"
                     tag = ()
-                    if disp_name and disp_name not in remaining_names:
-                        remaining_names.append(disp_name)
             else:
                 kind_lbl = tr("散件", "Rare/Gear")
                 status_lbl = "-"
@@ -760,9 +722,7 @@ def create_build_panel(root, language, select_highlight, history_path,
                 "slot_affixes_zh": slot_zh,
                 "slot_affixes_en": slot_en,
                 "uniques": unique_names,
-                "unlocked": set(unlocked_aspects),
                 "duplicates": tuple(dup_names),
-                "remaining": tuple(remaining_names),
                 "sidebar_panel_zh": build_sidebar_panel_data(profile, items, english=False),
                 "sidebar_panel_en": build_sidebar_panel_data(profile, items, english=True),
             })

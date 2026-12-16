@@ -40,7 +40,6 @@ _MOD_BY_NAME = {
 DEFAULT_BINDINGS = {
     "toggle_overlay": "ctrl+shift+h",
     "toggle_map": "ctrl+shift+m",
-    "force_scan": "ctrl+shift+r",
 }
 
 

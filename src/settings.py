@@ -14,24 +14,17 @@ DEFAULTS = {
     "world_events_enabled": False,
     "cellars_enabled": False,
     "seasonal_layer_enabled": False,
-    "dungeon_aspects_enabled": True,
-    "only_build_aspects": False,
-    "hide_unlocked_aspects": True,
     "build_hud_enabled": False,
     "hud_enabled": True,
     "timers_enabled": True,
     "timer_helltide": True,
     "timer_boss": True,
     "timer_legion": True,
-    "hover_inspect_enabled": True,
-    "vendor_inspect_enabled": True,
     "bag_grid_enabled": True,
-    "loot_alert_enabled": True,
     "sidebar_build_enabled": True,
     "hotkeys_enabled": True,
     "hotkey_toggle_overlay": "ctrl+shift+h",
     "hotkey_toggle_map": "ctrl+shift+m",
-    "hotkey_force_scan": "ctrl+shift+r",
     "section_features_expanded": True,
     "section_layers_expanded": True,
     "section_hotkeys_expanded": True,
@@ -54,7 +47,7 @@ def load_settings(path):
                 settings[key] = data[key]
         if isinstance(data.get("language"), str):
             settings["language"] = data["language"]
-        for key in ("hotkey_toggle_overlay", "hotkey_toggle_map", "hotkey_force_scan"):
+        for key in ("hotkey_toggle_overlay", "hotkey_toggle_map"):
             value = data.get(key)
             if isinstance(value, str) and value.strip():
                 settings[key] = value.strip().lower()

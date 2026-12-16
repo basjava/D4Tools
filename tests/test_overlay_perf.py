@@ -11,42 +11,27 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
-# win_ocr binds WinRT DLLs at import time; stub it on non-Windows CI hosts.
-sys.modules.setdefault("win_ocr", types.SimpleNamespace(WinOcrEngine=MagicMock))
-
 import bag_grid
-import loot_detector
 import minimap
 import skill_highlight
-import tooltip_inspector
+import tooltip_box
 import tracker
 from hud_readout import character_sidebar_tab, read_hud
 
 
 class OverlayPerfTests(unittest.TestCase):
-    def test_ground_loot_half_res_still_finds_mythic_bar(self):
-        frame = np.full((720, 1280, 4), (90, 95, 95, 255), dtype=np.uint8)
-        # Dark label card with Mythic magenta trim (BGR) so the dark-fraction check still passes.
-        frame[260:282, 460:610, :3] = (18, 14, 18)
-        frame[260:264, 460:610, :3] = (210, 40, 220)
-        frame[278:282, 460:610, :3] = (210, 40, 220)
-        frame[260:282, 460:464, :3] = (210, 40, 220)
-        frame[260:282, 606:610, :3] = (210, 40, 220)
-        marks = loot_detector.detect_ground_loot(frame)
-        self.assertTrue(any(payload[0] == "loot" and payload[4] == "mythic" for *_xy, payload in marks))
-
     def test_tooltip_reuses_box_while_cursor_is_still(self):
-        inspector = tooltip_inspector.TooltipInspector(ocr_engine=object())
+        box_tracker = tooltip_box.TooltipBoxTracker()
         frame = np.full((720, 1280, 4), 40, dtype=np.uint8)
         box = (100, 120, 220, 180)
         frame[120:300, 100:320, :3] = 20
-        with patch.object(tooltip_inspector, "find_tooltip_box", return_value=box) as find_box:
+        with patch.object(tooltip_box, "find_tooltip_box", return_value=box) as find_box:
             now = time.monotonic()
-            self.assertIsNone(inspector.update(frame, (150, 160), now, None))
+            self.assertEqual(box_tracker.update(frame, (150, 160), now), box)
             self.assertEqual(find_box.call_count, 1)
-            self.assertIsNone(inspector.update(frame, (151, 161), now + 0.01, None))
+            self.assertEqual(box_tracker.update(frame, (151, 161), now + 0.01), box)
             self.assertEqual(find_box.call_count, 1)
-            inspector.update(frame, (400, 400), now + 0.02, None)
+            box_tracker.update(frame, (400, 400), now + 0.02)
             self.assertEqual(find_box.call_count, 2)
 
     def test_map_tracker_search_runs_off_the_hot_path(self):
@@ -101,28 +86,6 @@ class OverlayPerfTests(unittest.TestCase):
         frame = np.zeros((720, 1280, 3), np.uint8)
         self.assertEqual(read_hud(frame, sidebar_open=True), [])
         self.assertIsNone(character_sidebar_tab(frame, sidebar_open=False))
-
-    def test_stash_grid_caches_and_invalidates(self):
-        gray = np.full((720, 1280), 30, dtype=np.uint8)
-        x0, y0, x1, y1, rows, cols = bag_grid.stash_grid_bounds(1280, 720)
-        cw, ch = (x1 - x0) / cols, (y1 - y0) / rows
-        cx = round(x0 + 1.5 * cw)
-        cy = round(y0 + 2.5 * ch)
-        tracker = bag_grid.BagGridTracker()
-        tracker.record(gray, (cx, cy), {"verdict": "junk", "color": "#ff8a7a", "short": "0/3"})
-        self.assertEqual(len(tracker.markers(gray)), 1)
-        key = next(iter(tracker._cells))
-        self.assertEqual(key[0], "stash")
-        changed = gray.copy()
-        rx0, ry0, rx1, ry1 = (
-            round(x0 + key[2] * cw),
-            round(y0 + key[1] * ch),
-            round(x0 + (key[2] + 1) * cw),
-            round(y0 + (key[1] + 1) * ch),
-        )
-        changed[ry0:ry1, rx0:rx1] = 200
-        self.assertEqual(tracker.markers(changed), [])
-        self.assertNotIn(key, tracker._cells)
 
 
 class _FakeSift:

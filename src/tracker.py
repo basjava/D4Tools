@@ -6,7 +6,6 @@ import time
 import cv2
 import numpy as np
 
-from aspects_data import DUNGEON_ASPECTS
 
 RELOCK_SECONDS = 0.70
 MAX_TRACK_SECONDS = 1.4
@@ -60,11 +59,6 @@ class MapTracker:
             index.add([descriptors])
             index.train()
             self.regions.append((name, np.float32([p.pt for p in keypoints]), index, markers, kinds))
-        self.dungeons = {}
-        for region, rows in DUNGEON_ASPECTS.items():
-            if rows:
-                coords = np.asarray([(row[0], row[1]) for row in rows], dtype=np.float32)
-                self.dungeons[region] = (coords, rows)
         self.executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="world-map")
         self.pending = None
         self.generation = 0
@@ -181,17 +175,4 @@ class MapTracker:
             scale = float(lock.matrix[0, 0])
             for (x, y), kind in zip(points.tolist(), lock.kinds):
                 markers.append((x, y, kind, lock.region, scale))
-        return markers
-
-    def project_dungeons(self):
-        markers = []
-        for lock in self.locks.values():
-            entry = self.dungeons.get(lock.region)
-            if not entry:
-                continue
-            coords, rows = entry
-            points = cv2.transform(coords[None], lock.matrix)[0]
-            scale = float(lock.matrix[0, 0])
-            for (x, y), row in zip(points.tolist(), rows):
-                markers.append((x, y, lock.region, scale, row[2:]))
         return markers
