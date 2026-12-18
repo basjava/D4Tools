@@ -21,11 +21,11 @@ WATCH_COLOR = "#ffd54a"
 
 
 def bag_grid_bounds(width, height):
-    """Return (x0, y0, x1, y1, rows, cols) for the right-side 3x11 equipment bag."""
-    x0 = width - round(0.567 * height)
-    x1 = width - round(0.017 * height)
-    y0 = round(0.588 * height)
-    y1 = round(0.752 * height)
+    """Return (x0, y0, x1, y1, rows, cols) for the right-side 3x11 inventory."""
+    x0 = width - round(0.604 * height)
+    x1 = width - round(0.042 * height)
+    y0 = round(0.669 * height)
+    y1 = round(0.894 * height)
     return x0, y0, x1, y1, 3, 11
 
 

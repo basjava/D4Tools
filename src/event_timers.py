@@ -26,6 +26,8 @@ HELLTIDE_ACTIVE_SECONDS = 55 * 60
 HELLTIDE_PERIOD_SECONDS = 60 * 60
 EXPANSION_HELLTIDE_OFFSET_SECONDS = 30 * 60
 EXPANSION_HELLTIDE_ACTIVE_SECONDS = 55 * 60
+BASE_HELLTIDE_ZONES = frozenset(("fractured_peaks", "scosglen", "dry_steppes", "kehjistan", "hawezar"))
+EXPANSION_HELLTIDE_ZONES = frozenset(("nahantu", "skovos"))
 WORLD_BOSS_ACTIVE_SECONDS = 15 * 60
 LEGION_ACTIVE_SECONDS = 3 * 60
 URGENT_SECONDS = 5 * 60
@@ -163,6 +165,15 @@ def evaluate_helltide(data, now, offset_seconds=0, active_seconds=HELLTIDE_ACTIV
     return active, remaining, ""
 
 
+def _evaluate_expansion_helltide(data, now):
+    return evaluate_helltide(
+        data.get("helltide_expansion") or {},
+        now,
+        offset_seconds=EXPANSION_HELLTIDE_OFFSET_SECONDS,
+        active_seconds=EXPANSION_HELLTIDE_ACTIVE_SECONDS,
+    )
+
+
 def evaluate_timed_event(data, now, active_window):
     """Return (active, seconds_left, detail_text) for World Boss or Legion."""
     start = parse_iso_timestamp(data.get("startTime"))
@@ -260,12 +271,7 @@ class EventTimerStore:
 
         if show_helltide:
             active, secs, _zone = evaluate_helltide(data.get("helltide") or {}, now)
-            exp_active, exp_secs, _exp_zone = evaluate_helltide(
-                data.get("helltide_expansion") or {},
-                now,
-                offset_seconds=EXPANSION_HELLTIDE_OFFSET_SECONDS,
-                active_seconds=EXPANSION_HELLTIDE_ACTIVE_SECONDS,
-            )
+            exp_active, exp_secs, _exp_zone = _evaluate_expansion_helltide(data, now)
             prefix = "HT" if english else "狂潮"
             exp_prefix = "Exp" if english else "资料片"
             base_text = format_countdown(secs) if active else f"+{format_countdown(secs)}"
@@ -310,12 +316,17 @@ class EventTimerStore:
 
         return tuple(entries)
 
-    def active_helltide_zone(self):
-        """Return the active Helltide region id if currently live, else None."""
+    def active_helltide_zones(self):
+        """Return eligible region IDs for the active base and expansion windows."""
         now = time.time()
         with self._lock:
-            helltide = dict(self._data.get("helltide") or {})
-        active, _secs, zone = evaluate_helltide(helltide, now)
-        if active and zone:
-            return zone
-        return None
+            data = dict(self._data)
+        active, _, zone = evaluate_helltide(data.get("helltide") or {}, now)
+        exp_active, _, exp_zone = _evaluate_expansion_helltide(data, now)
+        zones = set()
+        if active:
+            zones.update((zone,) if zone else BASE_HELLTIDE_ZONES)
+        if exp_active:
+            # The public schedule omits expansion locations. Keep both candidates during its active window.
+            zones.update((exp_zone,) if exp_zone else EXPANSION_HELLTIDE_ZONES)
+        return zones

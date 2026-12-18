@@ -477,8 +477,23 @@ def create_build_panel(root, language, select_highlight, history_path,
 
     gear_columns = ("slot", "name", "kind", "status", "search")
     gear_tree = ttk.Treeview(gear_tab, columns=gear_columns, show="headings", selectmode="browse", height=12)
-    for col, width in zip(gear_columns, (68, 165, 76, 92, 105)):
-        gear_tree.column(col, width=round(width * dpi_scale), minwidth=round(55 * dpi_scale), anchor="w")
+    gear_column_weights = (50, 141, 64, 66, 104)
+    for col, width in zip(gear_columns, gear_column_weights):
+        gear_tree.column(col, width=round(width * dpi_scale), minwidth=1, stretch=False, anchor="w")
+
+    def fit_gear_columns(event):
+        available = event.width - 2  # Leave room for the Treeview border.
+        if available < len(gear_columns):
+            return
+        weight_total = sum(gear_column_weights)
+        running_weight = left = 0
+        for col, weight in zip(gear_columns, gear_column_weights):
+            running_weight += weight
+            right = round(available * running_weight / weight_total)
+            gear_tree.column(col, width=max(1, right - left))
+            left = right
+
+    gear_tree.bind("<Configure>", fit_gear_columns)
     gear_scroll = ttk.Scrollbar(gear_tab, command=gear_tree.yview)
     gear_tree.configure(yscrollcommand=gear_scroll.set)
     gear_tree.grid(row=1, column=0, sticky="nsew")

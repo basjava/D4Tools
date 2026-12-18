@@ -10,7 +10,7 @@ DEFAULTS = {
     "chest_steel_enabled": True,
     "helltide_events_enabled": True,
     "rituals_enabled": True,
-    "active_zone_only": False,
+    "active_zone_only": True,
     "world_events_enabled": False,
     "cellars_enabled": False,
     "build_hud_enabled": False,

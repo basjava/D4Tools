@@ -5,6 +5,7 @@ import tkinter as tk
 from tkinter import messagebox, ttk
 import webbrowser
 
+from res_scale import ui_dpi_scale
 from runes import INVOCATION, RITUAL, SOURCE
 
 LABELS = {
@@ -43,8 +44,11 @@ def open_rune_window(root, language, watch_path):
         saved = []
     watched = {key for key in saved if isinstance(key, str)} if isinstance(saved, list) else set()
     window = tk.Toplevel(root)
-    window.geometry("690x560")
-    window.minsize(480, 410)
+    dpi_scale = ui_dpi_scale(window)
+    width = min(round(690 * dpi_scale), max(1, window.winfo_screenwidth() - round(48 * dpi_scale)))
+    height = min(round(560 * dpi_scale), max(1, window.winfo_screenheight() - round(96 * dpi_scale)))
+    window.geometry(f"{width}x{height}")
+    window.minsize(min(width, round(480 * dpi_scale)), min(height, round(410 * dpi_scale)))
     window.bind("<Escape>", lambda _event: window.destroy())
     body = ttk.Frame(window, padding=12)
     body.pack(fill="both", expand=True)
@@ -66,7 +70,7 @@ def open_rune_window(root, language, watch_path):
     columns = ("name", "type", "rarity", "offering")
     table = ttk.Treeview(listing, columns=columns, show="headings", selectmode="browse")
     for column, width in zip(columns, (90, 110, 95, 105)):
-        table.column(column, width=width, minwidth=65, anchor="center")
+        table.column(column, width=round(width * dpi_scale), minwidth=round(65 * dpi_scale), anchor="center")
     scrollbar = ttk.Scrollbar(listing, orient="vertical", command=table.yview)
     table.configure(yscrollcommand=scrollbar.set)
     scrollbar.pack(side="right", fill="y")

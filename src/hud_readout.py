@@ -51,6 +51,14 @@ def _box_red(frame, width, height, x0_h, y0, x1_h, y1):
     return _region_stats(frame, px0, round(height * y0), px1, round(height * y1))[0]
 
 
+def _left_dialog_close_visible(frame, height):
+    # NPC dialogs replace the Character top navigation with a second panel on the left.
+    return _region_stats(
+        frame, round(height * .613), round(height * .056),
+        round(height * .651), round(height * .088),
+    )[0] >= .12
+
+
 def right_sidebar_open(frame):
     """Return True when a right-side Diablo IV panel (Character, Inventory, Abilities, etc.) is open."""
     if frame is None or getattr(frame, "ndim", 0) < 3 or frame.shape[0] < 60 or frame.shape[1] < 100:
@@ -59,11 +67,15 @@ def right_sidebar_open(frame):
         return True
     height, width = frame.shape[:2]
 
+    # Both Character layouts have a close (X) button in the top-right corner.
+    if _box_red(frame, width, height, .042, .056, .004, .088) < .12:
+        return False
+    if _left_dialog_close_visible(frame, height) and _character_bag_tab(frame, width, height):
+        return True
+
     hdr_red, hdr_lum, hdr_p90 = _region_stats(
         frame, round(width * .65), round(height * .005), round(width * .97), round(height * .045),
     )
-    # Require the crimson sidebar close (X) button just under the top-right header bar.
-    close_red = _box_red(frame, width, height, .042, .056, .004, .088)
     # Probe just inside the sidebar's dark inner vertical column (past the outer frame/level badge at ~0.64).
     edge_x0 = max(round(width * .640), round(width - height * .618))
     edge_x1 = max(edge_x0 + 2, round(width - height * .597))
@@ -75,7 +87,6 @@ def right_sidebar_open(frame):
     )
     return (
         .03 <= hdr_red <= .35 and hdr_lum <= 58 and hdr_p90 <= 85
-        and close_red >= .12
         and edge_red <= .08 and edge_lum <= 48 and edge_p90 <= 85
         and bot_lum <= 42 and bot_p90 <= 58
     )
@@ -90,11 +101,17 @@ def character_sidebar_tab(frame, sidebar_open=None):
     if skill_tab_active(frame, sidebar=True) or paragon_tab_active(frame, sidebar=True):
         return None
     height, width = frame.shape[:2]
-    # Top-right Character helm icon must be active crimson while the adjacent Abilities icon stays gray.
+    # The standalone Character panel has an active helm icon in the top navigation.
     top_slot1 = _box_red(frame, width, height, .225, .008, .170, .048)
     top_slot2 = _box_red(frame, width, height, .155, .008, .105, .048)
-    if top_slot1 < .16 or top_slot2 > .05:
+    if top_slot2 > .05:
         return None
+    if top_slot1 < .16 and not _left_dialog_close_visible(frame, height):
+        return None
+    return _character_bag_tab(frame, width, height)
+
+
+def _character_bag_tab(frame, width, height):
     # Bag category bar (Equipment, Talisman, Gems/Sockets, Consumables, Keys): require exactly one active tab.
     tab1 = _box_red(frame, width, height, .262, .616, .218, .648)
     tab2 = _box_red(frame, width, height, .213, .616, .169, .648)

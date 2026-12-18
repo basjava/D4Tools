@@ -186,6 +186,17 @@ class RuneIconScannerTests(unittest.TestCase):
         self.ber = _template("invocation/Ber", 29)
         self.scanner = bag_grid.RuneIconScanner([self.yul, self.ber])
 
+    def test_recognises_bottom_right_cell_of_current_inventory_layout(self):
+        frame = _frame(width=1280, height=720)
+        # Bottom-right socketable cell measured in the 3840x2160 game capture,
+        # scaled to the 1280x720 test frame.
+        rect = (1213, 589, 1250, 643)
+        _paste(frame, self.yul, rect)
+        marks = self.scanner.markers(frame, english=True)
+        self.assertEqual([mark[3][2] for mark in marks], ["Yul"])
+        self.assertTrue(rect[0] <= marks[0][0] < rect[2])
+        self.assertTrue(rect[1] <= marks[0][1] < rect[3])
+
     def test_recognises_rune_in_bag_and_stash_cells(self):
         frame = _frame()
         _paste(frame, self.yul, _cell_rect("bag", 1, 4))

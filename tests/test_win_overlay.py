@@ -65,6 +65,8 @@ class WinOverlayTests(unittest.TestCase):
                 (320, 450, 12, ("experience", 42)),
                 (480, 120, 16, "paragon"),
                 (540, 120, 16, 3),
+                (540, 340, 12, ("icon_label", "#f0a24a", "符文")),
+                (540, 320, 12, ("icon_watch", 28, 34)),
             ]
             ov.render(bounds, markers)
             self.assertTrue(ov.visible)
@@ -81,6 +83,22 @@ class WinOverlayTests(unittest.TestCase):
             self.assertTrue(ov.visible)
             self.assertFalse(ov._has_content)
             self.assertEqual(ov.bounds, bounds)
+
+            for width, height in ((1920, 1080), (2560, 1440), (3840, 2160)):
+                with self.subTest(resolution=(width, height)):
+                    frame_bounds = (0, 0, width, height)
+                    scaled = [
+                        (round(x * width / 640), round(y * height / 480), round(size * height / 480), *payload)
+                        for x, y, size, *payload in markers
+                    ]
+                    panel = {
+                        "left": (("头盔", "测试威能", "测试宝石", "legendary"),),
+                        "talismans": (("测试护身符", "Legendary"),),
+                    }
+                    for tab in ("equip", "talisman"):
+                        ov.render(frame_bounds, scaled + [(width, height, 16, ("sidebar_build", tab, panel, None))])
+                        self.assertEqual(ov.surface._surface_size, (width, height))
+                        self.assertTrue(ov._has_content)
 
             # Leaving the game hides the overlay
             ov.render(None, [])
@@ -365,6 +383,26 @@ class WinOverlayTests(unittest.TestCase):
         self.assertFalse(hud_readout.right_sidebar_open(combat_dark))
         self.assertIsNone(hud_readout.character_sidebar_tab(combat_dark))
 
+    def test_character_tabs_during_npc_dialog(self):
+        import hud_readout
+
+        frame = np.full((720, 1280, 3), (110, 115, 120), dtype=np.uint8)
+        frame[40:63, 441:469] = (22, 24, 155)  # Left dialog close
+        frame[40:63, 1250:1277] = (22, 24, 155)  # Right sidebar close
+        self.assertIsNone(hud_readout.character_sidebar_tab(frame))
+
+        frame[449:467, 1090:1119] = (22, 24, 155)
+        self.assertTrue(hud_readout.right_sidebar_open(frame))
+        self.assertEqual(hud_readout.character_sidebar_tab(frame), "equip")
+
+        frame[449:467, 1090:1119] = (110, 115, 120)
+        frame[449:467, 1123:1152] = (22, 24, 155)
+        self.assertEqual(hud_readout.character_sidebar_tab(frame), "talisman")
+
+        frame[40:63, 441:469] = (110, 115, 120)
+        self.assertFalse(hud_readout.right_sidebar_open(frame))
+        self.assertIsNone(hud_readout.character_sidebar_tab(frame))
+
     def test_sidebar_build_panel_data_and_overlay_render(self):
         self.assertIn("sidebar_build", ui_icons.ICON_SPECS)
         self.assertIn("sidebar_build", translations.TEXT["简体中文"])
@@ -478,6 +516,41 @@ class WinOverlayTests(unittest.TestCase):
             linespace = tkfont.nametofont("TkDefaultFont", root=root).metrics("linespace")
             rowheight = ttk.Style(root).lookup("Treeview", "rowheight")
             self.assertGreaterEqual(int(float(rowheight)), linespace + 8)
+        finally:
+            root.destroy()
+
+    def test_gear_table_fits_last_column_on_open_and_resize(self):
+        import tkinter as tk
+        from tkinter import ttk
+        import build_window
+
+        root = tk.Tk()
+        try:
+            root.geometry("465x525")
+            frame = build_window.create_build_panel(
+                root, tk.StringVar(root, "简体中文"), lambda _b: None, Path(overlay.CACHE) / "test-history.json",
+            )
+            frame.pack(fill="both", expand=True)
+            tabs = next(widget for widget in frame.winfo_children() if isinstance(widget, ttk.Notebook))
+            gear_tab = root.nametowidget(tabs.tabs()[1])
+            tree = next(widget for widget in gear_tab.winfo_children() if isinstance(widget, ttk.Treeview))
+            tabs.select(gear_tab)
+            root.update()
+            row = tree.insert("", "end", values=("头盔", "测试威能", "传奇威能", "-", "测试"))
+            initial_width = None
+            for window_width in (465, 690, 390):
+                root.geometry(f"{window_width}x525")
+                root.update()
+                x, _y, width, _height = tree.bbox(row, "search")
+                self.assertGreater(width, 0)
+                self.assertLessEqual(x + width, tree.winfo_width())
+                self.assertEqual(tree.xview(), (0.0, 1.0))
+                if initial_width is None:
+                    initial_width = width
+                elif window_width > 465:
+                    self.assertGreater(width, initial_width)
+                else:
+                    self.assertLess(width, initial_width)
         finally:
             root.destroy()
 

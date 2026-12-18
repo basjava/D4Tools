@@ -47,7 +47,7 @@ from updates import check_latest_release
 from win_overlay import LayeredCanvas, ScreenCapture
 from world_data import REGION_SCALE
 
-VERSION = "0.7.5"
+VERSION = "0.7.6"
 FRAME_INTERVAL = 1 / 60
 HELPERS_INTERVAL = 1 / 45
 WORLD_DETAIL_MIN_ZOOM = 0.38
@@ -104,11 +104,11 @@ def client_bounds(window):
     return origin.x, origin.y, rect.right, rect.bottom
 
 
-def world_marker_radius(locks):
+def world_marker_radius(locks, height):
     # Use the median scale so adjacent regions keep the same marker size.
     scale = float(np.median([lock.matrix[0, 0] for lock in locks.values()]))
     radius = 8 + 1.4 * math.log2(scale / .35)
-    return round(max(6, min(12, radius)) * 4) / 4
+    return overlay_px(height, max(6, min(12, radius)) / 1.5, floor=4)
 
 
 def timer_marker(width, height):
@@ -370,7 +370,7 @@ def work(
                     minimap.reset()
                 status = "world"
                 sx, sy = width / gray.shape[1], height / gray.shape[0]
-                radius = world_marker_radius(tracker.locks)
+                radius = world_marker_radius(tracker.locks, height)
                 markers = []
                 for x, y, kind, region, lock_scale in points:
                     if not (radius < x * sx < width - radius and height * .13 < y * sy < height * .94):
@@ -385,7 +385,7 @@ def work(
                 crop = full[y0:y1, x0:x1]
                 match = minimap.locate(crop)
                 status = "mini" if match else "searching"
-                radius = min(8, max(4, round(height / 240)))
+                radius = overlay_px(height, 3, floor=4)
                 markers = [(x0 + x, y0 + y, radius, ("map", kind, region))
                            for x, y, kind, region in minimap.project(crop, match)] if match else []
             world_visible = bool(tracker.locks)
@@ -974,18 +974,13 @@ def main():
     # Plain flag for the worker thread — do not call Tk StringVar from non-UI threads.
     english_ui = {"value": language.get() == "English"}
     # Two feature columns + icons + section chrome + scrollbar must fit on 1K–4K DPI.
-    GRID_PADX = round(6 * dpi_scale)
+    GRID_PADX = round(4 * dpi_scale)
     GRID_PADY = round(4 * dpi_scale)
-    GRID_MIN_COL = round(215 * dpi_scale)
-    col_gap = round(20 * dpi_scale)
-    SECTION_X = round(14 * dpi_scale) * 2 + round(8 * dpi_scale) * 2
-    SCROLL_RESERVE = round(20 * dpi_scale)
-    CONTROL_W = max(
-        round(440 * dpi_scale),
-        2 * GRID_MIN_COL + col_gap + 4 * GRID_PADX + SECTION_X + SCROLL_RESERVE,
-    )
-    CONTROL_H = round(660 * dpi_scale)
-    MIN_W = max(round(420 * dpi_scale), CONTROL_W - round(40 * dpi_scale))
+    GRID_MIN_COL = round(174 * dpi_scale)
+    col_gap = round(12 * dpi_scale)
+    CONTROL_W = round(440 * dpi_scale)
+    CONTROL_H = round(525 * dpi_scale)
+    BUILD_W = round(465 * dpi_scale)
     MIN_H = round(420 * dpi_scale)
     content = ttk.Frame(root)
     content.pack(fill="both", expand=True)
@@ -1100,12 +1095,11 @@ def main():
 
     resolve_hotkey_conflicts(hotkey_specs)
 
-    def lock_left_column(width=None):
+    def lock_left_column(width):
         """Keep the feature pane at a stable width so the build panel cannot squeeze it."""
-        target = int(width if width is not None else CONTROL_W)
-        left_host.configure(width=target)
+        left_host.configure(width=width)
         left_host.pack_propagate(False)
-        left_canvas.configure(width=max(1, target - left_scroll.winfo_reqwidth()))
+        left_canvas.configure(width=max(1, width - left_scroll.winfo_reqwidth()))
 
     def unlock_left_column():
         left_host.pack_propagate(True)
@@ -1113,18 +1107,15 @@ def main():
     def measure_control_size():
         """Fit the control window to content on 1K–4K DPI without clipping icons."""
         root.update_idletasks()
-        scroll_w = max(left_scroll.winfo_reqwidth(), SCROLL_RESERVE)
-        margin = round(16 * dpi_scale)
-        need_w = max(CONTROL_W, main_panel.winfo_reqwidth() + scroll_w + margin)
-        need_h = max(CONTROL_H, main_panel.winfo_reqheight() + round(56 * dpi_scale))
-        screen_w = max(CONTROL_W, root.winfo_screenwidth() - round(48 * dpi_scale))
-        screen_h = max(CONTROL_H, root.winfo_screenheight() - round(96 * dpi_scale))
-        return min(need_w, screen_w), min(need_h, screen_h)
+        need_w = max(CONTROL_W, main_panel.winfo_reqwidth() + left_scroll.winfo_reqwidth())
+        screen_w = max(1, root.winfo_screenwidth() - round(48 * dpi_scale))
+        screen_h = max(1, root.winfo_screenheight() - round(96 * dpi_scale))
+        return min(need_w, screen_w), min(CONTROL_H, screen_h)
 
     def apply_default_window_size():
         unlock_left_column()
         need_w, need_h = measure_control_size()
-        root.minsize(min(MIN_W, need_w), MIN_H)
+        root.minsize(need_w, min(MIN_H, need_h))
         root.geometry(f"{need_w}x{need_h}")
         root.after_idle(sync_left_scroll)
 
@@ -1171,7 +1162,7 @@ def main():
     chest_steel_checked = tk.BooleanVar(value=bool(prefs.get("chest_steel_enabled", True)))
     events_checked = tk.BooleanVar(value=bool(prefs.get("helltide_events_enabled", True)))
     rituals_checked = tk.BooleanVar(value=bool(prefs.get("rituals_enabled", True)))
-    active_zone_checked = tk.BooleanVar(value=bool(prefs.get("active_zone_only", False)))
+    active_zone_checked = tk.BooleanVar(value=prefs["active_zone_only"])
     world_events_checked = tk.BooleanVar(value=bool(prefs.get("world_events_enabled", False)))
     cellars_checked = tk.BooleanVar(value=bool(prefs.get("cellars_enabled", False)))
 
@@ -1298,20 +1289,18 @@ def main():
             apply_default_window_size()
         else:
             # Reserve the full control width on the left; grow the window for the build pane.
-            lock_left_column(CONTROL_W)
+            control_w, control_h = measure_control_size()
+            lock_left_column(control_w)
             left_host.pack_configure(side="left", fill="y", expand=False)
             build_panel.pack(side="right", fill="both", expand=True)
             sync_topmost = getattr(build_panel, "sync_topmost", None)
             if callable(sync_topmost):
                 sync_topmost(True)
-            root.update_idletasks()
-            build_w = max(build_panel.winfo_reqwidth(), round(480 * dpi_scale))
-            height = max(CONTROL_H, root.winfo_height(), build_panel.winfo_reqheight() + round(80 * dpi_scale))
-            # left_host is already CONTROL_W wide (includes scrollbar); do not add scrollbar again.
-            total_w = CONTROL_W + build_w
-            root.minsize(CONTROL_W + round(360 * dpi_scale), MIN_H)
+            total_w = min(control_w + BUILD_W, max(1, root.winfo_screenwidth() - round(48 * dpi_scale)))
+            height = min(max(control_h, root.winfo_height()), max(1, root.winfo_screenheight() - round(96 * dpi_scale)))
+            root.minsize(min(control_w + round(360 * dpi_scale), total_w), min(MIN_H, height))
             root.geometry(f"{total_w}x{height}")
-            root.after_idle(lambda: (lock_left_column(CONTROL_W), sync_left_scroll()))
+            root.after_idle(sync_left_scroll)
         refresh_language()
 
     build_cell = ttk.Frame(features)
@@ -1753,7 +1742,7 @@ def main():
                 "world_event": world_events_checked.get(),
                 "cellar": cellars_checked.get(),
             }
-            zone_filter = timer_store.active_helltide_zone() if active_zone_checked.get() else None
+            zone_filter = timer_store.active_helltide_zones() if active_zone_checked.get() else None
             map_visible_count = 0
             for mark in markers:
                 if len(mark) == 4 and isinstance(mark[3], tuple):
@@ -1762,7 +1751,7 @@ def main():
                         if not map_labels_enabled.is_set():
                             continue
                         _, kind, region = mark[3]
-                        in_zone = zone_filter is None or kind not in HELLTIDE_MARKER_KINDS or region == zone_filter
+                        in_zone = zone_filter is None or kind not in HELLTIDE_MARKER_KINDS or region in zone_filter
                         if enabled_map_kinds.get(kind) and in_zone:
                             filtered.append((mark[0], mark[1], mark[2], ("map", kind)))
                             map_visible_count += 1

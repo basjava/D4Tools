@@ -3,6 +3,7 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
@@ -17,11 +18,16 @@ class SettingsTests(unittest.TestCase):
             loaded = settings.load_settings(path)
             self.assertTrue(loaded["worms_enabled"])
             self.assertTrue(loaded["timers_enabled"])
+            self.assertTrue(loaded["active_zone_only"])
+            self.assertFalse(loaded["world_events_enabled"])
+            self.assertFalse(loaded["cellars_enabled"])
             loaded["timers_enabled"] = False
+            loaded["world_events_enabled"] = True
             loaded["language"] = "English"
             settings.save_settings(path, loaded)
             reloaded = settings.load_settings(path)
             self.assertFalse(reloaded["timers_enabled"])
+            self.assertTrue(reloaded["world_events_enabled"])
             self.assertEqual(reloaded["language"], "English")
 
     def test_corrupt_settings_falls_back(self):
@@ -78,6 +84,24 @@ class EventTimersTests(unittest.TestCase):
         # After active window -> falls back to nextTime
         state = event_timers.evaluate_timed_event(data, start_ts + 200, 180)
         self.assertEqual(state, (False, 1600.0, ""))
+
+    def test_active_helltide_zones_include_overlapping_expansion(self):
+        start = event_timers.parse_iso_timestamp("2026-12-18T05:00:00Z")
+        with tempfile.TemporaryDirectory() as tmp:
+            cache = Path(tmp) / "event-timers.json"
+            cache.write_text(json.dumps({
+                "helltide": {"startTime": start, "endTime": start + 55 * 60, "zone": "scosglen"},
+            }), encoding="utf-8")
+            store = event_timers.EventTimerStore(cache_path=cache)
+
+            with patch.object(event_timers.time, "time", return_value=start + 43 * 60):
+                self.assertEqual(store.active_helltide_zones(), {"scosglen", "nahantu", "skovos"})
+
+            with patch.object(event_timers.time, "time", return_value=start + 27 * 60):
+                self.assertEqual(store.active_helltide_zones(), {"scosglen"})
+
+            with patch.object(event_timers.time, "time", return_value=start + 57 * 60):
+                self.assertEqual(store.active_helltide_zones(), {"nahantu", "skovos"})
 
     def test_snapshot_respects_filters_and_language(self):
         with tempfile.TemporaryDirectory() as tmp:
