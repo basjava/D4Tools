@@ -282,10 +282,11 @@ class WinOverlayTests(unittest.TestCase):
         paragon = paragon_highlight.ParagonTracking()
         try:
             paragon.image = board
-            paragon.markers = [(260.0, 140.0, 10.0)]
+            paragon.markers = [(260.0, 140.0, 10.0), (540.0, 152.0, 10.0)]
             paragon.next_search = 999.0
-            # Tooltip occlusion must keep markers intact
-            self.assertEqual(paragon.update(tooltip, (), 1.0, False), [(260.0, 140.0, 10.0)])
+            # Keep the lock, but don't paint over the native tooltip.
+            self.assertEqual(paragon.update(tooltip, (), 1.0, False), [(540.0, 152.0, 10.0)])
+            self.assertEqual(paragon.update(board, (), 1.1, False), paragon.markers)
             # Unrelated frame drops stale markers
             self.assertEqual(paragon.update(other, (), 1.5, False), [])
         finally:
@@ -308,20 +309,29 @@ class WinOverlayTests(unittest.TestCase):
     def test_world_legend_fits_top_left_clear_zone(self):
         ov = overlay.Overlay()
         try:
-            rects = []
-            orig_draw_rect = ov.surface.draw_rect
-            ov.surface.draw_rect = lambda *args, **kwargs: (rects.append(args), orig_draw_rect(*args, **kwargs))
+            labels = []
             ov.surface.ensure_surface(1280, 720)
-            entries = tuple((f"k{i}", label) for i, label in enumerate((
-                "地狱狂潮蠕虫", "神秘宝箱", "钢铁宝箱", "狂潮事件",
-                "血之少女祭坛", "世界事件", "地窖", "构筑所需威能", "地下城威能",
-            )))
-            ov._draw_world_legend(round(8 * 1.0), round(720 * .015), max(9, min(26, round(9.5 * 1.0))), entries)
-            self.assertTrue(rects)
-            x0, y0, x1, y1 = rects[0][:4]
-            self.assertGreaterEqual(x0, 6)
-            self.assertLessEqual(x1, round(1280 * 0.185))
-            self.assertLessEqual(y1, round(720 * 0.140))
+            draw_text = ov.surface.draw_text
+
+            def record_label(x, y, label, fill, px, anchor="center"):
+                if fill == "#efe7dc":
+                    labels.append((x, y, label, px))
+                return draw_text(x, y, label, fill, px, anchor)
+
+            ov.surface.draw_text = record_label
+            entries = (
+                ("worm", "地狱狂潮蠕虫"), ("chest_mystery", "神秘宝箱"),
+                ("chest_steel", "钢铁宝箱"), ("helltide_event", "狂潮事件"),
+                ("ritual", "血之少女祭坛"), ("world_event", "世界事件"), ("cellar", "地窖"),
+            )
+            ov._draw_world_legend(1280, 720, entries)
+            self.assertEqual(len(labels), 7)
+            self.assertLess(max(y for _, y, _, _ in labels[:4]), min(y for _, y, _, _ in labels[4:]))
+            for x, y, label, px in labels:
+                w, h = ov.surface.measure_text(label, px)
+                self.assertGreaterEqual(y, round(720 * .005))
+                self.assertLessEqual(x + w, min(round(1280 * .270), round(720 * .475)))
+                self.assertLessEqual(y + h, round(720 * .051))
         finally:
             ov.close()
 

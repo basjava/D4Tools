@@ -23,53 +23,98 @@ class ParagonTracking:
     def close(self):
         self.executor.shutdown(wait=False, cancel_futures=True)
 
-    @staticmethod
-    def same_view(first, second, sidebar):
-        if first is None:
-            return False
-        x, y, right, bottom = board_bounds(first.shape, sidebar)
-        return unchanged_fraction(first[y:bottom, x:right], second[y:bottom, x:right]) >= .72
-
-    @staticmethod
-    def still_aligned(first, second, sidebar):
-        if first is None:
-            return False
-        x, y, right, bottom = board_bounds(first.shape, sidebar)
-        return unchanged_fraction(first[y:bottom, x:right], second[y:bottom, x:right]) >= .14
-
     def update(self, image, boards, now, sidebar):
         if self.pending is not None and self.pending[0].done():
             future, generation, reference = self.pending
             self.pending = None
             marks = future.result()
-            if generation is self.generation and (
-                self.same_view(reference, image, sidebar)
-                or (marks and self.still_aligned(reference, image, sidebar))
-            ):
-                if marks or not self.still_aligned(self.image, image, sidebar):
+            if generation is self.generation and reference.shape == image.shape:
+                # A late board search may describe a view before a controller pan.
+                # Accept only frames with independent agreement outside the focus UI.
+                shift = paragon_view_shift(reference, image, sidebar)
+                if shift is not None and (marks or not self.markers):
                     self.image, self.markers = reference, marks
-        displayed = self.markers
-        changed = bool(self.markers and not self.same_view(self.image, image, sidebar))
-        if changed:
-            x, y, right, bottom = board_bounds(image.shape, sidebar)
-            previous = self.image[y:bottom, x:right].astype(np.float32)
-            current = image[y:bottom, x:right].astype(np.float32)
-            shift, response = cv2.phaseCorrelate(previous, current)
-            if response > .6 and max(abs(delta) for delta in shift) < 35:
-                displayed = [(px+shift[0], py+shift[1], radius)
-                             for px, py, radius in self.markers
-                             if x+radius < px+shift[0] < right-radius
-                             and y+radius < py+shift[1] < bottom-radius]
-            elif self.still_aligned(self.image, image, sidebar):
-                changed = False
-            else:
+
+        displayed = []
+        changed = False
+        if self.markers:
+            if self.image is None or self.image.shape != image.shape:
                 self.image, self.markers = None, []
-                displayed = []
+            else:
+                shift = paragon_view_shift(self.image, image, sidebar)
+                if shift is not None:
+                    displayed = visible_paragon_markers(self.image, image, self.markers, shift, sidebar)
+                    changed = max(map(abs, shift)) > .75
+                else:
+                    # Don't display the old positions on an unverified canvas.
+                    changed = True
         if self.pending is None and (not self.markers or changed) and now >= self.next_search:
             self.pending = self.executor.submit(locate_boards, image, boards, sidebar), self.generation, image
             # Hold longer between searches once a board lock is stable.
             self.next_search = now + (.12 if not self.markers else .55)
         return displayed
+
+
+def paragon_view_shift(reference, image, sidebar):
+    """Verify board travel from surviving corners, not from the focus/tooltip card."""
+    left, top, right, bottom = board_bounds(reference.shape, sidebar)
+    before = reference[top:bottom, left:right]
+    after = image[top:bottom, left:right]
+    if min(before.shape) < 24:
+        return None
+    stable = unchanged_fraction(before, after)
+    if stable >= .72:
+        return 0.0, 0.0
+
+    points = cv2.goodFeaturesToTrack(before, 100, .016, 7, blockSize=5)
+    if points is not None and len(points) >= 8:
+        lk = dict(winSize=(19, 19), maxLevel=2)
+        forward, good, err = cv2.calcOpticalFlowPyrLK(before, after, points, None, **lk)
+        if forward is not None:
+            back, good_back, _ = cv2.calcOpticalFlowPyrLK(after, before, forward, None, **lk)
+            if back is not None:
+                src = points.reshape(-1, 2)
+                dst = forward.reshape(-1, 2)
+                keep = ((good.ravel() != 0) & (good_back.ravel() != 0)
+                        & (err.ravel() < 20) & (np.linalg.norm(back.reshape(-1, 2) - src, axis=1) < 1.25)
+                        & (dst[:, 0] > 5) & (dst[:, 1] > 5)
+                        & (dst[:, 0] < before.shape[1] - 5) & (dst[:, 1] < before.shape[0] - 5))
+                starts = src[keep]
+                delta = dst[keep] - starts
+                if len(delta) >= 8:
+                    proximity = np.max(np.abs(delta[:, None] - delta[None, :]), axis=2) <= 1.6
+                    winners = proximity[int(proximity.sum(axis=1).argmax())]
+                    if np.count_nonzero(winners) >= max(8, .62 * len(delta)):
+                        spread = np.ptp(starts[winners], axis=0)
+                        dx, dy = map(float, np.median(delta[winners], axis=0))
+                        if min(spread) >= 14 and max(spread) >= 30 and max(abs(dx), abs(dy)) < 35:
+                            return (0.0, 0.0) if max(abs(dx), abs(dy)) < .75 else (dx, dy)
+    # A static board may be largely hidden by a card. Leave independently
+    # stationary patches in place rather than using motion from the card.
+    return (0.0, 0.0) if stable >= .26 else None
+
+
+def visible_paragon_markers(reference, image, markers, shift, sidebar):
+    """Omit markers when the local node patch is covered by native focus UI."""
+    dx, dy = shift
+    left, top, right, bottom = board_bounds(image.shape, sidebar)
+    if dx or dy:
+        transform = np.float32([[1, 0, dx], [0, 1, dy]])
+        aligned = cv2.warpAffine(reference, transform, (image.shape[1], image.shape[0]))
+    else:
+        aligned = reference
+    diff = cv2.absdiff(aligned, image)
+    visible = []
+    for x, y, radius in markers:
+        px, py = x + dx, y + dy
+        if not (left + radius < px < right - radius and top + radius < py < bottom - radius):
+            continue
+        cx, cy = round(px), round(py)
+        pad = max(2, round(radius + 1))
+        patch = diff[max(top, cy-pad):min(bottom, cy+pad+1), max(left, cx-pad):min(right, cx+pad+1)]
+        if patch.size and float((patch > 24).mean()) <= .22:
+            visible.append((px, py, radius))
+    return visible
 
 
 def rotate_cell(row, column, turns):

@@ -1,53 +1,62 @@
 """Place the map key within the left side of the world-map header."""
 
 from functools import lru_cache
-from itertools import accumulate
 
 from res_scale import overlay_px
 
 
+SECOND_ROW = frozenset({"ritual", "world_event", "cellar"})
+WORLD_MAP_HEADER_BOTTOM = .060
+
+# Keep the same meanings on unusually narrow game windows.
+_COMPACT_LABELS = {
+    "Helltide Hellwyrms": "Hellwyrms",
+    "Mystery chests": "Mystery",
+    "Steel chests": "Steel",
+    "Helltide events": "Helltide",
+}
+
+
 def world_legend_rail(width, height):
-    """Safe inset in client pixels, leaving the central game navigation clear."""
-    return (round(width * .010), round(height * .012),
-            round(width * .37), round(height * .060))
+    """Inset in the left black strip, before the native Season/navigation area."""
+    return (round(width * .010), round(height * .005),
+            min(round(width * .270), round(height * .475)), round(height * .051))
 
 
 def layout_world_legend(width, height, size, entries, measure_text):
-    """Return a compact single- or two-row arrangement, never spilling onto the map."""
+    """Keep the event group in its own row and never draw outside the strip."""
     if not entries:
         return 0, ()
     left, top, right, bottom = world_legend_rail(width, height)
-    for font_px in range(size, 6, -1):
-        radius = max(3.0, font_px * .36)
-        icon_slot = 2 * radius + max(5, round(font_px * .36))
-        gap = max(6, round(font_px * .8))
-        row_gap = max(1, round(font_px * .12))
-        metrics = tuple(measure_text(label, font_px) for _, label in entries)
-        row_h = max(2 * radius + 4, *(h + 1 for _, h in metrics))
-        prefix = tuple(accumulate((icon_slot + w + gap for w, _ in metrics), initial=0))
-        n = len(entries)
-        breaks = [(n,)] if prefix[n] - gap <= right - left - 2 else []
-        if not breaks and 2 * row_h + row_gap <= bottom - top:
-            for i in sorted(range(1, n), key=lambda i: abs(prefix[n] - 2 * prefix[i])):
-                if max(prefix[i], prefix[n] - prefix[i]) - gap <= right - left - 2:
-                    breaks = [(i, n)]
-                    break
-        if not breaks:
-            continue
-        ends = breaks[0]
-        total_h = len(ends) * row_h + (len(ends) - 1) * row_gap
-        if total_h > bottom - top:
-            continue
-        cy = (top + bottom - total_h + row_h) / 2
-        items = []
-        for start, end in zip((0, *ends), ends):
-            for i in range(start, end):
-                kind, label = entries[i]
-                x = left + 2 + prefix[i] - prefix[start]
-                items.append((kind, label, x + radius, cy, radius,
-                              x + icon_slot, cy - metrics[i][1] / 2))
-            cy += row_h + row_gap
-        return font_px, tuple(items)
+    compact_entries = tuple((kind, _COMPACT_LABELS.get(label, label)) for kind, label in entries)
+    candidates = (entries,) if compact_entries == entries else (entries, compact_entries)
+    for labels in candidates:
+        for font_px in range(size, 6, -1):
+            radius = max(3.0, font_px * .36)
+            icon_slot = 2 * radius + max(5, round(font_px * .36))
+            gap = max(5, round(font_px * .62))
+            row_gap = max(1, round(font_px * .10))
+            rows = ([], [])
+            row_h = 2 * radius + 4
+            for kind, label in labels:
+                w, h = measure_text(label, font_px)
+                rows[kind in SECOND_ROW].append((kind, label, w, h))
+                row_h = max(row_h, h + 1)
+            total_h = 2 * row_h + row_gap
+            needed_w = max(sum(icon_slot + w for _, _, w, _ in row)
+                           + gap * max(0, len(row) - 1) for row in rows)
+            if total_h > bottom - top or needed_w + 3 > right - left:
+                continue
+            cy = (top + bottom - total_h + row_h) / 2
+            items = []
+            for row in rows:
+                x = left + 2
+                for kind, label, w, h in row:
+                    items.append((kind, label, x + radius, cy, radius,
+                                  x + icon_slot, cy - h / 2))
+                    x += icon_slot + w + gap
+                cy += row_h + row_gap
+            return font_px, tuple(items)
     return 0, ()
 
 

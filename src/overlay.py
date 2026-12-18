@@ -46,7 +46,7 @@ from ui_icons import build_legend_icons
 from updates import check_latest_release
 from win_overlay import LayeredCanvas, ScreenCapture
 from world_data import REGION_SCALE
-from world_legend import world_legend_layout_for, world_legend_rail
+from world_legend import WORLD_MAP_HEADER_BOTTOM, world_legend_layout_for
 
 VERSION = "0.7.6"
 FRAME_INTERVAL = 1 / 60
@@ -1776,7 +1776,7 @@ def main():
             prefix = "⚠ Duplicate aspect: " if english else "⚠ 威能重复冲突："
             alert_y = round(18 * scale)
             if world_legend_added:
-                alert_y = world_legend_rail(bounds[2], bounds[3])[3] + round(6 * scale)
+                alert_y = round(bounds[3] * WORLD_MAP_HEADER_BOTTOM) + round(6 * scale)
             markers = list(markers) + [(
                 round(18 * scale), alert_y, alert_size,
                 ("conflict", prefix + ", ".join(build_info["duplicates"])),
