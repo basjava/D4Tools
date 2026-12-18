@@ -9,6 +9,7 @@ import numpy as np
 
 RELOCK_SECONDS = 0.70
 MAX_TRACK_SECONDS = 1.4
+MAX_RELOCK_FRAME_AGE = 0.55
 MAX_FLOW_POINTS = 160
 SIFT_FEATURES = 2600
 
@@ -113,34 +114,46 @@ class MapTracker:
         return locks
 
     def move(self, image, now):
-        if not self.locks:
+        return self._advance(self.locks, self.previous, image, now)
+
+    @staticmethod
+    def _advance(locks, previous, image, now):
+        if previous is None or previous.shape != image.shape:
             return {}
-        moved = {}
-        for name, lock in self.locks.items():
-            if now - lock.verified_at > MAX_TRACK_SECONDS:
-                continue
-            before = lock.screen.reshape(-1, 1, 2)
-            after, success, error = cv2.calcOpticalFlowPyrLK(
-                self.previous, image, before, None, winSize=(25, 25), maxLevel=4,
-            )
-            if after is None:
-                continue
-            back, returned, _ = cv2.calcOpticalFlowPyrLK(
-                image, self.previous, after, None, winSize=(25, 25), maxLevel=4,
-            )
-            if back is None:
-                continue
-            good = (success.ravel() & returned.ravel()).astype(bool)
-            good &= np.linalg.norm((back - before).reshape(-1, 2), axis=1) < 1.6
-            good &= error.ravel() < 20
-            h, w = image.shape
-            xy = after.reshape(-1, 2)
-            good &= (xy[:, 0] > .05*w) & (xy[:, 0] < .91*w)
-            good &= (xy[:, 1] > .12*h) & (xy[:, 1] < .94*h)
-            result = fit(lock.terrain[good], xy[good], 9, h * .075)
+        tracked = [lock for lock in locks.values()
+                   if now - lock.verified_at <= MAX_TRACK_SECONDS and len(lock.screen)]
+        if not tracked:
+            return {}
+        # Build the two image pyramids once per frame pair, not once per region.
+        before = np.concatenate([lock.screen for lock in tracked]).reshape(-1, 1, 2)
+        after, success, error = cv2.calcOpticalFlowPyrLK(
+            previous, image, before, None, winSize=(25, 25), maxLevel=4,
+        )
+        if after is None:
+            return {}
+        back, returned, _ = cv2.calcOpticalFlowPyrLK(
+            image, previous, after, None, winSize=(25, 25), maxLevel=4,
+        )
+        if back is None:
+            return {}
+        good = (success.ravel() & returned.ravel()).astype(bool)
+        good &= np.linalg.norm((back - before).reshape(-1, 2), axis=1) < 1.6
+        good &= error.ravel() < 20
+        h, w = image.shape
+        xy = after.reshape(-1, 2)
+        good &= (xy[:, 0] > .05*w) & (xy[:, 0] < .91*w)
+        good &= (xy[:, 1] > .12*h) & (xy[:, 1] < .94*h)
+        moved, start = {}, 0
+        for lock in tracked:
+            end = start + len(lock.screen)
+            keep = good[start:end]
+            result = fit(lock.terrain[keep], xy[start:end][keep], 9, h * .075)
             if result:
                 matrix, source, target = result
-                moved[name] = Lock(name, source, target, lock.markers, lock.kinds, matrix, lock.verified_at)
+                moved[lock.region] = Lock(
+                    lock.region, source, target, lock.markers, lock.kinds, matrix, lock.verified_at,
+                )
+            start = end
         return moved
 
     def update(self, image):
@@ -149,10 +162,13 @@ class MapTracker:
             self.reset()
         moved = self.move(image, now)
         if self.pending is not None and self.pending.done():
-            generation, locks = self.pending.result()
+            generation, captured_at, relock_frame, locks = self.pending.result()
             self.pending = None
-            if generation == self.generation and locks:
-                moved.update(locks)
+            if generation == self.generation and locks and now - captured_at <= MAX_RELOCK_FRAME_AGE:
+                # The asynchronous search describes a past capture. Only use it
+                # after matching that capture to the current frame; a bad bridge
+                # must never replace the latest incremental track.
+                moved.update(self._advance(locks, relock_frame, image, now))
         interval = RELOCK_SECONDS if moved else .20
         if self.pending is None and now - self.last_search >= interval:
             self.last_search = now
@@ -164,7 +180,7 @@ class MapTracker:
         return self.project()
 
     def _find_frame(self, image, now, generation):
-        return generation, self.find(image, now)
+        return generation, now, image, self.find(image, now)
 
     def project(self):
         markers = []
