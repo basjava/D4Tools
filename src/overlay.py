@@ -46,6 +46,7 @@ from ui_icons import build_legend_icons
 from updates import check_latest_release
 from win_overlay import LayeredCanvas, ScreenCapture
 from world_data import REGION_SCALE
+from world_legend import world_legend_layout_for, world_legend_rail
 
 VERSION = "0.7.6"
 FRAME_INTERVAL = 1 / 60
@@ -414,6 +415,7 @@ def work(
 class Overlay:
     def __init__(self, _root=None):
         self.surface = LayeredCanvas()
+        self._world_legend_layout = world_legend_layout_for(self.surface.measure_text)
         self.bounds = None
         self.visible = False
         self._has_content = False
@@ -587,39 +589,12 @@ class Overlay:
                 self.surface.draw_text(gx + 1, by + 1, right_glyph, "#0f0b0a", size, anchor="nw")
                 self.surface.draw_text(gx, by, right_glyph, glyph_color, size, anchor="nw")
 
-    def _draw_world_legend(self, x, y, size, entries):
-        cols = 2 if len(entries) > 2 else 1
-        rows = (len(entries) + cols - 1) // cols
-        pad_x = max(6, round(size * .58))
-        pad_y = max(4, round(size * .40))
-        row_gap = max(2, round(size * .22))
-        col_gap = max(7, round(size * .72))
-        icon_r = max(4.0, size * .42)
-        icon_col_w = round(icon_r * 2 + max(5, size * .45))
-        row_h = max(round(size * 1.25), round(icon_r * 2 + 2))
-        col_widths = []
-        for col in range(cols):
-            col_entries = [entries[idx] for idx in range(len(entries)) if idx // rows == col]
-            max_label_w = max((self.surface.measure_text(label, size)[0] for _kind, label in col_entries), default=0)
-            col_widths.append(icon_col_w + max_label_w)
-        col_offsets = []
-        cursor_x = x + pad_x
-        for col_w in col_widths:
-            col_offsets.append(cursor_x)
-            cursor_x += col_w + col_gap
-        box_w = pad_x * 2 + sum(col_widths) + col_gap * max(0, cols - 1)
-        box_h = pad_y * 2 + rows * row_h + max(0, rows - 1) * row_gap
-        self.surface.draw_rect(x, y, x + box_w, y + box_h, fill="#D8141010", outline="#6E5A46", width=1)
-        for idx, (kind, label) in enumerate(entries):
-            col = idx // rows
-            row = idx % rows
-            col_x = col_offsets[col]
-            cy = y + pad_y + row * (row_h + row_gap) + row_h * 0.5
-            cx = col_x + icon_r
-            self._draw_map_marker(cx, cy, icon_r, kind)
-            tx = col_x + icon_col_w
-            self.surface.draw_text(tx + 1, cy + 1, label, "#0f0b0a", size, anchor="w")
-            self.surface.draw_text(tx, cy, label, "#efe7dc", size, anchor="w")
+    def _draw_world_legend(self, width, height, entries):
+        size, items = self._world_legend_layout(width, height, entries)
+        for kind, label, cx, cy, radius, tx, ty in items:
+            self._draw_map_marker(cx, cy, radius, kind)
+            self.surface.draw_text(tx + 1, ty + 1, label, "#0f0b0a", size, anchor="nw")
+            self.surface.draw_text(tx, ty, label, "#efe7dc", size, anchor="nw")
 
     def _draw_sidebar_build(self, width, height, size, tab_kind, panel_data, tooltip_box=None):
         if not isinstance(panel_data, dict):
@@ -800,7 +775,7 @@ class Overlay:
                     if rank[0][0] == "legend":
                         entries = rank[0][1]
                         if entries:
-                            self._draw_world_legend(x, y, radius, entries)
+                            self._draw_world_legend(bounds[2], bounds[3], entries)
                         continue
                     if rank[0][0] == "paragon_plan":
                         lines = rank[0][1]
@@ -1727,6 +1702,7 @@ def main():
         game, bounds, markers, key, *values = message
         build_info = active_build_aspects
         english = language.get() == "English"
+        world_legend_added = False
         if not overlay_visible.is_set():
             bounds, markers = None, []
         elif game != foreground():
@@ -1791,22 +1767,18 @@ def main():
                     if enabled_map_kinds.get(kind):
                         legend_items.append((kind, strings[label_key]))
                 if legend_items:
-                    scale = bounds[3] / 720
-                    legend_size = overlay_px(bounds[3], 9.5, floor=9)
-                    legend_y = round(bounds[3] * .015)
-                    filtered.append((
-                        round(8 * scale),
-                        legend_y,
-                        legend_size,
-                        ("legend", tuple(legend_items)),
-                    ))
+                    filtered.append((0, 0, 0, ("legend", tuple(legend_items))))
+                    world_legend_added = True
             markers = filtered
         if bounds and overlay_visible.is_set() and build_info and build_info.get("duplicates"):
             scale = bounds[3] / 720
             alert_size = overlay_px(bounds[3], 11.5, floor=11)
             prefix = "⚠ Duplicate aspect: " if english else "⚠ 威能重复冲突："
+            alert_y = round(18 * scale)
+            if world_legend_added:
+                alert_y = world_legend_rail(bounds[2], bounds[3])[3] + round(6 * scale)
             markers = list(markers) + [(
-                round(18 * scale), round(18 * scale), alert_size,
+                round(18 * scale), alert_y, alert_size,
                 ("conflict", prefix + ", ".join(build_info["duplicates"])),
             )]
         if overlay.bounds != bounds or markers != poll.markers:
