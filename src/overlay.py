@@ -35,7 +35,7 @@ from hotkeys import (
 )
 from hud_readout import HudSmoother, character_sidebar_tab, read_hud, right_sidebar_open
 from minimap import MinimapTracker, minimap_bounds, terrain_patch
-from skill_highlight import SkillTracking, skill_tab_active, target_markers
+from skill_highlight import SkillTracking, ability_viewport, ability_x, skill_tab_active, target_markers
 from paragon_highlight import ParagonTracking, paragon_tab_active
 from settings import load_settings, save_settings
 from tooltip_box import TooltipBoxTracker
@@ -48,7 +48,7 @@ from win_overlay import LayeredCanvas, ScreenCapture
 from world_data import REGION_SCALE
 from world_legend import WORLD_MAP_HEADER_BOTTOM, world_legend_layout_for
 
-VERSION = "0.7.7"
+VERSION = "0.7.8"
 FRAME_INTERVAL = 1 / 60
 HELPERS_INTERVAL = 1 / 45
 WORLD_DETAIL_MIN_ZOOM = 0.38
@@ -265,8 +265,11 @@ def work(
                 last_build = build
             nodes, ranks, boards, *extra = build if build else ((), {}, (), ())
             board_plan = extra[0] if extra else ()
-            paragon_side = bool((boards or board_plan) and paragon_tab_active(pixels, sidebar=True))
-            paragon_open = paragon_side or bool((boards or board_plan) and paragon_tab_active(pixels))
+            view, inset = ability_viewport(pixels) if build else (pixels, 0)
+            view_h = view.shape[0]
+            view_bounds = (left, top + inset, width, view_h)
+            paragon_side = bool((boards or board_plan) and paragon_tab_active(view, sidebar=True))
+            paragon_open = paragon_side or bool((boards or board_plan) and paragon_tab_active(view))
             if paragon_open:
                 if paragon_layout != paragon_side:
                     skill_tracking.reset()
@@ -274,10 +277,10 @@ def work(
                     paragon_tracking.reset()
                 paragon_layout = paragon_side
                 if boards:
-                    full = gray_frame()
-                    board_view = cv2.resize(full, (640, round(height / width * 640)),
+                    full = gray_frame()[inset:inset + view_h]
+                    board_view = cv2.resize(full, (round(width * 360 / view_h), 360),
                                             interpolation=cv2.INTER_AREA)
-                    sx, sy = width / board_view.shape[1], height / board_view.shape[0]
+                    sx, sy = width / board_view.shape[1], view_h / board_view.shape[0]
                     markers = [(x*sx, y*sy, radius*min(sx, sy), "paragon")
                                for x, y, radius in paragon_tracking.update(board_view, boards, started, paragon_side)]
                 else:
@@ -285,22 +288,22 @@ def work(
                 node_count = len(markers)
                 if board_plan:
                     if paragon_side:
-                        px = round(width * .635)
-                        py = round(height * .012)
-                        psize = overlay_px(height, 9.5, floor=9)
+                        px = ability_x(width, view_h, .635, True)
+                        py = round(view_h * .012)
+                        psize = overlay_px(view_h, 9.5, floor=9)
                     else:
                         px = round(width * .988)
-                        py = round(height * .145)
-                        psize = overlay_px(height, 11.5, floor=11)
+                        py = round(view_h * .145)
+                        psize = overlay_px(view_h, 11.5, floor=11)
                     markers.append((px, py, psize, ("paragon_plan", tuple(board_plan))))
-                publish(window, bounds, markers, "paragon_targets", node_count)
+                publish(window, view_bounds, markers, "paragon_targets", node_count)
                 stopping.wait(max(0, FRAME_INTERVAL - (time.monotonic() - started)))
                 continue
             if paragon_layout is not None:
                 paragon_tracking.reset()
                 paragon_layout = None
-            sidebar = bool(ranks and skill_tab_active(pixels, sidebar=True))
-            skill_open = bool(ranks and (sidebar or skill_tab_active(pixels, sidebar=False)))
+            sidebar = bool(ranks and skill_tab_active(view, sidebar=True))
+            skill_open = bool(ranks and (sidebar or skill_tab_active(view, sidebar=False)))
             if skill_open:
                 last_skill_tab = started
             elif ranks and started - last_skill_tab < .25 and skill_tracking.transform:
@@ -309,15 +312,15 @@ def work(
                 skill_tracking.reset()
             build_sidebar = sidebar
             if skill_open:
-                full = gray_frame()
-                tree = cv2.resize(full, (1280, round(height / width * 1280)), interpolation=cv2.INTER_AREA)
+                full = gray_frame()[inset:inset + view_h]
+                tree = cv2.resize(full, (round(width * 720 / view_h), 720), interpolation=cv2.INTER_AREA)
                 build_transform = skill_tracking.update(tree, nodes, sidebar, started)
                 if build_transform:
                     markers = target_markers(tree, nodes, ranks, build_transform,
-                                             width/tree.shape[1], height/tree.shape[0], sidebar)
-                    publish(window, bounds, markers, "skill_targets", len(markers))
+                                             width/tree.shape[1], view_h/tree.shape[0], sidebar)
+                    publish(window, view_bounds, markers, "skill_targets", len(markers))
                 else:
-                    publish(window, bounds, [], "skill_targets", 0)
+                    publish(window, view_bounds, [], "skill_targets", 0)
                 stopping.wait(max(0, FRAME_INTERVAL - (time.monotonic() - started)))
                 continue
 

@@ -5,7 +5,7 @@ from functools import lru_cache
 import cv2
 import numpy as np
 
-from skill_highlight import abilities_tab_active, unchanged_fraction
+from skill_highlight import abilities_tab_active, ability_x, unchanged_fraction
 
 
 class ParagonTracking:
@@ -111,9 +111,15 @@ def visible_paragon_markers(reference, image, markers, shift, sidebar):
             continue
         cx, cy = round(px), round(py)
         pad = max(2, round(radius + 1))
-        patch = diff[max(top, cy-pad):min(bottom, cy+pad+1), max(left, cx-pad):min(right, cx+pad+1)]
-        if patch.size and float((patch > 24).mean()) <= .22:
-            visible.append((px, py, radius))
+        area = np.s_[max(top, cy-pad):min(bottom, cy+pad+1), max(left, cx-pad):min(right, cx+pad+1)]
+        patch = diff[area]
+        if not patch.size or float((patch > 24).mean()) > .22:
+            continue
+        # A dark tooltip can erase a sparse node while barely changing its background.
+        before_contrast = cv2.meanStdDev(aligned[area])[1].item()
+        if before_contrast >= 12 and cv2.meanStdDev(image[area])[1].item() < before_contrast * .35:
+            continue
+        visible.append((px, py, radius))
     return visible
 
 
@@ -142,6 +148,9 @@ def prepare_board(board, rows):
 def board_bounds(shape, sidebar):
     h, w = shape[:2]
     x, y, right, bottom = (.65, .22, .986, .785) if sidebar else (.205, .07, .98, .94)
+    if sidebar:
+        return (max(0, ability_x(w, h, x, True)), round(h*y),
+                ability_x(w, h, right, True), round(h*bottom))
     return round(w*x), round(h*y), round(w*right), round(h*bottom)
 
 

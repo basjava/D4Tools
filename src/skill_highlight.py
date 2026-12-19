@@ -114,8 +114,29 @@ def skill_centers(image, half, sidebar=False):
     return np.asarray(peaks, dtype=np.float32).reshape(-1, 2)
 
 
+def ability_viewport(frame):
+    """Exclude symmetric black bars when a window contains a letterboxed 16:9 view."""
+    height, width = frame.shape[:2]
+    pad = round((height - width * 9 / 16) / 2)
+    if pad >= 3:
+        top = frame[:pad - 1:4, ::16, :3]
+        bottom = frame[-pad + 1::4, ::16, :3]
+        if top.max() <= 5 and bottom.max() <= 5:
+            return frame[pad:height - pad], pad
+    return frame, 0
+
+
+def ability_x(width, height, fraction, sidebar):
+    """Map a 16:9 reference position to a right-aligned sidebar or centered tab bar."""
+    anchor = 1.0 if sidebar else .5
+    return round(width * anchor + (fraction - anchor) * height * 16 / 9)
+
+
 def bounds(width, height, sidebar):
     left, top, right, bottom = (.65, .22, .977, .928) if sidebar else (.07, .12, .81, .89)
+    if sidebar:
+        return (max(0, ability_x(width, height, left, True)), int(top * height),
+                ability_x(width, height, right, True), int(bottom * height))
     return int(left * width), int(top * height), int(right * width), int(bottom * height)
 
 
@@ -154,8 +175,10 @@ def abilities_tab_active(frame, target, sidebar=False):
         }
 
     def crop(box):
+        x0 = ability_x(width, height, box[0], sidebar)
+        x1 = ability_x(width, height, box[2], sidebar)
         return frame[round(height * box[1]):round(height * box[3]),
-                     round(width * box[0]):round(width * box[2])]
+                     max(0, x0):max(0, x1)]
 
     active = crop(boxes[target])
     sibling = crop(boxes["paragon" if target == "skill" else "skill"])

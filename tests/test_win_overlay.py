@@ -355,6 +355,24 @@ class WinOverlayTests(unittest.TestCase):
             skl = make_abilities_frame("skill", sidebar)
             self.assertTrue(skill_highlight.skill_tab_active(skl, sidebar=sidebar))
             self.assertFalse(paragon_highlight.paragon_tab_active(skl, sidebar=sidebar))
+            for width in (1080, 1152, 1600):
+                with self.subTest(width=width, sidebar=sidebar):
+                    for original, detect in ((para, paragon_highlight.paragon_tab_active),
+                                             (skl, skill_highlight.skill_tab_active)):
+                        offset = width - 1280 if sidebar else (width - 1280) // 2
+                        window = cv2.warpAffine(original, np.float32([[1, 0, offset], [0, 1, 0]]),
+                                                (width, 720), borderValue=(19, 19, 17))
+                        view, inset = skill_highlight.ability_viewport(window)
+                        self.assertEqual(inset, 0)
+                        self.assertTrue(detect(view, sidebar))
+                        boxed = np.pad(original, ((60, 60), (0, 0), (0, 0)))
+                        view, inset = skill_highlight.ability_viewport(boxed)
+                        self.assertEqual(inset, 60)
+                        self.assertTrue(detect(view, sidebar))
+                    if sidebar:
+                        self.assertEqual(skill_highlight.bounds(width, 720, True)[0], width - 448)
+                        self.assertEqual(paragon_highlight.board_bounds((720, width), True)[0], width - 448)
+                        self.assertLess(skill_highlight.ability_x(width, 720, .635, True), width - 448)
 
         # Red Helltide minimap overlap in top-right must NOT activate sidebar paragon/skill
         minimap = np.full((720, 1280, 3), (45, 42, 40), dtype=np.uint8)
