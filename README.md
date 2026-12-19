@@ -107,6 +107,8 @@ build.cmd
 
 ## 排查与反馈
 
+地图在后台加载。断网时先用上次成功缓存；也可将自己保存的 `maps.json` 和对应地图图片放到 `%LOCALAPPDATA%\D4HelltideOverlay\offline-maps`。没有可用地图时，只暂停地图标记，其他浮窗功能照常运行，地图会自动重试。第三方底图没有预装。
+
 | 现象 | 处理方法 |
 | --- | --- |
 | 首次启动地图加载失败 | 确认可以访问 Helltides.com，并查看 `%LOCALAPPDATA%\D4HelltideOverlay\overlay.log`。 |

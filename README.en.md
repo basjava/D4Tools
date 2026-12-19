@@ -104,6 +104,10 @@ The script runs `git pull`, installs `requirements-build.txt`, and writes `dist\
 
 Any branch push (or a manual **Run workflow** in Actions) builds on `windows-latest` with PyInstaller. Download the EXE from that run’s **Artifacts** (kept 30 days). Pushing a `v*` tag that matches `overlay.VERSION` also publishes a GitHub Release (current stable: [v0.7.7](https://github.com/basjava/D4Tools/releases/tag/v0.7.7)) for startup checks and **Help → Check for updates**.
 
+## Offline Maps
+
+Maps load in the background. D4Tools can use its last valid cache or a private pack at `%LOCALAPPDATA%\D4HelltideOverlay\offline-maps` containing your saved `maps.json` and the matching terrain images. With no valid snapshot, map markers are disabled while other overlays keep running; the download retries automatically. Third-party maps are not bundled.
+
 ## License & Credits
 
 Source code is licensed under the [MIT License](LICENSE). Map coordinates and event feeds are sourced from community trackers such as [Helltides.com](https://helltides.com/). Diablo IV and related trademarks belong to their respective owners.
