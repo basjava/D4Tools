@@ -22,6 +22,7 @@ import numpy as np
 from bag_grid import RuneIconScanner
 from icon_catalog import ensure_rune_templates, load_watched_runes
 from build_window import create_build_panel
+from diagnostics import sample_diagnostics, show_diagnostics
 from event_timers import EventTimerStore
 from helltides_data import CACHE, load_maps, read_image, stream_map_updates
 from hotkeys import (
@@ -48,7 +49,7 @@ from win_overlay import LayeredCanvas, ScreenCapture
 from world_data import REGION_SCALE
 from world_legend import WORLD_MAP_HEADER_BOTTOM, world_legend_layout_for
 
-VERSION = "0.7.8"
+VERSION = "0.7.9"
 FRAME_INTERVAL = 1 / 60
 HELPERS_INTERVAL = 1 / 45
 WORLD_DETAIL_MIN_ZOOM = 0.38
@@ -75,25 +76,35 @@ close_handle = bind(KERNEL32, "CloseHandle", wt.BOOL, wt.HANDLE)
 process_path = bind(KERNEL32, "QueryFullProcessImageNameW", wt.BOOL, wt.HANDLE, wt.DWORD,
                     wt.LPWSTR, ct.POINTER(wt.DWORD))
 set_dpi = bind(USER32, "SetProcessDpiAwarenessContext", wt.BOOL, wt.HANDLE)
+window_dpi = bind(USER32, "GetDpiForWindow", wt.UINT, wt.HWND)
 begin_timer_period = bind(WINMM, "timeBeginPeriod", wt.UINT, wt.UINT)
 end_timer_period = bind(WINMM, "timeEndPeriod", wt.UINT, wt.UINT)
 
 
-def is_game(window):
+def window_process(window):
+    """Return the executable basename and any Win32 lookup error."""
     if not window:
-        return False
+        return None, None
+    ct.set_last_error(0)
     pid = wt.DWORD()
-    window_pid(window, ct.byref(pid))
+    if not window_pid(window, ct.byref(pid)):
+        return None, ct.get_last_error()
     process = open_process(0x1000, False, pid.value)
     if not process:
-        return False
+        return None, ct.get_last_error()
     try:
         buffer = ct.create_unicode_buffer(32768)
         length = wt.DWORD(len(buffer))
-        return bool(process_path(process, 0, buffer, ct.byref(length))
-                    and Path(buffer.value).name.casefold() == "diablo iv.exe")
+        if process_path(process, 0, buffer, ct.byref(length)):
+            return Path(buffer.value).name, None
+        return None, ct.get_last_error()
     finally:
         close_handle(process)
+
+
+def is_game_process(name):
+    name = (name or "").casefold()
+    return name.endswith(".exe") and "diablo" in name
 
 
 def client_bounds(window):
@@ -140,6 +151,7 @@ def work(
     english_enabled=lambda: False,
     bag_grid_enabled=None,
     sidebar_build_enabled=None,
+    diagnostic_state=None,
 ):
     publish(None, None, [], "loading")
     map_updates = queue.SimpleQueue()
@@ -151,6 +163,9 @@ def work(
     count = 0
     previous_window = previous_bounds = None
     game = world_visible = False
+    process_name = process_error = None
+    retry_process_at = 0.0
+    next_diagnostic_sample = 0.0
     last_build = None
     skill_tracking = SkillTracking()
     build_sidebar = False
@@ -202,10 +217,29 @@ def work(
                     logging.exception("Could not initialize map tracking; keeping other overlays active")
             window = foreground()
             changed_window = window != previous_window
-            if changed_window:
-                game = is_game(window)
+            if changed_window or (process_error is not None and started >= retry_process_at):
+                process_name, process_error = window_process(window)
+                game = is_game_process(process_name)
                 previous_window = window
+                retry_process_at = started + 1
             bounds = client_bounds(window) if game else None
+            diagnose = bool(diagnostic_state and diagnostic_state["open"])
+            if diagnose and (changed_window or started >= next_diagnostic_sample):
+                next_diagnostic_sample = started + .3
+                diagnostic_state["foreground"] = (game, process_error)
+                if process_error is not None:
+                    diagnostic_state["errors"]["process_lookup_win32"] = process_error
+                diagnostic_state["maps"] = len(tracker.regions) if tracker is not None else 0
+                if game:
+                    diagnostic_state["game"] = (process_name, bounds[2:] if bounds else None, window_dpi(window))
+                    if not bounds:
+                        diagnostic_state["capture"] = ("not_checked", None)
+                        diagnostic_state["tabs"] = None
+                    sample = bool(bounds)
+                else:
+                    sample = False
+            else:
+                sample = False
             if changed_window or bounds != previous_bounds:
                 if tracker is not None:
                     tracker.reset()
@@ -232,7 +266,7 @@ def work(
             build = selected_build()
             build_info_now = selected_build_aspects()
             if (
-                not enabled and not build and not build_info_now and not hud_enabled.is_set()
+                not diagnose and not enabled and not build and not build_info_now and not hud_enabled.is_set()
                 and not timers_enabled.is_set() and not bag_on
             ):
                 publish(None, None, [], "worms_disabled", count)
@@ -244,7 +278,10 @@ def work(
                 continue
             left, top, width, height = bounds
             pixels = capture.grab(left, top, width, height)
+            if sample:
+                sample_diagnostics(diagnostic_state, pixels, capture.last_error)
             if pixels is None:
+                publish(window, None, [], "waiting", count)
                 stopping.wait(.15)
                 continue
 
@@ -797,6 +834,13 @@ class Overlay:
                         continue
                     if rank[0][0] == "conflict":
                         self._draw_conflict_banner(x, y, radius, rank[0][1])
+                        continue
+                    if rank[0][0] == "diagnostic_test":
+                        text = rank[0][1]
+                        text_w, text_h = self.surface.measure_text(text, radius)
+                        self.surface.draw_rect(x, y, x + text_w + 24, y + text_h + 16,
+                                               fill="#18283b", outline="#65e5ff", width=2)
+                        self.surface.draw_text(x + 12, y + 8, text, "#ffffff", radius, anchor="nw")
                         continue
                     if rank[0][0] == "legend":
                         entries = rank[0][1]
@@ -1376,6 +1420,20 @@ def main():
     stopping = threading.Event()
     overlay_visible = threading.Event()
     overlay_visible.set()
+    diagnostic_state = {"open": False, "errors": {}}
+    test_deadline = test_until = 0.0
+    test_window = None
+    test_game = False
+
+    def start_overlay_test():
+        nonlocal test_deadline, test_until, test_window
+        test_deadline, test_until = time.monotonic() + 30, 0.0
+        test_window = None
+        diagnostic_state["test"] = ("armed", None)
+
+    def open_diagnostics():
+        show_diagnostics(root, language.get() == "English", VERSION, diagnostic_state,
+                         start_overlay_test, overlay_visible.is_set)
     map_labels_enabled = threading.Event()
     map_labels_enabled.set()
     updates = queue.Queue(maxsize=1)
@@ -1525,6 +1583,7 @@ def main():
         file_menu.add_separator()
         file_menu.add_command(label=strings["menu_exit"], command=root.destroy)
         help_menu.add_command(label=strings["menu_check_updates"], command=check_for_updates)
+        help_menu.add_command(label=strings["menu_diagnostics"], command=open_diagnostics)
         help_menu.add_separator()
         help_menu.add_command(label=strings["menu_about"], command=show_about)
         menubar.delete(0, "end")
@@ -1711,16 +1770,19 @@ def main():
                 english_enabled=lambda: english_ui["value"],
                 bag_grid_enabled=bag_grid_enabled,
                 sidebar_build_enabled=sidebar_build_enabled,
+                diagnostic_state=diagnostic_state,
             )
-        except Exception:
+        except Exception as exc:
+            diagnostic_state["worker_error"] = True
+            diagnostic_state["errors"]["recognition_worker"] = type(exc).__name__
             logging.exception("Overlay stopped")
             publish(None, None, [], "failed", CACHE / "overlay.log")
 
     next_frame = time.monotonic()
+    next_render_retry = 0.0
 
     def poll():
-        nonlocal message
-        nonlocal next_frame
+        nonlocal message, next_frame, next_render_retry, test_deadline, test_until, test_window, test_game
         try:
             message = updates.get_nowait()
         except queue.Empty:
@@ -1729,9 +1791,10 @@ def main():
         build_info = active_build_aspects
         english = language.get() == "English"
         world_legend_added = False
+        current_window = foreground()
         if not overlay_visible.is_set():
             bounds, markers = None, []
-        elif game != foreground():
+        elif game != current_window:
             bounds, markers = None, []
         elif key not in {"skill_targets", "paragon_targets"}:
             filtered = []
@@ -1807,9 +1870,44 @@ def main():
                 round(18 * scale), alert_y, alert_size,
                 ("conflict", prefix + ", ".join(build_info["duplicates"])),
             )]
-        if overlay.bounds != bounds or markers != poll.markers:
-            overlay.render(bounds, markers)
-            poll.markers = markers
+        now = time.monotonic()
+        testing = False
+        if test_deadline:
+            if test_window != current_window:
+                test_window = current_window
+                test_game = is_game_process(window_process(current_window)[0])
+            test_bounds = client_bounds(current_window) if test_game else None
+            if test_bounds and now < test_deadline:
+                if not test_until:
+                    test_until = now + 5
+                    test_deadline = test_until
+                    next_render_retry = 0
+                bounds = test_bounds
+                text = "D4Tools · Overlay test" if english else "D4Tools · 浮层测试"
+                size = overlay_px(bounds[3], 18, floor=16)
+                markers = [(24, round(bounds[3] * .3), size, ("diagnostic_test", text))]
+                testing = True
+            elif now >= test_deadline:
+                if not test_until:
+                    diagnostic_state["test"] = ("timeout", None)
+                test_deadline = 0.0
+        if (overlay.bounds != bounds or markers != poll.markers) and (not bounds or now >= next_render_retry):
+            try:
+                overlay.render(bounds, markers)
+            except (OSError, RuntimeError) as exc:
+                error = getattr(exc, "winerror", None)
+                diagnostic_state["render"] = ("failed", error)
+                diagnostic_state["errors"]["render"] = error if error is not None else type(exc).__name__
+                if testing:
+                    diagnostic_state["test"] = ("failed", error)
+                logging.exception("Overlay render failed")
+                next_render_retry = now + 1
+            else:
+                poll.markers = markers
+                if markers:
+                    diagnostic_state["render"] = ("ok", None)
+                if testing:
+                    diagnostic_state["test"] = ("shown", None)
         next_frame += FRAME_INTERVAL
         now = time.monotonic()
         if next_frame <= now:

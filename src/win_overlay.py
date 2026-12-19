@@ -442,6 +442,7 @@ class ScreenCapture:
 
     def grab(self, left, top, width, height):
         """Capture (left, top, width, height) into a BGRA uint8 ndarray, or None on transient failure."""
+        self.last_error = None
         if width <= 0 or height <= 0 or not self._src_dc or not self._mem_dc:
             return None
         if not self._ensure_dib(width, height):
@@ -454,9 +455,12 @@ class ScreenCapture:
         if not ok:
             _release_dc(None, self._src_dc)
             self._src_dc = _get_dc(None)
+            ct.set_last_error(0)
             ok = bool(self._src_dc) and _bit_blt(
                 self._mem_dc, 0, 0, width, height, self._src_dc, left, top, SRCCOPY
             )
+            if not ok:
+                self.last_error = ct.get_last_error() or None
         _select_object(self._mem_dc, old_bmp)
         if not ok:
             return None
@@ -670,7 +674,8 @@ class LayeredCanvas:
         pt_dst = wt.POINT(left, top)
         sz = SIZE(width, height)
         pt_src = wt.POINT(0, 0)
-        _update_layered_window(
+        ct.set_last_error(0)
+        if not _update_layered_window(
             self.handle,
             self._screen_dc,
             ct.byref(pt_dst),
@@ -680,7 +685,8 @@ class LayeredCanvas:
             0,
             ct.byref(self._blend),
             ULW_ALPHA,
-        )
+        ):
+            raise ct.WinError(ct.get_last_error())
 
     def show(self):
         _show_window(self.handle, SW_SHOWNA)
