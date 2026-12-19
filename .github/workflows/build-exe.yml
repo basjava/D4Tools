@@ -105,6 +105,21 @@ jobs:
       contents: write
 
     steps:
+      - name: Checkout release tag
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Read release notes from annotated tag
+        shell: bash
+        run: |
+          tag_type=$(git cat-file -t "$GITHUB_REF")
+          if [[ "$tag_type" == tag ]]; then
+            git for-each-ref --format='%(contents)' "$GITHUB_REF" > release-notes.md
+          else
+            touch release-notes.md
+          fi
+
       - name: Download EXE artifact
         uses: actions/download-artifact@v4
         with:
@@ -118,3 +133,4 @@ jobs:
             dist_upload/D4Tools.exe
             dist_upload/D4Tools-${{ needs.build.outputs.version }}-${{ needs.build.outputs.sha }}.exe
           generate_release_notes: true
+          body_path: release-notes.md

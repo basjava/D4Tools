@@ -4,6 +4,8 @@ import logging
 import os
 from pathlib import Path
 import re
+import sys
+from tempfile import TemporaryDirectory
 import time
 from urllib.request import Request, urlopen
 
@@ -15,6 +17,13 @@ from world_data import CELLARS, WORLD_EVENTS
 ORIGIN = "https://helltides.com"
 CACHE = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "D4HelltideOverlay"
 MANIFEST = CACHE / "maps.json"
+CACHE_TTL = 24 * 3600
+MAP_RETRY_SECONDS = 300
+
+
+def bundled_map_dir():
+    root = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent.parent))
+    return root / "assets" / "offline-maps"
 
 
 def fetch(path):
@@ -94,24 +103,18 @@ def read_image(path):
     return cv2.imdecode(np.frombuffer(path.read_bytes(), dtype=np.uint8), cv2.IMREAD_GRAYSCALE)
 
 
-def materialize(regions, download):
+def materialize(regions, download, directory=None):
+    directory = CACHE if directory is None else directory
     result = []
     for region in regions:
-        filename = CACHE / Path(region["path"]).name
+        filename = directory / Path(region["path"]).name
         wanted = tuple(reversed(region["size"]))
         if download:
-            try:
-                raw = fetch(region["path"])
-                updated = cv2.imdecode(np.frombuffer(raw, dtype=np.uint8), cv2.IMREAD_GRAYSCALE)
-                if updated is None or updated.shape != wanted:
-                    raise ValueError(f"Unexpected dimensions for {region['id']}")
-                temporary = filename.with_suffix(".tmp")
-                temporary.write_bytes(raw)
-                temporary.replace(filename)
-            except (OSError, ValueError, cv2.error):
-                if not filename.exists():
-                    raise
-                logging.warning("Using cached map for %s", region["id"], exc_info=True)
+            raw = fetch(region["path"])
+            updated = cv2.imdecode(np.frombuffer(raw, dtype=np.uint8), cv2.IMREAD_GRAYSCALE)
+            if updated is None or updated.shape != wanted:
+                raise ValueError(f"Unexpected dimensions for {region['id']}")
+            filename.write_bytes(raw)
         image = read_image(filename)
         if image is None or image.shape != wanted:
             raise ValueError(f"Invalid map image: {filename}")
@@ -133,25 +136,83 @@ def materialize(regions, download):
     return result
 
 
-def load_maps():
-    CACHE.mkdir(parents=True, exist_ok=True)
-    cached = MANIFEST.exists()
-    if cached and time.time() - MANIFEST.stat().st_mtime < 24 * 3600:
+def read_map_snapshot(manifest):
+    regions = json.loads(manifest.read_text(encoding="utf-8"))
+    if not isinstance(regions, list) or not regions:
+        raise ValueError("Empty or invalid map manifest")
+    return materialize(regions, False, manifest.parent)
+
+
+def local_map_snapshot():
+    """Choose a complete, decodable snapshot without waiting for the network."""
+    sources = (
+        ("cache", MANIFEST),
+        ("local offline pack", CACHE / "offline-maps" / "maps.json"),
+        ("bundled offline pack", bundled_map_dir() / "maps.json"),
+    )
+    for source, manifest in sources:
         try:
-            saved = json.loads(MANIFEST.read_text(encoding="utf-8"))
-            if isinstance(saved, list) and saved and all(isinstance(r, dict) and "markers" in r for r in saved):
-                return materialize(saved, False)
-        except (OSError, ValueError, cv2.error):
-            logging.warning("Repairing map cache", exc_info=True)
+            maps = read_map_snapshot(manifest)
+            fresh = source == "cache" and time.time() - manifest.stat().st_mtime < CACHE_TTL
+        except FileNotFoundError:
+            if manifest.is_file():
+                logging.warning("Map snapshot %s is missing an image", source, exc_info=True)
+            continue
+        except Exception:
+            logging.warning("Map snapshot %s is unusable", source, exc_info=True)
+            continue
+        logging.info("Maps loaded from %s (%d regions)", source, len(maps))
+        return maps, fresh
+    return [], False
+
+
+def refresh_map_snapshot():
+    CACHE.mkdir(parents=True, exist_ok=True)
+    regions = refresh()
+    # Validate the entire download before replacing any working cache files.
+    with TemporaryDirectory(prefix="maps-", dir=CACHE) as temporary:
+        staging = Path(temporary)
+        maps = materialize(regions, True, staging)
+        for image in staging.iterdir():
+            image.replace(CACHE / image.name)
+        manifest = staging / MANIFEST.name
+        manifest.write_text(json.dumps(regions), encoding="utf-8")
+        manifest.replace(MANIFEST)
+    return maps
+
+
+def stream_map_updates(publish, stopping, retry_seconds=MAP_RETRY_SECONDS):
+    """Run in a background thread. Lack of maps is not an overlay startup error."""
+    maps, fresh = local_map_snapshot()
+    if maps and not stopping.is_set():
+        publish(maps)
+    while not fresh and not stopping.is_set():
+        try:
+            updated = refresh_map_snapshot()
+        except Exception:
+            logging.warning(
+                "Map refresh failed; %s",
+                "keeping the offline snapshot" if maps else "map markers unavailable, other overlays continue",
+                exc_info=True,
+            )
+            if stopping.wait(retry_seconds):
+                return
+        else:
+            logging.info("Maps refreshed online (%d regions)", len(updated))
+            if not stopping.is_set():
+                publish(updated)
+            return
+
+
+def load_maps():
+    """Synchronous loader for the screenshot probe commands."""
+    maps, fresh = local_map_snapshot()
+    if fresh:
+        return maps
     try:
-        regions = refresh()
-        result = materialize(regions, True)
-        temporary = MANIFEST.with_suffix(".tmp")
-        temporary.write_text(json.dumps(regions), encoding="utf-8")
-        temporary.replace(MANIFEST)
-        return result
-    except (OSError, ValueError, cv2.error):
-        if not cached:
+        return refresh_map_snapshot()
+    except Exception:
+        if not maps:
             raise
-        logging.warning("Helltides refresh failed; using last saved coordinates", exc_info=True)
-        return materialize(json.loads(MANIFEST.read_text(encoding="utf-8")), False)
+        logging.warning("Map refresh failed; keeping the offline snapshot", exc_info=True)
+        return maps

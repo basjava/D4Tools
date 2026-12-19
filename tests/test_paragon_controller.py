@@ -49,6 +49,16 @@ def test_controller_focus_and_tooltip_do_not_move_locked_board_or_draw_over_card
         tracker.close()
 
 
+def test_sparse_node_survives_dimming_but_not_a_flat_tooltip():
+    board = np.full((360, 640), 24, dtype=np.uint8)
+    cv2.circle(board, (400, 180), 7, 175, 1)
+    marks = [(400., 180., 10.)]
+    dimmed = board - 8
+    assert visible_paragon_markers(board, dimmed, marks, (0., 0.), False) == marks
+    dimmed[160:200, 380:420] = 16
+    assert visible_paragon_markers(board, dimmed, marks, (0., 0.), False) == []
+
+
 def test_delayed_board_lock_tracks_real_pan_with_controller_overlay():
     before = board_image()
     translated = cv2.warpAffine(before, np.float32([[1, 0, 8], [0, 1, -5]]), (640, 360), borderValue=24)
