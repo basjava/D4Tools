@@ -274,6 +274,26 @@ class RuneIconScannerTests(unittest.TestCase):
     def test_no_templates_means_no_markers(self):
         self.assertEqual(bag_grid.RuneIconScanner().markers(_frame()), [])
 
+    def test_shared_stone_silhouette_separates_by_inner_glyph(self):
+        base = np.zeros((64, 64, 4), dtype=np.uint8)
+        rng = np.random.default_rng(42)
+        stone = np.zeros((64, 64), dtype=np.uint8)
+        cv2.circle(stone, (32, 32), 26, 1, -1)
+        base[:, :, 0:3][stone > 0] = rng.integers(75, 165, size=(int(stone.sum()), 3), dtype=np.uint8)
+        base[:, :, 3][stone > 0] = 255
+        img_a = base.copy()
+        img_b = base.copy()
+        # Small center glyphs that differ cleanly while the shared outer stone dominates full-icon NCC.
+        cv2.line(img_a, (24, 24), (40, 40), (90, 220, 250, 255), 3)
+        cv2.line(img_b, (24, 40), (40, 24), (90, 220, 250, 255), 3)
+        tmpl_a = icon_catalog.IconTemplate("ritual/Moni", "Moni", "莫尼", "magic", img_a)
+        tmpl_b = icon_catalog.IconTemplate("ritual/Noc", "Noc", "诺克", "rare", img_b)
+        scanner = bag_grid.RuneIconScanner([tmpl_a, tmpl_b])
+        frame = _frame()
+        _paste(frame, tmpl_a, _cell_rect("bag", 0, 1))
+        marks = scanner.markers(frame, english=False)
+        self.assertEqual([m[3][2] for m in marks if m[3][0] == "icon_label"], ["莫尼"])
+
 
 if __name__ == "__main__":
     unittest.main()

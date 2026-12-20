@@ -6,7 +6,7 @@ import cv2
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
-from paragon_highlight import ParagonTracking, paragon_view_shift, visible_paragon_markers
+from paragon_highlight import ParagonTracking, locate_boards, paragon_view_shift, visible_paragon_markers
 
 
 def board_image():
@@ -82,3 +82,49 @@ def test_no_board_evidence_does_not_display_stale_marks():
     other = np.random.default_rng(9).integers(0, 255, before.shape, dtype=np.uint8)
     assert paragon_view_shift(before, other, False) is None
     assert visible_paragon_markers(before, other, [(400., 180., 5.)], (0., 0.), False) == []
+
+
+def test_ctrl_grid_outline_around_nodes_does_not_hide_paragon_markers():
+    before = np.full((360, 640), 24, dtype=np.uint8)
+    step = 10
+    radius = step * .41
+    marks = [(300., 180., radius), (320., 180., radius), (340., 180., radius)]
+    for x, y, _r in marks:
+        cv2.circle(before, (round(x), round(y)), 3, 160, 1)
+    ctrl_held = before.copy()
+    for x, y, _r in marks:
+        cx, cy = round(x), round(y)
+        cv2.rectangle(ctrl_held, (cx - step // 2, cy - step // 2), (cx + step // 2, cy + step // 2), 190, 1)
+    assert visible_paragon_markers(before, ctrl_held, marks, (0., 0.), False) == marks
+    # A solid tooltip covering one node must still hide that marker.
+    cv2.rectangle(ctrl_held, (310, 170), (330, 190), 40, -1)
+    assert visible_paragon_markers(before, ctrl_held, marks, (0., 0.), False) == [marks[0], marks[2]]
+
+
+def test_locate_boards_prefers_full_aligned_board_over_shifted_edge_overlap():
+    # Asymmetric 15x15 Paragon-like board with internal empty holes (~105 nodes)
+    cells = []
+    for r in range(15):
+        for c in range(15):
+            if abs(r - 7) + abs(c - 7) <= 7 and not (3 <= r <= 5 and 2 <= c <= 4) and not (9 <= r <= 12 and 10 <= c <= 12):
+                cells.append((r, c))
+            elif r == 0 and 4 <= c <= 10:
+                cells.append((r, c))
+            elif c == 0 and 5 <= r <= 9:
+                cells.append((r, c))
+    cells = sorted(set(cells))
+    targets = [(0, 6), (4, 7), (7, 3), (7, 11), (11, 7)]
+    board = np.full((360, 640), 22, dtype=np.uint8)
+    step = 10.0
+    ox, oy = 445.0, 102.0
+    # Drop ~15% of nodes to mimic missed HoughCircles detections (allocated/glyph/legendary nodes).
+    rng = np.random.default_rng(7)
+    for r, c in cells:
+        if (r, c) not in targets and rng.random() < 0.15:
+            continue
+        cv2.circle(board, (round(ox + c * step), round(oy + r * step)), 4, 185, -1)
+    markers = locate_boards(board, [(cells, targets)], sidebar=True)
+    assert len(markers) == len(targets)
+    for (x, y, _radius), (tr, tc) in zip(markers, targets):
+        assert abs(x - (ox + tc * step)) < 2.5
+        assert abs(y - (oy + tr * step)) < 2.5

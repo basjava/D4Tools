@@ -113,8 +113,18 @@ def visible_paragon_markers(reference, image, markers, shift, sidebar):
         pad = max(2, round(radius + 1))
         area = np.s_[max(top, cy-pad):min(bottom, cy+pad+1), max(left, cx-pad):min(right, cx+pad+1)]
         patch = diff[area]
-        if not patch.size or float((patch > 24).mean()) > .22:
+        if not patch.size:
             continue
+        if float((patch > 24).mean()) > .22:
+            # Holding Ctrl draws a golden grid border on the cell perimeter while leaving the node core intact.
+            core = max(2, round(radius * .75))
+            inner = np.s_[max(top, cy-core):min(bottom, cy+core+1), max(left, cx-core):min(right, cx+core+1)]
+            inner_patch = diff[inner]
+            inner_before = cv2.meanStdDev(aligned[inner])[1].item() if inner_patch.size else 0.0
+            if (not inner_patch.size or float((inner_patch > 24).mean()) > .10
+                    or inner_before < 12
+                    or cv2.meanStdDev(image[inner])[1].item() < inner_before * .35):
+                continue
         # A dark tooltip can erase a sparse node while barely changing its background.
         before_contrast = cv2.meanStdDev(aligned[area])[1].item()
         if before_contrast >= 12 and cv2.meanStdDev(image[area])[1].item() < before_contrast * .35:
@@ -157,17 +167,26 @@ def board_bounds(shape, sidebar):
 @lru_cache(maxsize=256)
 def _board_template(cells, step):
     ys, xs = zip(*cells)
-    y0, x0 = min(ys), min(xs)
-    occupied = np.zeros((round((max(ys) - y0) * step) + 1,
-                         round((max(xs) - x0) * step) + 1), np.float32)
-    for y, x in cells:
-        occupied[round((y - y0) * step), round((x - x0) * step)] = 1
-    return x0, y0, occupied
+    y0, y1 = min(ys), max(ys)
+    x0, x1 = min(xs), max(xs)
+    cell_set = set(cells)
+    shape = (round((y1 - y0) * step) + 1, round((x1 - x0) * step) + 1)
+    occupied = np.zeros(shape, np.float32)
+    empty = np.zeros(shape, np.float32)
+    for y in range(y0, y1 + 1):
+        ry = round((y - y0) * step)
+        for x in range(x0, x1 + 1):
+            rx = round((x - x0) * step)
+            if (y, x) in cell_set:
+                occupied[ry, rx] = 1
+            else:
+                empty[ry, rx] = 1
+    return x0, y0, occupied, empty
 
 
 @lru_cache(maxsize=256)
 def _visible_counts(ch, cw, pad, cells, step):
-    _x0, _y0, occupied = _board_template(cells, step)
+    _x0, _y0, occupied, _empty = _board_template(cells, step)
     if occupied.shape[0] > ch + 2 * pad or occupied.shape[1] > cw + 2 * pad:
         return None
     visible = np.zeros((ch + 2 * pad, cw + 2 * pad), dtype=np.float32)
@@ -224,7 +243,7 @@ def locate_boards(gray, boards, sidebar=False):
             for i, (cells, targets) in enumerate(norm_boards):
                 if not cells or not targets:
                     continue
-                x0, y0, occupied = _board_template(cells, step)
+                x0, y0, occupied, empty = _board_template(cells, step)
                 if any(a > b for a, b in zip(occupied.shape, scores.shape)):
                     continue
                 hits = cv2.matchTemplate(scores, occupied, cv2.TM_CCORR)
@@ -233,15 +252,25 @@ def locate_boards(gray, boards, sidebar=False):
                 count = _visible_counts(ch, cw, pad, cells, step)
                 if count is None:
                     continue
-                quality = hits / np.maximum(count, 18)
-                quality[(hits < 17) | (count < 18)] = 0
-                _, ratio, _, (u, v) = cv2.minMaxLoc(quality)
+                # Penalize real nodes landing on holes inside the board template, and smooth
+                # small edge overlaps so they cannot beat a full-board alignment.
+                false_hits = cv2.matchTemplate(scores, empty, cv2.TM_CCORR) if empty.any() else 0.0
+                net = hits - 0.65 * false_hits
+                valid = (hits >= 17) & (count >= 18)
+                peak_score = np.where(valid, net / (count + 15.0), 0.0)
+                _, best_peak, _, (u, v) = cv2.minMaxLoc(peak_score)
+                if best_peak <= 0:
+                    continue
                 hits_at_peak = float(hits[v, u])
-                confidence = ratio * min(1, hits_at_peak / 29)
+                count_at_peak = float(count[v, u])
+                net_at_peak = float(net[v, u])
+                ratio = hits_at_peak / max(count_at_peak, 18.0)
+                net_ratio = net_at_peak / max(count_at_peak, 18.0)
+                confidence = net_ratio * min(1.0, hits_at_peak / 35.0)
                 threshold = .53 if len(cells) < 90 else .55
-                if ratio >= threshold and (best[i] is None or confidence > best[i][0]):
+                if ratio >= threshold and net_ratio >= threshold - .12 and (best[i] is None or confidence > best[i][0]):
                     best[i] = confidence, step, u - pad - x0 * step + left, v - pad - y0 * step + top
-        if any(best):
+        if any(m is not None and m[0] >= .75 for m in best):
             break
     accepted = []
     candidates = sorted((match[0], i, match) for i, match in enumerate(best) if match is not None)

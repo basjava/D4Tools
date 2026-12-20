@@ -51,6 +51,28 @@ def _box_red(frame, width, height, x0_h, y0, x1_h, y1):
     return _region_stats(frame, px0, round(height * y0), px1, round(height * y1))[0]
 
 
+_MOUSE_BAG_TABS = (
+    (.262, .218),
+    (.213, .169),
+    (.164, .120),
+    (.115, .071),
+    (.066, .022),
+)
+# Controller mode places RT on the right of the bag category tabs, shifting all five tabs left.
+_CONTROLLER_BAG_TABS = (
+    (.299, .260),
+    (.252, .213),
+    (.206, .167),
+    (.160, .121),
+    (.114, .075),
+)
+
+
+def _mouse_close_visible(frame, width, height):
+    # Mouse-mode Character panels have a crimson close (X) button under the top-right header.
+    return _box_red(frame, width, height, .042, .056, .004, .088) >= .12
+
+
 def _left_dialog_close_visible(frame, height):
     # NPC dialogs replace the Character top navigation with a second panel on the left.
     return _region_stats(
@@ -59,23 +81,14 @@ def _left_dialog_close_visible(frame, height):
     )[0] >= .12
 
 
-def right_sidebar_open(frame):
-    """Return True when a right-side Diablo IV panel (Character, Inventory, Abilities, etc.) is open."""
-    if frame is None or getattr(frame, "ndim", 0) < 3 or frame.shape[0] < 60 or frame.shape[1] < 100:
-        return False
-    if skill_tab_active(frame, sidebar=True) or paragon_tab_active(frame, sidebar=True):
-        return True
-    height, width = frame.shape[:2]
-
-    # Both Character layouts have a close (X) button in the top-right corner.
-    if _box_red(frame, width, height, .042, .056, .004, .088) < .12:
-        return False
-    if _left_dialog_close_visible(frame, height) and _character_bag_tab(frame, width, height):
-        return True
-
+def _sidebar_header_ok(frame, width, height):
     hdr_red, hdr_lum, hdr_p90 = _region_stats(
         frame, round(width * .65), round(height * .005), round(width * .97), round(height * .045),
     )
+    return .03 <= hdr_red <= .35 and hdr_lum <= 58 and hdr_p90 <= 85
+
+
+def _sidebar_edges_ok(frame, width, height):
     # Probe just inside the sidebar's dark inner vertical column (past the outer frame/level badge at ~0.64).
     edge_x0 = max(round(width * .640), round(width - height * .618))
     edge_x1 = max(edge_x0 + 2, round(width - height * .597))
@@ -86,9 +99,71 @@ def right_sidebar_open(frame):
         frame, round(width * .650), round(height * .940), round(width * .985), round(height * .992),
     )
     return (
-        .03 <= hdr_red <= .35 and hdr_lum <= 58 and hdr_p90 <= 85
-        and edge_red <= .08 and edge_lum <= 48 and edge_p90 <= 85
+        edge_red <= .08 and edge_lum <= 48 and edge_p90 <= 85
         and bot_lum <= 42 and bot_p90 <= 58
+    )
+
+
+def _sidebar_frame_ok(frame, width, height):
+    return _sidebar_header_ok(frame, width, height) and _sidebar_edges_ok(frame, width, height)
+
+
+def _controller_npc_header_visible(frame, width, height):
+    # Controller NPC dialogs replace the top-right nav with a dark top bar and centered Craft/Inventory toggle.
+    left_red, left_lum, left_p90 = _region_stats(
+        frame, round(width * .03), round(height * .005), round(width * .35), round(height * .045),
+    )
+    right_red, right_lum, right_p90 = _region_stats(
+        frame, round(width * .65), round(height * .005), round(width * .97), round(height * .045),
+    )
+    if not (
+        left_red <= .05 and left_lum <= 45 and left_p90 <= 65
+        and right_red <= .05 and right_lum <= 45 and right_p90 <= 65
+    ):
+        return False
+    c_left = _region_stats(
+        frame, round(width * .5 - height * .095), round(height * .008), round(width * .5), round(height * .048),
+    )[0]
+    c_right = _region_stats(
+        frame, round(width * .5), round(height * .008), round(width * .5 + height * .095), round(height * .048),
+    )[0]
+    return (c_left >= .20 and c_right <= .05) or (c_right >= .20 and c_left <= .05)
+
+
+def _controller_character_tab(frame, width, height):
+    # Controller mode replaces the top-right X with bottom hints and shifts the top nav left for RB.
+    top_slot1 = _box_red(frame, width, height, .248, .006, .202, .048)
+    top_slot2 = _box_red(frame, width, height, .184, .006, .138, .048)
+    if top_slot1 < .20 or top_slot2 > .05:
+        return None
+    return _active_bag_tab(frame, width, height, _CONTROLLER_BAG_TABS, .620, .666)
+
+
+def _controller_npc_tab(frame, width, height):
+    if not _controller_npc_header_visible(frame, width, height):
+        return None
+    return _active_bag_tab(frame, width, height, _CONTROLLER_BAG_TABS, .620, .666)
+
+
+def right_sidebar_open(frame):
+    """Return True when a right-side Diablo IV panel (Character, Inventory, Abilities, etc.) is open."""
+    if frame is None or getattr(frame, "ndim", 0) < 3 or frame.shape[0] < 60 or frame.shape[1] < 100:
+        return False
+    if skill_tab_active(frame, sidebar=True) or paragon_tab_active(frame, sidebar=True):
+        return True
+    height, width = frame.shape[:2]
+
+    if _mouse_close_visible(frame, width, height):
+        if _left_dialog_close_visible(frame, height) and _active_bag_tab(frame, width, height, _MOUSE_BAG_TABS, .616, .648):
+            return True
+        return _sidebar_frame_ok(frame, width, height)
+
+    # Controller mode hides the top-right close (X) button; confirm via dark sidebar frame + Character/bag tabs.
+    if not _sidebar_edges_ok(frame, width, height):
+        return False
+    return (
+        (_sidebar_header_ok(frame, width, height) and _controller_character_tab(frame, width, height) is not None)
+        or (_controller_npc_tab(frame, width, height) is not None)
     )
 
 
@@ -101,6 +176,8 @@ def character_sidebar_tab(frame, sidebar_open=None):
     if skill_tab_active(frame, sidebar=True) or paragon_tab_active(frame, sidebar=True):
         return None
     height, width = frame.shape[:2]
+    if not _mouse_close_visible(frame, width, height):
+        return _controller_character_tab(frame, width, height) or _controller_npc_tab(frame, width, height)
     # The standalone Character panel has an active helm icon in the top navigation.
     top_slot1 = _box_red(frame, width, height, .225, .008, .170, .048)
     top_slot2 = _box_red(frame, width, height, .155, .008, .105, .048)
@@ -108,16 +185,15 @@ def character_sidebar_tab(frame, sidebar_open=None):
         return None
     if top_slot1 < .16 and not _left_dialog_close_visible(frame, height):
         return None
-    return _character_bag_tab(frame, width, height)
+    return _active_bag_tab(frame, width, height, _MOUSE_BAG_TABS, .616, .648)
 
 
-def _character_bag_tab(frame, width, height):
+def _active_bag_tab(frame, width, height, boxes, y0, y1):
     # Bag category bar (Equipment, Talisman, Gems/Sockets, Consumables, Keys): require exactly one active tab.
-    tab1 = _box_red(frame, width, height, .262, .616, .218, .648)
-    tab2 = _box_red(frame, width, height, .213, .616, .169, .648)
-    tab3 = _box_red(frame, width, height, .164, .616, .120, .648)
-    tab4 = _box_red(frame, width, height, .115, .616, .071, .648)
-    tab5 = _box_red(frame, width, height, .066, .616, .022, .648)
+    tabs = tuple(_box_red(frame, width, height, x0, y0, x1, y1) for x0, x1 in boxes)
+    if sum(v >= .20 for v in tabs) != 1:
+        return None
+    tab1, tab2, tab3, tab4, tab5 = tabs
     if tab2 >= .20 and tab1 <= .06:
         return "talisman"
     if max(tab1, tab3, tab4, tab5) >= .20 and tab2 <= .06:
