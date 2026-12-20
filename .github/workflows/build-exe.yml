@@ -108,6 +108,7 @@ jobs:
       - name: Checkout release tag
         uses: actions/checkout@v4
         with:
+          ref: ${{ github.ref }}
           persist-credentials: false
 
       - name: Read release notes from annotated tag

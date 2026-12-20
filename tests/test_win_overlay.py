@@ -28,6 +28,29 @@ import win_overlay
 
 
 class WinOverlayTests(unittest.TestCase):
+    def test_game_process_accepts_renamed_diablo_executables(self):
+        self.assertTrue(overlay.is_game_process("Custom-DIABLO-client.exe"))
+        self.assertTrue(overlay.is_game_process("Diablo IV.exe"))
+        self.assertFalse(overlay.is_game_process("Battle.net.exe"))
+        self.assertFalse(overlay.is_game_process(None))
+
+    def test_diagnostics_distinguishes_capture_failure_and_black_frame(self):
+        from diagnostics import sample_diagnostics
+
+        state = {"errors": {}}
+        sample_diagnostics(state, None, 5)
+        self.assertEqual(state["capture"], ("failed", 5))
+        self.assertEqual(state["errors"]["capture"], 5)
+        pixels = np.zeros((720, 1280, 4), dtype=np.uint8)
+        pixels[:, :, 3] = 255
+        sample_diagnostics(state, pixels, None)
+        self.assertEqual(state["capture"], ("dark", None))
+        self.assertIsNone(state["tabs"])
+        pixels[:, :, :3] = 24
+        sample_diagnostics(state, pixels, None)
+        self.assertEqual(state["capture"], ("ok", None))
+        self.assertEqual(state["tabs"], (False, False))
+
     def test_overlay_renders_all_marker_types_and_preserves_visibility_on_empty_frame(self):
         ov = overlay.Overlay()
         try:
