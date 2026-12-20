@@ -10,7 +10,7 @@ ICON_MATCH_THRESHOLD = 0.62
 ICON_MATCH_MARGIN = 0.05
 ICON_SCALES = (0.78, 0.85, 0.92, 1.0)
 ICON_BATCH = 4
-ICON_SHORTLIST = 4
+ICON_SHORTLIST = 6
 ICON_COARSE_FLOOR = 0.4
 ICON_RECHECK_SECONDS = 0.35
 ICON_EMPTY_STD = 7.0
@@ -103,23 +103,39 @@ class RuneIconScanner:
         self._prepared[side] = prepared
         return prepared
 
-    def _score_side(self, patch_f, background, side, scores, only=None):
+    def _score_side(self, patch_f, background, side, scores, only=None, with_glyph=False):
         if side > patch_f.shape[0] or side > patch_f.shape[1]:
             return
+        i0, i1 = round(side * 0.22), round(side * 0.78)
         for template, premultiplied, inverse in self._scaled(side):
             if only is not None and template.key not in only:
                 continue
             composite = premultiplied + background * inverse
             result = cv2.matchTemplate(patch_f, composite, cv2.TM_CCOEFF_NORMED)
-            score = float(np.nan_to_num(result.max(), nan=0.0, posinf=0.0, neginf=0.0))
-            if score > scores.get(template.key, (-1.0, None))[0]:
-                scores[template.key] = (score, template)
+            if not with_glyph:
+                score = float(np.nan_to_num(result.max(), nan=0.0, posinf=0.0, neginf=0.0))
+                if score > scores.get(template.key, (-1.0, None))[0]:
+                    scores[template.key] = (score, template)
+                continue
+            _, raw_score, _, (mx, my) = cv2.minMaxLoc(result)
+            score = float(np.nan_to_num(raw_score, nan=0.0, posinf=0.0, neginf=0.0))
+            sub_patch = patch_f[my + i0:my + i1, mx + i0:mx + i1]
+            sub_tmpl = composite[i0:i1, i0:i1]
+            if sub_patch.shape == sub_tmpl.shape and sub_patch.size >= 16:
+                glyph = cv2.matchTemplate(sub_patch, sub_tmpl, cv2.TM_CCOEFF_NORMED)[0, 0]
+                glyph_score = float(np.nan_to_num(glyph, nan=0.0, posinf=0.0, neginf=0.0))
+            else:
+                glyph_score = score
+            combined = 0.5 * score + 0.5 * glyph_score
+            if combined > scores.get(template.key, (-1.0, -1.0, None))[0]:
+                scores[template.key] = (combined, score, template)
 
     def classify(self, gray, rect):
         """Return ``(template, score)`` for the best rune icon in ``rect`` or ``(None, score)``.
 
         A half-resolution pass over every template and scale shortlists candidates; only the
-        shortlist is verified at full resolution.
+        shortlist is verified at full resolution, reranking by the inner glyph crop so runes
+        sharing the same stone silhouette stay separable.
         """
         x0, y0, x1, y1 = rect
         height, width = gray.shape[:2]
@@ -144,15 +160,19 @@ class RuneIconScanner:
             return None, 0.0
         fine = {}
         for scale in ICON_SCALES:
-            self._score_side(patch_f, background, max(12, round(cell_side * scale)), fine, only=shortlist)
+            self._score_side(
+                patch_f, background, max(12, round(cell_side * scale)), fine,
+                only=shortlist, with_glyph=True,
+            )
         if not fine:
             return None, 0.0
         ranked = sorted(fine.values(), key=lambda item: item[0], reverse=True)
-        best_score, best = ranked[0]
+        best_combined, best_full, best = ranked[0]
         runner_up = ranked[1][0] if len(ranked) > 1 else -1.0
-        if best_score < ICON_MATCH_THRESHOLD or best_score - runner_up < ICON_MATCH_MARGIN:
-            return None, best_score
-        return best, best_score
+        if (best_full < ICON_MATCH_THRESHOLD or best_combined < ICON_MATCH_THRESHOLD
+                or best_combined - runner_up < ICON_MATCH_MARGIN):
+            return None, best_full
+        return best, best_full
 
     def markers(self, gray, watched=frozenset(), english=False, tooltip_box=None, budget=ICON_BATCH):
         """Overlay markers for recognised rune cells; classifies at most ``budget`` changed cells per call."""

@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "entries": [
+    {
+      "key": "ritual/Nagu",
+      "name_en": "Nagu",
+      "name_zh": "纳古",
+      "rarity": "rare",
+      "file": "ritual_Nagu.png"
+    }
+  ]
+}

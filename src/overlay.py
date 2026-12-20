@@ -885,7 +885,7 @@ class Overlay:
                     self.surface.draw_text(x, y, text, color, radius)
                     continue
                 if rank[0] == "paragon":
-                    self.surface.draw_rect(x - radius, y - radius, x + radius, y + radius, outline="#65e5ff", width=3)
+                    self.surface.draw_rect(x - radius, y - radius, x + radius, y + radius, outline="#ffca65", width=3)
                     continue
                 self.surface.draw_rect(x - radius, y - radius, x + radius, y + radius, outline="#ffca65", width=3)
                 self.surface.draw_text(x + radius + 5, y - radius, str(rank[0]), "#ffca65", 16, anchor="w")

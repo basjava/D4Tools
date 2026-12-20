@@ -454,6 +454,87 @@ class WinOverlayTests(unittest.TestCase):
         self.assertFalse(hud_readout.right_sidebar_open(frame))
         self.assertIsNone(hud_readout.character_sidebar_tab(frame))
 
+    def test_controller_character_sidebar_tabs(self):
+        import hud_readout
+
+        def make_frame(width, height):
+            frame = np.full((height, width, 3), (110, 115, 120), dtype=np.uint8)
+            frame[:, round(width * .640):] = (24, 24, 24)
+            frame[round(height * .005):round(height * .045), round(width * .65):round(width * .97)] = (38, 38, 40)
+            # Active Character icon shifted left for RB; no top-right close (X) button.
+            frame[round(height * .008):round(height * .046), round(width - height * .243):round(width - height * .206)] = (22, 24, 145)
+            return frame
+
+        def light_tab(frame, idx):
+            height, width = frame.shape[:2]
+            x0_h, x1_h = hud_readout._CONTROLLER_BAG_TABS[idx]
+            frame[round(height * .624):round(height * .660), round(width - height * (x0_h - .004)):round(width - height * (x1_h + .004))] = (22, 24, 145)
+
+        for width in (1280, 1380):
+            with self.subTest(width=width):
+                blank = make_frame(width, 720)
+                self.assertFalse(hud_readout.right_sidebar_open(blank))
+                self.assertIsNone(hud_readout.character_sidebar_tab(blank))
+
+                for tab_idx, expected in ((0, "equip"), (1, "talisman"), (2, "equip")):
+                    frame = make_frame(width, 720)
+                    light_tab(frame, tab_idx)
+                    self.assertTrue(hud_readout.right_sidebar_open(frame))
+                    self.assertEqual(hud_readout.character_sidebar_tab(frame), expected)
+                    self.assertEqual(hud_readout.read_hud(frame), [])
+
+                # Two lit bag tabs or lit Abilities icon must stay rejected.
+                double_tab = make_frame(width, 720)
+                light_tab(double_tab, 0)
+                light_tab(double_tab, 1)
+                self.assertFalse(hud_readout.right_sidebar_open(double_tab))
+                self.assertIsNone(hud_readout.character_sidebar_tab(double_tab))
+
+                abilities = make_frame(width, 720)
+                light_tab(abilities, 0)
+                abilities[round(720 * .008):round(720 * .046), round(width - 720 * .180):round(width - 720 * .142)] = (22, 24, 145)
+                self.assertFalse(hud_readout.right_sidebar_open(abilities))
+                self.assertIsNone(hud_readout.character_sidebar_tab(abilities))
+
+    def test_controller_character_tabs_during_npc_dialog(self):
+        import hud_readout
+
+        def make_frame(width=1380, height=720, left_lit=False, right_lit=True):
+            frame = np.full((height, width, 3), (110, 115, 120), dtype=np.uint8)
+            frame[:, round(width * .640):] = (24, 24, 24)
+            frame[:round(height * .050), :] = (18, 18, 20)
+            if left_lit:
+                frame[round(height * .010):round(height * .046), round(width * .5 - height * .094):round(width * .5)] = (22, 24, 145)
+            if right_lit:
+                frame[round(height * .010):round(height * .046), round(width * .5):round(width * .5 + height * .094)] = (22, 24, 145)
+            return frame
+
+        def light_tab(frame, idx):
+            height, width = frame.shape[:2]
+            x0_h, x1_h = hud_readout._CONTROLLER_BAG_TABS[idx]
+            frame[round(height * .624):round(height * .660), round(width - height * x0_h):round(width - height * x1_h)] = (22, 24, 145)
+
+        blank = make_frame()
+        self.assertFalse(hud_readout.right_sidebar_open(blank))
+        self.assertIsNone(hud_readout.character_sidebar_tab(blank))
+
+        for tab_idx, expected in ((0, "equip"), (1, "talisman"), (2, "equip")):
+            frame = make_frame()
+            light_tab(frame, tab_idx)
+            self.assertTrue(hud_readout.right_sidebar_open(frame))
+            self.assertEqual(hud_readout.character_sidebar_tab(frame), expected)
+
+        left_focus = make_frame(left_lit=True, right_lit=False)
+        light_tab(left_focus, 1)
+        self.assertTrue(hud_readout.right_sidebar_open(left_focus))
+        self.assertEqual(hud_readout.character_sidebar_tab(left_focus), "talisman")
+
+        for left_lit, right_lit in ((True, True), (False, False)):
+            bad = make_frame(left_lit=left_lit, right_lit=right_lit)
+            light_tab(bad, 0)
+            self.assertFalse(hud_readout.right_sidebar_open(bad))
+            self.assertIsNone(hud_readout.character_sidebar_tab(bad))
+
     def test_sidebar_build_panel_data_and_overlay_render(self):
         self.assertIn("sidebar_build", ui_icons.ICON_SPECS)
         self.assertIn("sidebar_build", translations.TEXT["简体中文"])
