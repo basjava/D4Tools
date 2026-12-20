@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import sys
 import time
 from collections import defaultdict
 from dataclasses import dataclass
@@ -32,6 +33,11 @@ def cache_root():
 
 def template_dir():
     return cache_root() / "icon-templates" / "runes"
+
+
+def bundled_template_dir():
+    base = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent.parent))
+    return base / "assets" / "rune-templates"
 
 
 def watched_runes_path():
@@ -186,9 +192,7 @@ def _read_index(folder):
     return payload
 
 
-def load_templates(folder=None):
-    """Load cached rune templates; empty list when nothing has been built yet."""
-    folder = folder or template_dir()
+def _load_folder(folder):
     payload = _read_index(folder)
     if not payload:
         return []
@@ -205,11 +209,29 @@ def load_templates(folder=None):
     return templates
 
 
+def load_templates(folder=None):
+    """Load cached rune templates; empty list when nothing has been built yet.
+
+    When loading from the default cache directory, bundled fallback templates fill
+    entries missing from the upstream catalog (e.g. duplicate-UV drops like Nagu).
+    """
+    use_fallback = folder is None
+    templates = _load_folder(folder or template_dir())
+    if use_fallback:
+        seen = {t.key for t in templates}
+        for template in _load_folder(bundled_template_dir()):
+            if template.key not in seen:
+                templates.append(template)
+                seen.add(template.key)
+    return templates
+
+
 def ensure_rune_templates(folder=None, force=False, **fetchers):
     """Load templates, refreshing from the catalog when missing or older than two weeks.
 
     Network failures keep whatever is already cached.
     """
+    use_default = folder is None
     folder = folder or template_dir()
     payload = _read_index(folder)
     stale = payload is None or time.time() - float(payload.get("built") or 0) > MAX_AGE_SECONDS
@@ -219,7 +241,7 @@ def ensure_rune_templates(folder=None, force=False, **fetchers):
             LOGGER.info("Cached %d rune icon templates", count)
         except Exception:
             LOGGER.info("Rune icon catalog refresh failed", exc_info=True)
-    return load_templates(folder)
+    return load_templates(None if use_default else folder)
 
 
 def load_watched_runes(path=None):

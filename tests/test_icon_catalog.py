@@ -294,6 +294,20 @@ class RuneIconScannerTests(unittest.TestCase):
         marks = scanner.markers(frame, english=False)
         self.assertEqual([m[3][2] for m in marks if m[3][0] == "icon_label"], ["莫尼"])
 
+    def test_bundled_fallback_loads_nagu_when_missing_from_cache(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cache = Path(tmp)
+            (cache / "index.json").write_text(
+                json.dumps({"version": icon_catalog.INDEX_VERSION, "built": time.time(), "entries": []}),
+                encoding="utf-8",
+            )
+            with mock.patch.object(icon_catalog, "template_dir", return_value=cache):
+                loaded = icon_catalog.ensure_rune_templates()
+        by_key = {t.key: t for t in loaded}
+        self.assertIn("ritual/Nagu", by_key)
+        self.assertEqual(by_key["ritual/Nagu"].label(False), "纳古")
+        self.assertEqual(by_key["ritual/Nagu"].label(True), "Nagu")
+
 
 if __name__ == "__main__":
     unittest.main()
