@@ -7,6 +7,16 @@ import numpy as np
 
 from skill_highlight import abilities_tab_active, ability_x, unchanged_fraction
 
+PATCH_DIFF_LEVEL = 24
+PATCH_CHANGE_FRACTION = 0.22
+CORE_CHANGE_FRACTION = 0.10
+CORE_RADIUS_RATIO = 0.75
+CORE_MIN_SIDE = 2
+CORE_MIN_CONTRAST = 12
+CORE_CONTRAST_KEEP_RATIO = 0.35
+HINT_BOX_CORE_INSET = 2
+MARKER_PAD_MIN = 2
+
 
 class ParagonTracking:
     def __init__(self):
@@ -110,24 +120,25 @@ def visible_paragon_markers(reference, image, markers, shift, sidebar):
         if not (left + radius < px < right - radius and top + radius < py < bottom - radius):
             continue
         cx, cy = round(px), round(py)
-        pad = max(2, round(radius + 1))
+        pad = max(MARKER_PAD_MIN, round(radius + 1))
         area = np.s_[max(top, cy-pad):min(bottom, cy+pad+1), max(left, cx-pad):min(right, cx+pad+1)]
         patch = diff[area]
         if not patch.size:
             continue
-        if float((patch > 24).mean()) > .22:
-            # Holding Ctrl draws a golden grid border on the cell perimeter while leaving the node core intact.
-            core = max(2, round(radius * .75))
+        if float((patch > PATCH_DIFF_LEVEL).mean()) > PATCH_CHANGE_FRACTION:
+            # Ctrl grids and our own hint boxes change the cell rim while the node core stays visible.
+            core = max(CORE_MIN_SIDE, round(radius * CORE_RADIUS_RATIO))
+            core = min(core, max(CORE_MIN_SIDE, round(radius) - HINT_BOX_CORE_INSET))
             inner = np.s_[max(top, cy-core):min(bottom, cy+core+1), max(left, cx-core):min(right, cx+core+1)]
             inner_patch = diff[inner]
             inner_before = cv2.meanStdDev(aligned[inner])[1].item() if inner_patch.size else 0.0
-            if (not inner_patch.size or float((inner_patch > 24).mean()) > .10
-                    or inner_before < 12
-                    or cv2.meanStdDev(image[inner])[1].item() < inner_before * .35):
+            if (not inner_patch.size or float((inner_patch > PATCH_DIFF_LEVEL).mean()) > CORE_CHANGE_FRACTION
+                    or inner_before < CORE_MIN_CONTRAST
+                    or cv2.meanStdDev(image[inner])[1].item() < inner_before * CORE_CONTRAST_KEEP_RATIO):
                 continue
         # A dark tooltip can erase a sparse node while barely changing its background.
         before_contrast = cv2.meanStdDev(aligned[area])[1].item()
-        if before_contrast >= 12 and cv2.meanStdDev(image[area])[1].item() < before_contrast * .35:
+        if before_contrast >= CORE_MIN_CONTRAST and cv2.meanStdDev(image[area])[1].item() < before_contrast * CORE_CONTRAST_KEEP_RATIO:
             continue
         visible.append((px, py, radius))
     return visible

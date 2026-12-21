@@ -29,7 +29,7 @@ All modules are organized in a numbered two-column control window (`1–9`) with
 - **4–7. World Event Timers (Helltide / Boss / Legion)**: Hugs the outer bottom edge of the minimap without covering the Torment badge, tracking **both the base-Sanctuary Helltide (starts at `:00`) and the Expansion Helltide (starts at `:30`, Nahantu / Skovos)**, each lasting 55 minutes followed by a 5-minute cooldown, alongside World Boss and Legion timers.
 - **8. Bag Rune Icon Recognition**: Backpack (`3×11`) and stash (`5×10`) runes are labelled in-cell without hovering (Ritual/Invocation colors) and runes in `watched-runes.json` get a gold frame (icon templates come from InfinityBuilds and are cached locally).
 - **9. Sidebar Gear & Talisman**: Automatically detects the in-game Character sidebar's **Equipment** and **Talisman** tabs (with multi-anchor & minimap guards so it never flickers in open-world combat), placing 2-line **Aspect/Unique + Gem/Rune** labels next to each paper-doll slot and quality-colored Seal/Charm labels directly beneath each Talisman wheel socket (hiding only pills overlapped by hover tooltips).
-- **Global hotkeys / Update check**: Customizable global hotkeys with automatic conflict repair; quiet startup update check against GitHub Releases, plus **Help → Check for updates**.
+- **Global hotkeys / Update check**: Customizable global hotkeys with automatic conflict repair, including chords such as `Ctrl+Shift+H` and standalone `F1`–`F12`; quiet startup update check against GitHub Releases, plus **Help → Check for updates**.
 - **4K High-DPI & Flicker-Free Click-Through Canvas**: Dynamically scales the two-column control grid, modals, and 2160p overlay font caps for 4K monitors, rendered via Win32 `UpdateLayeredWindow` + GDI+ so cursor clicks and scrolling pass straight through to the game without cursor flicker.
 
 ## Development Progress ([PRD](docs/PRD.md))
@@ -39,7 +39,7 @@ All modules are organized in a numbered two-column control window (`1–9`) with
 - **Phase 2 — Build, Paragon & Aspect Loop** (`F-05`, `F-07`): ✅ Done (D2Core/Maxroll/D4Builds imports, Mobalytics/InfinityBuilds WebView2 import, sidebar gear & talisman annotations, fast Paragon matching, unlock/rotation/glyph plan, duplicate aspect conflict warnings)
 - **Phase 3 — Bag Intelligence** (`F-09`): ✅ Done (backpack/stash rune icon recognition)
 - **Phase 4 — Polish**: ⏳ In progress (stable release **v0.7.10**)
-  - ✅ Global hotkeys (customizable; conflict auto-repair; registration failures take priority in status)
+  - ✅ Global hotkeys (customizable chords or standalone F1–F12; conflict auto-repair; registration failures take priority in status)
   - ✅ GitHub Actions: EXE build on every branch push; `v*` tags publish Releases
   - ✅ Quiet startup update check + **Help → Check for updates** (non-blocking)
   - Remaining: UI theming / style customization
@@ -54,7 +54,7 @@ All modules are organized in a numbered two-column control window (`1–9`) with
 1. Download or build `D4Tools.exe` from [GitHub Releases](https://github.com/basjava/D4Tools/releases/latest).
 2. Enable modules `1–9` and map highlight filters in the control window, or click **2. Build reference** to paste a **D2Core**, **Maxroll**, **D4Builds**, **Mobalytics**, or **InfinityBuilds** link. The last two open a local WebView2 window; choose **Read build** after the page is visible.
 3. Switch back to Diablo IV; click **Exit overlay** in the control window when done.
-4. Default global hotkeys: `Ctrl+Shift+H` show/hide overlay, `Ctrl+Shift+M` toggle map text overlays — customize or disable them in the control window. Features / map layers / hotkeys sections can be collapsed via their headers.
+4. Default global hotkeys: `Ctrl+Shift+H` show/hide overlay, `Ctrl+Shift+M` toggle map text overlays — customize them in the control window as a chord or a standalone `F1`–`F12` key, or disable them. Features / map layers / hotkeys sections can be collapsed via their headers.
 5. Use **Help → Check for updates** when you want a manual release check (a quiet check also runs shortly after launch).
 
 You can switch between **English** and **简体中文** at any time; settings are persisted automatically.

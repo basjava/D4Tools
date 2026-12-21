@@ -84,6 +84,55 @@ def test_no_board_evidence_does_not_display_stale_marks():
     assert visible_paragon_markers(before, other, [(400., 180., 5.)], (0., 0.), False) == []
 
 
+def _draw_paragon_hint_boxes(image, marks):
+    boxed = image.copy()
+    for x, y, radius in marks:
+        cx, cy, half = round(x), round(y), max(2, round(radius))
+        cv2.rectangle(boxed, (cx - half, cy - half), (cx + half, cy + half), 210, 2)
+    return boxed
+
+
+def test_overlay_hint_boxes_do_not_hide_paragon_markers():
+    before = np.full((360, 640), 24, dtype=np.uint8)
+    step = 10
+    radius = step * .41
+    marks = [(300., 180., radius), (320., 180., radius), (340., 180., radius)]
+    for x, y, _r in marks:
+        cv2.circle(before, (round(x), round(y)), 3, 160, 1)
+    boxed = _draw_paragon_hint_boxes(before, marks)
+    assert visible_paragon_markers(before, boxed, marks, (0., 0.), False) == marks
+    # Native tooltip covering one node must still hide that marker.
+    cv2.rectangle(boxed, (310, 170), (330, 190), 40, -1)
+    assert visible_paragon_markers(before, boxed, marks, (0., 0.), False) == [marks[0], marks[2]]
+
+
+def test_locked_paragon_hints_stay_visible_when_capture_includes_overlay_boxes():
+    board = np.full((360, 640), 22, dtype=np.uint8)
+    step = 10.0
+    ox, oy = 445.0, 102.0
+    cells = [(r, c) for r in range(11) for c in range(11) if abs(r - 5) + abs(c - 5) <= 6]
+    targets = [(2, 5), (5, 2), (5, 8), (8, 5), (5, 5)]
+    for r, c in cells:
+        cv2.circle(board, (round(ox + c * step), round(oy + r * step)), 4, 185, -1)
+    boards = [(cells, targets)]
+    tracker = ParagonTracking()
+    shown = []
+    last = []
+    try:
+        for i in range(12):
+            frame = board if not last else _draw_paragon_hint_boxes(board, last)
+            marks = tracker.update(frame, boards, i / 60, True)
+            if tracker.pending is not None:
+                tracker.pending[0].result(timeout=2)
+            last = marks
+            shown.append(len(marks))
+    finally:
+        tracker.close()
+    locked = shown[1:]
+    assert locked
+    assert all(count == locked[0] and count > 0 for count in locked)
+
+
 def test_ctrl_grid_outline_around_nodes_does_not_hide_paragon_markers():
     before = np.full((360, 640), 24, dtype=np.uint8)
     step = 10

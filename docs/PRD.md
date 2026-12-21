@@ -80,7 +80,7 @@ D4Tools 是一款面向《暗黑破坏神 IV》（Diablo IV）PC 端的**纯免�
    - 控制窗已重构为“双列递增编号功能区（1~9）+ 地图高亮与筛选区”，各选项右侧配有大地图对应形状/颜色示意图标（`ui_icons.py`）。
    - 游戏内浮窗升级为 Win32 `UpdateLayeredWindow` + GDI+ 分层透明窗口，解决鼠标悬停闪烁问题。
 3. **全局热键系统（Hotkeys）** ✅ 已实现（Phase 4）
-   - Win32 `RegisterHotKey` 系统级热键（`hotkeys.py`）：默认 `Ctrl+Shift+H` 显示/隐藏浮窗、`Ctrl+Shift+M` 开关地图文字叠加；控制窗可总开关，占用失败时提示。
+   - Win32 `RegisterHotKey` 系统级热键（`hotkeys.py`）：默认 `Ctrl+Shift+H` 显示/隐藏浮窗、`Ctrl+Shift+M` 开关地图文字叠加；控制窗可总开关，可自定义组合键或单独的 `F1`–`F12`，占用失败时提示。
 4. **双语国际化（`translations.py`）** ✅ 已完成
    - 控制窗、游戏内图例、倒计时条、提示横幅均支持 `简体中文` 与 `English`。
 
