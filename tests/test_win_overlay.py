@@ -876,6 +876,32 @@ class WinOverlayTests(unittest.TestCase):
         self.assertTrue(any("静电奔涌 - 战术家" in line for line in plan))
         self.assertTrue("screenBoard" in profiles[0]["paragon"]["steps"][0]["data"][1])
 
+    def test_overlay_capture_visible_affinity_settings_and_icon(self):
+        import tempfile
+        from unittest.mock import patch
+        import settings
+        import ui_icons
+
+        calls = []
+        canvas = win_overlay.LayeredCanvas.__new__(win_overlay.LayeredCanvas)
+        canvas.handle = 12345
+        with patch.object(win_overlay, "_set_display_affinity", side_effect=lambda h, a: calls.append((h, a)) or True):
+            self.assertTrue(canvas.set_capture_visible(True))
+            self.assertTrue(canvas.set_capture_visible(False))
+        self.assertEqual(calls, [(12345, win_overlay.WDA_NONE), (12345, win_overlay.WDA_EXCLUDEFROMCAPTURE)])
+        self.assertEqual(win_overlay.WDA_NONE, 0x00)
+        self.assertEqual(win_overlay.WDA_EXCLUDEFROMCAPTURE, 0x11)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "settings.json"
+            payload = dict(settings.DEFAULTS)
+            payload["overlay_capture_visible"] = True
+            settings.save_settings(path, payload)
+            loaded = settings.load_settings(path)
+            self.assertTrue(loaded["overlay_capture_visible"])
+
+        self.assertIn("capture_visible", ui_icons.ICON_SPECS)
+
 
 if __name__ == "__main__":
     unittest.main()

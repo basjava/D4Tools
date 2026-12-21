@@ -13,7 +13,7 @@ import sys
 import threading
 import time
 import tkinter as tk
-from tkinter import font as tkfont, messagebox, ttk
+from tkinter import filedialog, font as tkfont, messagebox, ttk
 import webbrowser
 
 import cv2
@@ -23,6 +23,7 @@ from bag_grid import RuneIconScanner
 from icon_catalog import ensure_rune_templates, load_watched_runes
 from build_window import create_build_panel
 from diagnostics import sample_diagnostics, show_diagnostics
+from dungeon_map import DUNGEON_DIR_NAME, DungeonLibrary, DungeonTracker
 from event_timers import EventTimerStore
 from helltides_data import CACHE, load_maps, read_image, stream_map_updates
 from hotkeys import (
@@ -151,6 +152,8 @@ def work(
     english_enabled=lambda: False,
     bag_grid_enabled=None,
     sidebar_build_enabled=None,
+    dungeon_enabled=None,
+    dungeon_tracker=None,
     diagnostic_state=None,
 ):
     publish(None, None, [], "loading")
@@ -251,12 +254,15 @@ def work(
                 tooltip_box.reset()
                 hud_smoother.reset()
                 rune_icons.reset()
+                if dungeon_tracker is not None:
+                    dungeon_tracker.reset()
                 last_sidebar_tab = None
                 sidebar_tab_streak = 0
                 previous_bounds = bounds
             enabled = map_enabled.is_set() and tracker is not None
             bag_on = bool(bag_grid_enabled and bag_grid_enabled.is_set())
             sidebar_build_on = bool(sidebar_build_enabled is None or sidebar_build_enabled.is_set())
+            dungeon_on = bool(dungeon_enabled and dungeon_enabled.is_set() and dungeon_tracker is not None)
             if enabled != tracking_maps:
                 if tracker is not None:
                     tracker.reset()
@@ -267,7 +273,7 @@ def work(
             build_info_now = selected_build_aspects()
             if (
                 not diagnose and not enabled and not build and not build_info_now and not hud_enabled.is_set()
-                and not timers_enabled.is_set() and not bag_on
+                and not timers_enabled.is_set() and not bag_on and not dungeon_on
             ):
                 publish(None, None, [], "worms_disabled", count)
                 stopping.wait(.15)
@@ -406,11 +412,19 @@ def work(
 
             if not enabled:
                 sidebar_open = right_sidebar_open(pixels)
-                need_hud = (hud_enabled.is_set() or timers_enabled.is_set()) and not sidebar_open
+                need_hud = (hud_enabled.is_set() or timers_enabled.is_set() or dungeon_on) and not sidebar_open
                 hud_marks = hud_smoother.update(read_hud(pixels, sidebar_open=False), started) if need_hud else []
                 markers = list(hud_marks) if hud_enabled.is_set() and not sidebar_open else []
                 if timers_enabled.is_set() and not sidebar_open and hud_marks:
                     markers.append(timer_marker(width, height))
+                if dungeon_on and not sidebar_open:
+                    pred = dungeon_tracker.update(
+                        pixels, started,
+                        world_visible=False, sidebar_open=False,
+                        hud_active=bool(hud_marks), english=english_enabled(),
+                    )
+                    if pred is not None:
+                        markers.append((width, height, overlay_px(height, 10.5, floor=9), ("dungeon_pred", pred)))
                 helpers_gray = gray_frame() if bag_on else None
                 markers.extend(collect_screen_helpers(
                     bool(hud_marks) and not sidebar_open,
@@ -456,12 +470,20 @@ def work(
             map_count = len(markers)
             if not world_visible:
                 sidebar_open = right_sidebar_open(pixels)
-                need_hud = (hud_enabled.is_set() or timers_enabled.is_set()) and not sidebar_open
+                need_hud = (hud_enabled.is_set() or timers_enabled.is_set() or dungeon_on) and not sidebar_open
                 hud_marks = hud_smoother.update(read_hud(pixels, sidebar_open=False), started) if need_hud else []
                 if hud_enabled.is_set() and not sidebar_open:
                     markers.extend(hud_marks)
                 if timers_enabled.is_set() and not sidebar_open and (hud_marks or match):
                     markers.append(timer_marker(width, height))
+                if dungeon_on and not sidebar_open:
+                    pred = dungeon_tracker.update(
+                        pixels, started,
+                        world_visible=False, sidebar_open=False,
+                        hud_active=bool(hud_marks), english=english_enabled(),
+                    )
+                    if pred is not None:
+                        markers.append((width, height, overlay_px(height, 10.5, floor=9), ("dungeon_pred", pred)))
                 markers.extend(collect_screen_helpers(
                     bool(hud_marks) and not sidebar_open,
                     sidebar_open=sidebar_open,
@@ -485,6 +507,9 @@ class Overlay:
 
     def close(self):
         self.surface.close()
+
+    def set_capture_visible(self, visible):
+        return self.surface.set_capture_visible(visible)
 
     def _draw_timers(self, x, y, size, max_width, entries):
         colors = {
@@ -807,6 +832,30 @@ class Overlay:
                     self.surface.draw_text(cx + 1, ly + 1, ln, "#0f0b0a", fs, anchor="n")
                     self.surface.draw_text(cx, ly, ln, col, fs, anchor="n")
 
+    def _draw_dungeon_prediction(self, width, height, size, payload):
+        label, variant_id, conf_pct, variant_count, polygons, status_msg = payload
+        for pts in polygons:
+            if len(pts) >= 6:
+                self.surface.draw_polygon(pts, outline="#B865E5FF", width=2, fill="#3854D6FF")
+        if status_msg:
+            badge_text = status_msg
+        elif variant_id and conf_pct > 0:
+            badge_text = f"{label} · {conf_pct}% ({variant_count})"
+        else:
+            badge_text = f"{label} · #{variant_count}"
+        pad_x = max(10, round(size * 0.9))
+        pad_y = max(4, round(size * 0.4))
+        tw, _ = self.surface.measure_text(badge_text, size)
+        box_w = tw + pad_x * 2
+        box_h = size + pad_y * 2 + 4
+        bx0 = (width - box_w) * 0.5
+        by0 = round(height * 0.095)
+        self.surface.draw_rect(bx0, by0, bx0 + box_w, by0 + box_h, fill="#D8121820", outline="#65E5FF", width=1)
+        tx = bx0 + pad_x
+        ty = by0 + pad_y + 1
+        self.surface.draw_text(tx + 1, ty + 1, badge_text, "#090d12", size, anchor="nw")
+        self.surface.draw_text(tx, ty, badge_text, "#d6f7ff", size, anchor="nw")
+
     def render(self, bounds, markers):
         if not bounds:
             if self.visible:
@@ -872,6 +921,9 @@ class Overlay:
                         _, max_width, entries = rank[0]
                         if entries:
                             self._draw_timers(x, y, radius, max_width, entries)
+                        continue
+                    if rank[0][0] == "dungeon_pred":
+                        self._draw_dungeon_prediction(x, y, radius, rank[0][1])
                         continue
                     kind, value = rank[0]
                     if kind == "experience":
@@ -1118,9 +1170,13 @@ def main():
         prefs["timer_legion"] = bool(timer_legion.get())
         prefs["bag_grid_enabled"] = bool(bag_grid_checked.get())
         prefs["sidebar_build_enabled"] = bool(sidebar_build_checked.get())
+        prefs["dungeon_map_enabled"] = bool(dungeon_checked.get())
+        prefs["dungeon_auto_capture"] = bool(dungeon_auto_checked.get())
+        prefs["overlay_capture_visible"] = bool(capture_visible_checked.get())
         prefs["hotkeys_enabled"] = bool(hotkeys_checked.get())
         prefs["hotkey_toggle_overlay"] = hotkey_specs["toggle_overlay"]
         prefs["hotkey_toggle_map"] = hotkey_specs["toggle_map"]
+        prefs["hotkey_capture_dungeon"] = hotkey_specs["capture_dungeon"]
         prefs["section_features_expanded"] = bool(features_expanded.get())
         prefs["section_layers_expanded"] = bool(layers_expanded.get())
         prefs["section_hotkeys_expanded"] = bool(hotkeys_expanded.get())
@@ -1319,6 +1375,40 @@ def main():
         features, sidebar_build_checked, toggle_sidebar_build, "sidebar_build"
     )
 
+    dungeon_library = DungeonLibrary(CACHE / DUNGEON_DIR_NAME)
+    dungeon_auto_checked = tk.BooleanVar(value=bool(prefs.get("dungeon_auto_capture", True)))
+    dungeon_tracker = DungeonTracker(dungeon_library, auto_capture=bool(dungeon_auto_checked.get()))
+    dungeon_enabled = threading.Event()
+    dungeon_checked = tk.BooleanVar(value=bool(prefs.get("dungeon_map_enabled", False)))
+    if dungeon_checked.get():
+        dungeon_enabled.set()
+
+    def toggle_dungeon():
+        if dungeon_checked.get():
+            dungeon_enabled.set()
+        else:
+            dungeon_enabled.clear()
+            dungeon_tracker.reset()
+        persist_settings()
+
+    def toggle_dungeon_auto():
+        dungeon_tracker.set_auto_capture(bool(dungeon_auto_checked.get()))
+        persist_settings()
+
+    dungeon_cell, dungeon_check = make_icon_checkbutton(
+        features, dungeon_checked, toggle_dungeon, "dungeon_map"
+    )
+
+    capture_visible_checked = tk.BooleanVar(value=bool(prefs.get("overlay_capture_visible", False)))
+
+    def toggle_capture_visible():
+        overlay.set_capture_visible(bool(capture_visible_checked.get()))
+        persist_settings()
+
+    capture_visible_cell, capture_visible_check = make_icon_checkbutton(
+        features, capture_visible_checked, toggle_capture_visible, "capture_visible"
+    )
+
     build_panel = create_build_panel(
         content, language, select_build, CACHE / "build-history.json",
         on_build_aspects=select_build_aspects,
@@ -1368,6 +1458,92 @@ def main():
     register_feature(timer_legion_cell, timer_legion_check, lambda strings: strings["timer_legion"])
     register_feature(bag_grid_cell, bag_grid_check, lambda strings: strings["bag_grid"])
     register_feature(sidebar_build_cell, sidebar_build_check, lambda strings: strings["sidebar_build"])
+    register_feature(dungeon_cell, dungeon_check, lambda strings: strings["dungeon_map"])
+    register_feature(capture_visible_cell, capture_visible_check, lambda strings: strings["overlay_capture_visible"])
+
+    dungeon_controls_row = (len(feature_entries) + GRID_COLS - 1) // GRID_COLS
+
+    def capture_dungeon_action(*, quiet=False):
+        strings = TEXT[language.get()]
+        res = dungeon_tracker.capture_latest(english=language.get() == "English")
+        if res is None:
+            if not quiet:
+                messagebox.showinfo(strings["dungeon_map"], strings["dungeon_capture_none"], parent=root)
+            return
+        if not quiet:
+            action, desc = res
+            action_word = ("Added" if action == "added" else "Merged") if language.get() == "English" else (
+                "收录" if action == "added" else "合并补全"
+            )
+            messagebox.showinfo(
+                strings["dungeon_map"],
+                strings["dungeon_capture_ok"].format(action_word, desc),
+                parent=root,
+            )
+
+    def import_dungeon_pack():
+        strings = TEXT[language.get()]
+        path = filedialog.askopenfilename(
+            parent=root,
+            title=strings["dungeon_import"],
+            filetypes=[("Dungeon Pack", "*.zip"), ("All files", "*.*")],
+        )
+        if not path:
+            return
+        try:
+            added, merged = dungeon_library.import_pack(path)
+            messagebox.showinfo(
+                strings["dungeon_map"],
+                strings["dungeon_pack_imported"].format(added, merged),
+                parent=root,
+            )
+        except Exception as exc:
+            messagebox.showwarning(
+                strings["dungeon_map"],
+                strings["dungeon_pack_failed"].format(exc),
+                parent=root,
+            )
+
+    def export_dungeon_pack():
+        strings = TEXT[language.get()]
+        path = filedialog.asksaveasfilename(
+            parent=root,
+            title=strings["dungeon_export"],
+            defaultextension=".zip",
+            initialfile="d4-dungeon-pack.zip",
+            filetypes=[("Dungeon Pack", "*.zip")],
+        )
+        if not path:
+            return
+        try:
+            count_exported = dungeon_library.export_pack(path)
+            messagebox.showinfo(
+                strings["dungeon_map"],
+                strings["dungeon_pack_exported"].format(count_exported),
+                parent=root,
+            )
+        except Exception as exc:
+            messagebox.showwarning(
+                strings["dungeon_map"],
+                strings["dungeon_pack_failed"].format(exc),
+                parent=root,
+            )
+
+    dungeon_controls = ttk.Frame(features)
+    dungeon_controls.grid(
+        row=dungeon_controls_row, column=0, columnspan=3,
+        sticky="ew", padx=GRID_PADX, pady=(GRID_PADY, GRID_PADY),
+    )
+    dungeon_capture_btn = ttk.Button(dungeon_controls, width=8, command=capture_dungeon_action)
+    dungeon_capture_btn.pack(side="left", padx=(round(2 * dpi_scale), round(6 * dpi_scale)))
+    dungeon_import_btn = ttk.Button(dungeon_controls, width=8, command=import_dungeon_pack)
+    dungeon_import_btn.pack(side="left", padx=(0, round(6 * dpi_scale)))
+    dungeon_export_btn = ttk.Button(dungeon_controls, width=8, command=export_dungeon_pack)
+    dungeon_export_btn.pack(side="left")
+    dungeon_auto_check = ttk.Checkbutton(
+        dungeon_controls, variable=dungeon_auto_checked, command=toggle_dungeon_auto,
+    )
+    dungeon_auto_check.pack(side="left", padx=(round(8 * dpi_scale), 0))
 
     layers_title, layers_frame, sync_layers = make_collapsible_section(
         main_panel, layers_expanded, on_change=after_section_toggle,
@@ -1399,7 +1575,7 @@ def main():
     hotkeys_toggle = ttk.Checkbutton(hotkeys_frame, variable=hotkeys_checked)
     hotkeys_toggle.grid(row=0, column=0, columnspan=3, sticky="w", padx=GRID_PADX, pady=(0, GRID_PADY))
     hotkey_rows = {}
-    for offset, key in enumerate(("toggle_overlay", "toggle_map"), start=1):
+    for offset, key in enumerate(("toggle_overlay", "toggle_map", "capture_dungeon"), start=1):
         name_label = ttk.Label(hotkeys_frame)
         name_label.grid(row=offset, column=0, sticky="w", padx=GRID_PADX, pady=GRID_PADY)
         button_cell = ttk.Frame(hotkeys_frame)
@@ -1416,6 +1592,7 @@ def main():
     )
 
     overlay = Overlay(root)
+    overlay.set_capture_visible(bool(capture_visible_checked.get()))
     timer_store = EventTimerStore()
     stopping = threading.Event()
     overlay_visible = threading.Event()
@@ -1610,6 +1787,10 @@ def main():
         for number, widget, text_builder in feature_entries:
             suffix = " " if widget is build_button else ""
             widget.configure(text=f"{number}. {text_builder(strings)}{suffix}")
+        dungeon_capture_btn.configure(text=strings["dungeon_capture"])
+        dungeon_import_btn.configure(text=strings["dungeon_import"])
+        dungeon_export_btn.configure(text=strings["dungeon_export"])
+        dungeon_auto_check.configure(text=strings["dungeon_auto_capture"])
         for check, text_key in layer_widgets:
             check.configure(text=strings[text_key])
         root.update_idletasks()
@@ -1726,6 +1907,7 @@ def main():
         hotkey_service.stop()
         hotkey_service.bind(1, hotkey_specs["toggle_overlay"], lambda: on_ui(toggle_overlay_visibility), "toggle_overlay")
         hotkey_service.bind(2, hotkey_specs["toggle_map"], lambda: on_ui(toggle_map_labels), "toggle_map")
+        hotkey_service.bind(3, hotkey_specs["capture_dungeon"], lambda: on_ui(lambda: capture_dungeon_action(quiet=True)), "capture_dungeon")
         started = hotkey_service.start()
         if (sys.platform == "win32" and not started) or hotkey_service.failed:
             # Keep preference enabled so the next launch retries; registration beats conflict text.
@@ -1770,6 +1952,8 @@ def main():
                 english_enabled=lambda: english_ui["value"],
                 bag_grid_enabled=bag_grid_enabled,
                 sidebar_build_enabled=sidebar_build_enabled,
+                dungeon_enabled=dungeon_enabled,
+                dungeon_tracker=dungeon_tracker,
                 diagnostic_state=diagnostic_state,
             )
         except Exception as exc:
@@ -1835,6 +2019,9 @@ def main():
                         "sidebar_build",
                     }:
                         filtered.append(mark)
+                    elif tag == "dungeon_pred":
+                        if dungeon_enabled.is_set():
+                            filtered.append(mark)
                     elif hud_enabled.is_set():
                         filtered.append(mark)
                 elif map_labels_enabled.is_set() and worms_checked.get():
@@ -1924,6 +2111,7 @@ def main():
     finally:
         stopping.set()
         hotkey_service.stop()
+        dungeon_tracker.close()
         timer_store.close()
         overlay.close()
         if high_resolution_timer:

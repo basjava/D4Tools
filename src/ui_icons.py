@@ -110,6 +110,22 @@ def _draw_sidebar_build(img, s, k):
     cv2.circle(img, (c, 10 * k), max(1, round(1.1 * k)), _hex_bgra("#ff9438"), -1)
 
 
+def _draw_dungeon_map(img, _s, k):
+    cv2.rectangle(img, (2 * k, 2 * k), (14 * k, 14 * k), _hex_bgra("#121820"), -1)
+    cv2.rectangle(img, (2 * k, 2 * k), (14 * k, 14 * k), _hex_bgra("#c79256"), max(1, round(0.9 * k)))
+    cv2.rectangle(img, (4 * k, 4 * k), (7 * k, 10 * k), _hex_bgra("#54d6ff"), -1)
+    cv2.rectangle(img, (7 * k, 7 * k), (12 * k, 10 * k), _hex_bgra("#54d6ff"), -1)
+    cv2.rectangle(img, (9 * k, 10 * k), (12 * k, 12 * k), _hex_bgra("#65e5ff"), -1)
+
+
+def _draw_capture_visible(img, s, k):
+    c = s // 2
+    cv2.rectangle(img, (2 * k, 4 * k), (14 * k, 12 * k), _hex_bgra("#1d1a18"), -1)
+    cv2.rectangle(img, (2 * k, 4 * k), (14 * k, 12 * k), _hex_bgra("#7be3ff"), max(1, round(1.0 * k)))
+    cv2.rectangle(img, (5 * k, 2 * k), (11 * k, 4 * k), _hex_bgra("#7be3ff"), -1)
+    cv2.circle(img, (c, c), round(2.3 * k), _hex_bgra("#ffe24d"), max(1, round(1.0 * k)), cv2.LINE_AA)
+
+
 ICON_SPECS = {
     "worm": lambda i, s, k: _draw_ring(i, s, k, "#220b26", "#ef76ff", "#fff4ff"),
     "chest_mystery": lambda i, s, k: _draw_diamond(i, s, k, "#332005", "#ffd24d", "#fff7cc"),
@@ -127,6 +143,8 @@ ICON_SPECS = {
     "runes": _draw_runes,
     "bag_grid": _draw_bag_grid,
     "sidebar_build": _draw_sidebar_build,
+    "dungeon_map": _draw_dungeon_map,
+    "capture_visible": _draw_capture_visible,
 }
 
 

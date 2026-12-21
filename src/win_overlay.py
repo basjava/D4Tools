@@ -30,6 +30,7 @@ SWP_NOSIZE = 0x0001
 SWP_NOMOVE = 0x0002
 SWP_NOACTIVATE = 0x0010
 HWND_TOPMOST = wt.HWND(-1)
+WDA_NONE = 0x00
 WDA_EXCLUDEFROMCAPTURE = 0x11
 ULW_ALPHA = 0x02
 AC_SRC_OVER = 0x00
@@ -306,6 +307,16 @@ _gdip_draw_polygon = _bind(
     ct.POINTER(PointF),
     ct.c_int,
 )
+_gdip_fill_polygon = _bind(
+    GDIPLUS,
+    "GdipFillPolygon",
+    ct.c_int,
+    ct.c_void_p,
+    ct.c_void_p,
+    ct.POINTER(PointF),
+    ct.c_int,
+    ct.c_int,
+)
 _gdip_create_font_family = _bind(
     GDIPLUS,
     "GdipCreateFontFamilyFromName",
@@ -527,7 +538,7 @@ class LayeredCanvas:
         )
         if not self.handle:
             raise ct.WinError(ct.get_last_error())
-        if not _set_display_affinity(self.handle, WDA_EXCLUDEFROMCAPTURE):
+        if not self.set_capture_visible(False):
             logging.debug("Windows screen capture exclusion unavailable")
 
         self._screen_dc = _get_dc(None)
@@ -643,10 +654,15 @@ class LayeredCanvas:
         if outline:
             _gdip_draw_rect(self._graphics, self._pen(outline, width), ct.c_float(x0), ct.c_float(y0), ct.c_float(w), ct.c_float(h))
 
-    def draw_polygon(self, pts, outline, width=1):
+    def draw_polygon(self, pts, outline="", width=1, fill=""):
         count = len(pts) // 2
+        if count < 3:
+            return
         arr = (PointF * count)(*(PointF(pts[i * 2], pts[i * 2 + 1]) for i in range(count)))
-        _gdip_draw_polygon(self._graphics, self._pen(outline, width), arr, count)
+        if fill:
+            _gdip_fill_polygon(self._graphics, self._brush(fill), arr, count, 0)
+        if outline:
+            _gdip_draw_polygon(self._graphics, self._pen(outline, width), arr, count)
 
     def measure_text(self, text, size_px):
         bounds = RectF()
@@ -694,6 +710,12 @@ class LayeredCanvas:
 
     def ensure_topmost(self):
         _set_window_pos(self.handle, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE)
+
+    def set_capture_visible(self, visible: bool) -> bool:
+        if not self.handle:
+            return False
+        affinity = WDA_NONE if visible else WDA_EXCLUDEFROMCAPTURE
+        return bool(_set_display_affinity(self.handle, affinity))
 
     def hide(self):
         _show_window(self.handle, SW_HIDE)

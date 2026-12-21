@@ -21,9 +21,13 @@ DEFAULTS = {
     "timer_legion": True,
     "bag_grid_enabled": True,
     "sidebar_build_enabled": True,
+    "dungeon_map_enabled": False,
+    "dungeon_auto_capture": True,
+    "overlay_capture_visible": False,
     "hotkeys_enabled": True,
     "hotkey_toggle_overlay": "ctrl+shift+h",
     "hotkey_toggle_map": "ctrl+shift+m",
+    "hotkey_capture_dungeon": "ctrl+shift+d",
     "section_features_expanded": True,
     "section_layers_expanded": True,
     "section_hotkeys_expanded": True,
@@ -46,7 +50,7 @@ def load_settings(path):
                 settings[key] = data[key]
         if isinstance(data.get("language"), str):
             settings["language"] = data["language"]
-        for key in ("hotkey_toggle_overlay", "hotkey_toggle_map"):
+        for key in ("hotkey_toggle_overlay", "hotkey_toggle_map", "hotkey_capture_dungeon"):
             value = data.get(key)
             if isinstance(value, str) and value.strip():
                 settings[key] = value.strip().lower()
