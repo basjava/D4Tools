@@ -128,3 +128,44 @@ def test_locate_boards_prefers_full_aligned_board_over_shifted_edge_overlap():
     for (x, y, _radius), (tr, tc) in zip(markers, targets):
         assert abs(x - (ox + tc * step)) < 2.5
         assert abs(y - (oy + tr * step)) < 2.5
+
+def test_node_glow_does_not_blink_or_mask_tooltip():
+    before = board_image()
+    marks = [(304., 184., 5.)]
+    cv2.circle(before, (304, 184), 3, 180, 1)
+    tracker = ParagonTracking()
+    try:
+        tracker.image, tracker.markers = before, marks
+        for i, glow in enumerate([0, 30, 55, 30, 0] * 4):
+            frame = before.copy()
+            patch = frame[177:192, 297:312]
+            patch[:] = cv2.add(patch, glow)
+            assert tracker.update(frame, (), i / 30, False) == marks
+        frame[170:200, 290:320] = 30
+        assert tracker.update(frame, (), 1., False) == []
+        assert tracker.update(before, (), 1.1, False) == marks
+    finally:
+        tracker.close()
+
+
+def test_captured_green_outlines_do_not_break_board_lock():
+    tracker = ParagonTracking()
+    try:
+        gray = np.full((360, 640), 18, np.uint8)
+        marks = [(x, y, 3) for x in range(480, 536, 8) for y in range(120, 176, 8)]
+        for x, y, _ in marks:
+            cv2.circle(gray, (x, y), 1, 165, -1)
+        raw = cv2.cvtColor(cv2.resize(gray, (1920, 1080)), cv2.COLOR_GRAY2BGRA)
+        captured = raw.copy()
+        for x, y, r in marks:
+            cv2.rectangle(captured, ((x-r)*3, (y-r)*3), ((x+r)*3, (y+r)*3), (165, 214, 133, 255), 3)
+        def sample(frame):
+            return tracker.board_view(frame, cv2.cvtColor(frame, cv2.COLOR_BGRA2GRAY))
+        tracker.image = sample(raw)
+        tracker.markers = marks
+        for i, frame in enumerate([captured, captured, raw] * 3):
+            assert tracker.update(sample(frame), (), i / 30, True) == marks
+        tracker.reset()
+        assert tracker.previous_view is None
+    finally:
+        tracker.close()

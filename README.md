@@ -10,7 +10,7 @@
 [![Platform: Windows x64](https://img.shields.io/badge/platform-Windows%20x64-0078D4)](#系统要求)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
-《暗黑破坏神 IV》纯外部视觉识别与开源免费辅助浮窗工具（零内存读取、零 DLL 注入）。当前已覆盖地图与世界事件倒计时、多平台构筑导入（暗黑核 / Maxroll / D4Builds / Mobalytics / InfinityBuilds）、角色装备与护身符页就地标注、巅峰与技能树高亮、血量与资源实时百分比、背包与仓库符文图标直识，所有界面与数据均在 Win32 无闪烁分层穿透浮窗上绘制。最新正式版 **v0.7.10**（Phase 1–3 已完成，Phase 4 核心能力已落地）。
+《暗黑破坏神 IV》纯外部视觉识别与开源免费辅助浮窗工具（零内存读取、零 DLL 注入）。当前已覆盖地图与世界事件倒计时、多平台构筑导入（暗黑核 / Maxroll / D4Builds / Mobalytics / InfinityBuilds）、角色装备与护身符页就地标注、巅峰与技能树高亮、血量与资源实时百分比、背包与仓库符文图标直识，所有界面与数据均在 Win32 无闪烁分层穿透浮窗上绘制。最新正式版 **v0.7.11**（Phase 1–3 已完成，Phase 4 核心能力已落地）。
 
 **[下载 Windows EXE](https://github.com/basjava/D4Tools/releases/latest/download/D4Tools.exe)** · [发行说明](https://github.com/basjava/D4Tools/releases) · [功能路线图 PRD](docs/PRD.md) · [反馈问题](https://github.com/basjava/D4Tools/issues)
 
@@ -38,7 +38,7 @@
 - **Phase 1 — 地图与世界事件**（`F-01` ~ `F-03`）：✅ 已完成（含本体 `:00` + 资料片 `:30` 双狂潮周期，各持续 55 分钟、冷却 5 分钟、宝箱/事件/祭坛/世界事件/地窖与大地图图例）
 - **Phase 2 — 构筑、技能/巅峰与威能闭环**（`F-05`, `F-07`）：✅ 已完成（D2Core/Maxroll/D4Builds 导入，以及 Mobalytics/InfinityBuilds 的 WebView2 弹窗导入、侧边栏装备与护身符标注、巅峰加速高亮与解锁/旋转/雕文清单、重复威能告警）
 - **Phase 3 — 背包视觉智能**（`F-09`）：✅ 已完成（背包/仓库符文图标直识）
-- **Phase 4 — 生态与扩展打磨**：⏳ 进行中（正式版已至 **v0.7.10**）
+- **Phase 4 — 生态与扩展打磨**：⏳ 进行中（正式版已至 **v0.7.11**）
   - ✅ 全局热键（可自定义；冲突自动修复；注册失败优先提示）
   - ✅ GitHub Actions：任意分支推送自动打包 EXE；推送 `v*` tag 发布 Release
   - ✅ 启动静默检查更新 + 菜单「检查更新」（不阻塞控制窗）
@@ -103,7 +103,7 @@ build.cmd
 
 ### GitHub Actions 自动打包
 
-任意分支推送（或手动在 Actions 里 Run workflow）会在 Windows runner 上自动 PyInstaller 打包，产物在对应 run 的 **Artifacts** 里下载（保留 30 天）。推送与 `overlay.VERSION` 一致的 `v*` 标签时，会额外把 EXE 发布到 GitHub Releases（例如当前正式版 [v0.7.10](https://github.com/basjava/D4Tools/releases/tag/v0.7.10)），供启动检查与「帮助 → 检查更新」使用。
+任意分支推送（或手动在 Actions 里 Run workflow）会在 Windows runner 上自动 PyInstaller 打包，产物在对应 run 的 **Artifacts** 里下载（保留 30 天）。推送与 `overlay.VERSION` 一致的 `v*` 标签时，会额外把 EXE 发布到 GitHub Releases（例如当前正式版 [v0.7.11](https://github.com/basjava/D4Tools/releases/tag/v0.7.11)），供启动检查与「帮助 → 检查更新」使用。
 
 ## 排查与反馈
 
