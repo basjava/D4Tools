@@ -103,6 +103,8 @@ build.cmd
 
 ### GitHub Actions 自动打包
 
+当前 main 构建版本 **v0.7.12**：修复 InfinityBuilds 构筑脚本采集截断、分段数据解析、职业/标题及技能点计算（[#14](https://github.com/basjava/D4Tools/issues/14)）。此次不打 Tag，正式 Release 仍为 v0.7.11。
+
 任意分支推送（或手动在 Actions 里 Run workflow）会在 Windows runner 上自动 PyInstaller 打包，产物在对应 run 的 **Artifacts** 里下载（保留 30 天）。推送与 `overlay.VERSION` 一致的 `v*` 标签时，会额外把 EXE 发布到 GitHub Releases（例如当前正式版 [v0.7.11](https://github.com/basjava/D4Tools/releases/tag/v0.7.11)），供启动检查与「帮助 → 检查更新」使用。
 
 ## 排查与反馈

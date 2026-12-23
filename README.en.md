@@ -102,6 +102,8 @@ The script runs `git pull`, installs `requirements-build.txt`, and writes `dist\
 
 ### GitHub Actions builds
 
+Current main build: **v0.7.12**. Fixes InfinityBuilds script truncation, split payloads, class/title metadata, and skill rank calculation ([#14](https://github.com/basjava/D4Tools/issues/14)). This build is untagged; the stable Release remains v0.7.11.
+
 Any branch push (or a manual **Run workflow** in Actions) builds on `windows-latest` with PyInstaller. Download the EXE from that run’s **Artifacts** (kept 30 days). Pushing a `v*` tag that matches `overlay.VERSION` also publishes a GitHub Release (current stable: [v0.7.11](https://github.com/basjava/D4Tools/releases/tag/v0.7.11)) for startup checks and **Help → Check for updates**.
 
 ## Offline Maps
