@@ -4,15 +4,25 @@ from functools import lru_cache
 import hmac
 import json
 import logging
+import os
+from pathlib import Path
 import re
 import time
 from urllib.error import HTTPError
 from urllib.parse import parse_qs, urlsplit
 from urllib.request import Request, urlopen
 
+from overview_labels import prepare_overview_labels
 from paragon_highlight import prepare_board
+from mercenary import normalize_mercenary, prepare_mercenary_catalog
+from warplan import normalize_warplan, prepare_warplan_catalog, select_d2core_variant_index
 
 SITE = "https://www.d2core.com"
+CATALOG_HOST = "https://cloudstorage.d2core.com/data/d4"
+CATALOG_QUERY = "env=prod"
+LOGGER = logging.getLogger(__name__)
+_JSON_CACHE = {}
+_BUILD_CACHE = {}
 
 
 def read(url, body=None, headers=None):
@@ -62,14 +72,87 @@ def _clean_affix_desc(desc):
     return text
 
 
+def catalog_cache_dir():
+    return Path(os.environ.get("LOCALAPPDATA", Path.home())) / "D4HelltideOverlay" / "d2core-catalog"
+
+
+def d2core_bd_id(url):
+    """Return the D2Core planner ``bd`` id, or ``""`` when the URL is not a planner link."""
+    parsed = urlsplit(str(url or "").strip())
+    ids = parse_qs(parsed.query).get("bd", [])
+    if (parsed.scheme != "https" or parsed.netloc.lower() not in {"d2core.com", "www.d2core.com"}
+            or parsed.path.rstrip("/") != "/d4/planner" or len(ids) != 1
+            or not re.fullmatch(r"[A-Za-z0-9_-]{1,32}", ids[0])):
+        return ""
+    return ids[0]
+
+
+def _catalog_path(version, filename):
+    return catalog_cache_dir() / str(version) / filename
+
+
+def _read_cached_catalog(version, filename):
+    cached = _JSON_CACHE.get((str(version), filename))
+    if cached is not None:
+        return cached
+    path = _catalog_path(version, filename)
+    if not path.is_file() or path.stat().st_size <= 0:
+        return None
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError, TypeError):
+        LOGGER.debug("Could not read cached D2Core data file %s (%s)", filename, version, exc_info=True)
+        return None
+    _JSON_CACHE[(str(version), filename)] = data
+    return data
+
+
+def _write_cached_catalog(version, filename, raw, data):
+    _JSON_CACHE[(str(version), filename)] = data
+    path = _catalog_path(version, filename)
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        temporary = path.with_suffix(path.suffix + ".tmp")
+        temporary.write_bytes(raw)
+        temporary.replace(path)
+        LOGGER.debug("[Build][D2Core] 图鉴已缓存 version=%s file=%s", version, filename)
+    except OSError:
+        LOGGER.warning("[Build][D2Core] 图鉴缓存写入失败 version=%s file=%s，状态未改", version, filename, exc_info=True)
+
+
 def _load_d2core_json(version, filename):
     if not version:
         return None
+    cached = _read_cached_catalog(version, filename)
+    if cached is not None:
+        return cached
     try:
-        return json.loads(read(f"https://cloudstorage.d2core.com/data/d4/{version}/{filename}?env=prod"))
+        raw = read(f"{CATALOG_HOST}/{version}/{filename}?{CATALOG_QUERY}")
+        data = json.loads(raw)
     except (OSError, ValueError, TypeError):
-        logging.debug("Could not load D2Core data file %s (%s)", filename, version, exc_info=True)
+        LOGGER.debug("Could not load D2Core data file %s (%s)", filename, version, exc_info=True)
         return None
+    _write_cached_catalog(version, filename, raw, data)
+    return data
+
+
+def _apply_default_variant(profiles, url):
+    default_index = select_d2core_variant_index(url, len(profiles))
+    cloned = []
+    for index, profile in enumerate(profiles):
+        item = dict(profile)
+        item["_default"] = index == default_index
+        cloned.append(item)
+    return cloned
+
+
+def _cached_build(bd, url):
+    cached = _BUILD_CACHE.get(bd)
+    if cached is None:
+        return None
+    title, profiles, items = cached
+    LOGGER.info("[Build][D2Core] 使用缓存，跳过查询 bd=%s variants=%s", bd, len(profiles))
+    return title, _apply_default_variant(profiles, url), dict(items)
 
 
 def _load_affix_names(version, lang):
@@ -144,14 +227,17 @@ def _format_sockets(sockets, socket_names, english=False):
     return " / ".join(parts)
 
 
-def fetch_d2core(url):
-    parsed = urlsplit(url)
-    ids = parse_qs(parsed.query).get("bd", [])
-    if (parsed.scheme != "https" or parsed.netloc.lower() not in {"d2core.com", "www.d2core.com"}
-            or parsed.path.rstrip("/") != "/d4/planner" or len(ids) != 1
-            or not re.fullmatch(r"[A-Za-z0-9_-]{1,32}", ids[0])):
+def fetch_d2core(url, refresh=False):
+    bd = d2core_bd_id(url)
+    if not bd:
         raise ValueError("Invalid D2Core planner URL")
-    (env, app, key_id, key), versions = public_client(f"{SITE}/d4/planner?bd={ids[0]}")
+    if not refresh:
+        cached = _cached_build(bd, url)
+        if cached is not None:
+            return cached
+    if refresh:
+        LOGGER.info("[Build][D2Core] 重新加载 bd=%s", bd)
+    (env, app, key_id, key), versions = public_client(f"{SITE}/d4/planner?bd={bd}")
 
     def encode(value):
         return base64.urlsafe_b64encode(value).rstrip(b"=")
@@ -165,7 +251,7 @@ def fetch_d2core(url):
         "dataVersion": "2020-01-10",
         "env": env,
         "function_name": "function-planner-queryplan",
-        "request_data": json.dumps({"bd": ids[0], "enableVariant": True}),
+        "request_data": json.dumps({"bd": bd, "enableVariant": True}),
     }).encode()
     response = json.loads(read(f"https://tcb-api.tencentcloudapi.com/web?env={env}", body, {
         "Content-Type": "application/json;charset=UTF-8",
@@ -179,9 +265,7 @@ def fetch_d2core(url):
     nodes = ()
     if version:
         try:
-            tree = json.loads(read(
-                f"https://cloudstorage.d2core.com/data/d4/{version}/skilltree_zhCN.json?env=prod"
-            ))
+            tree = _load_d2core_json(version, "skilltree_zhCN.json")
             positions = []
             for node in tree[build["char"]]["nodes"]:
                 reward = node.get("reward") or {}
@@ -202,9 +286,7 @@ def fetch_d2core(url):
     glyphs_zh, glyphs_en = {}, {}
     if version:
         try:
-            paragon = json.loads(read(
-                f"https://cloudstorage.d2core.com/data/d4/{version}/paragon_zhCN.json?env=prod"
-            ))
+            paragon = _load_d2core_json(version, "paragon_zhCN.json")
             paragon_char = paragon[build["char"]]
             board_layouts = paragon_char["board"]
             node_meta_zh = paragon_char.get("node") or {}
@@ -216,9 +298,7 @@ def fetch_d2core(url):
         except (OSError, KeyError, ValueError, TypeError):
             logging.warning("Could not load D2Core Paragon layout data", exc_info=True)
         try:
-            paragon_en = json.loads(read(
-                f"https://cloudstorage.d2core.com/data/d4/{version}/paragon_enUS.json?env=prod"
-            ))
+            paragon_en = _load_d2core_json(version, "paragon_enUS.json")
             paragon_char_en = paragon_en[build["char"]]
             board_layouts_en = paragon_char_en["board"]
             node_meta_en = paragon_char_en.get("node") or {}
@@ -235,6 +315,27 @@ def fetch_d2core(url):
     sockets_en_map = _load_socket_names(version, "enUS")
     talisman_zh_map = _load_talisman_names(version, "zhCN")
     talisman_en_map = _load_talisman_names(version, "enUS")
+    warplan_zh = _load_d2core_json(version, "warplan_zhCN.json")
+    warplan_zh_fallback = None
+    if version and versions and versions[0] and versions[1] and versions[0] != versions[1]:
+        other = versions[1] if version == versions[0] else versions[0]
+        warplan_zh_fallback = _load_d2core_json(other, "warplan_zhCN.json")
+    warplan_catalog = prepare_warplan_catalog(
+        warplan_zh,
+        _load_d2core_json(version, "warplan_enUS.json"),
+        warplan_zh_fallback,
+    )
+    mercenary_catalog = prepare_mercenary_catalog(
+        _load_d2core_json(version, "mercenary_zhCN.json"),
+        _load_d2core_json(version, "mercenary_enUS.json"),
+    )
+    overview_labels = prepare_overview_labels(
+        _load_d2core_json(version, "skills_zhCN.json"),
+        _load_d2core_json(version, "skills_enUS.json"),
+        _load_d2core_json(version, "expertise_zhCN.json"),
+        _load_d2core_json(version, "expertise_enUS.json"),
+    )
+    default_index = select_d2core_variant_index(url, len(build["variants"]))
     for index, variant in enumerate(build["variants"]):
         gear = {}
         for slot, item in (variant.get("gear") or {}).items():
@@ -358,5 +459,14 @@ def fetch_d2core(url):
             "talismans": [item.get("key") for item in variant.get("charms") or [] if item],
             "talismans_data": tuple(talismans_data),
             "screenNodes": nodes,
+            "warplan": normalize_warplan(variant.get("warplan")),
+            "warplanCatalog": warplan_catalog,
+            "mercenary": normalize_mercenary(variant.get("mercenary")),
+            "mercenaryCatalog": mercenary_catalog,
+            "overviewLabels": overview_labels,
+            "_default": index == default_index,
         })
-    return build.get("title") or ids[0], profiles, items
+    title = build.get("title") or bd
+    _BUILD_CACHE[bd] = (title, profiles, items)
+    LOGGER.info("[Build][D2Core] 构筑已加载 bd=%s variants=%s refresh=%s", bd, len(profiles), bool(refresh))
+    return title, _apply_default_variant(profiles, url), items

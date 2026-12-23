@@ -97,6 +97,19 @@ class HotkeyFromTkEventTests(unittest.TestCase):
         event = type("Event", (), {"keysym": "F12", "state": 0})()
         self.assertEqual(hotkeys.hotkey_from_tk_event(event), "f12")
 
+    def test_windows_numlock_bit_is_not_treated_as_alt(self):
+        # Windows Tk reports NumLock as 0x8; Alt is 0x20000.
+        event = type("Event", (), {"keysym": "F12", "state": 0x8})()
+        self.assertEqual(hotkeys.hotkey_from_tk_event(event), "f12")
+
+    def test_windows_alt_bit_still_builds_alt_chord(self):
+        event = type("Event", (), {"keysym": "F12", "state": 0x20000})()
+        self.assertEqual(hotkeys.hotkey_from_tk_event(event), "alt+f12")
+
+    def test_ctrl_letter_ignores_windows_numlock_bit(self):
+        event = type("Event", (), {"keysym": "h", "state": 0x4 | 0x8})()
+        self.assertEqual(hotkeys.hotkey_from_tk_event(event), "ctrl+h")
+
     def test_function_key_chord_keeps_modifiers(self):
         event = type("Event", (), {"keysym": "F8", "state": 0x4})()  # Ctrl
         self.assertEqual(hotkeys.hotkey_from_tk_event(event), "ctrl+f8")

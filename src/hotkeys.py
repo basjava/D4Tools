@@ -17,6 +17,12 @@ MOD_SHIFT = 0x0004
 MOD_WIN = 0x0008
 MOD_NOREPEAT = 0x4000
 
+# Tk KeyPress.state bits on Windows. 0x8 is NumLock, not Alt.
+TK_STATE_SHIFT = 0x0001
+TK_STATE_CONTROL = 0x0004
+TK_STATE_ALT = 0x20000
+TK_STATE_WIN = 0x40000
+
 WM_HOTKEY = 0x0312
 WM_QUIT = 0x0012
 
@@ -159,13 +165,13 @@ def hotkey_from_tk_event(event) -> str | None:
 
     state = int(getattr(event, "state", 0) or 0)
     mods = 0
-    if state & 0x4:  # Control
+    if state & TK_STATE_CONTROL:
         mods |= MOD_CONTROL
-    if state & 0x1:  # Shift
+    if state & TK_STATE_SHIFT:
         mods |= MOD_SHIFT
-    if state & 0x20000 or state & 0x8:  # Alt / Mod1
+    if state & TK_STATE_ALT:
         mods |= MOD_ALT
-    if state & 0x40000:  # Mod4 / Win on many Tk builds
+    if state & TK_STATE_WIN:
         mods |= MOD_WIN
     _require_modifier_unless_function_key(mods, vk_name)
 

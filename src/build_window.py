@@ -13,6 +13,7 @@ from aspects_data import (
 )
 from builds import (
     SUPPORTED_BUILD_SOURCES,
+    build_already_imported,
     build_aspect_targets,
     build_gear_targets,
     build_sidebar_panel_data,
@@ -22,7 +23,12 @@ from builds import (
     gear_targets,
     steps,
 )
+from overview_labels import localized_overview_label
 from res_scale import ui_dpi_scale
+from mercenary import resolve_mercenary_source
+from mercenary_panel import MercenaryPanel
+from warplan import resolve_warplan_source
+from warplan_panel import WarplanPanel
 
 SLOT_LABELS = {
     "0": ("头盔", "Helm"),
@@ -195,6 +201,27 @@ def configure_overview_text(widget):
     widget.tag_configure("empty", foreground="#98a2b3", spacing1=8)
 
 
+def _overview_name(profile, raw, english, catalog_key):
+    labels = (profile.get("overviewLabels") or {}).get(catalog_key) or {}
+    return localized_overview_label(raw, labels, english=english) or humanize_build_label(raw)
+
+
+def _overview_talisman_names(profile, english):
+    names = []
+    for entry in profile.get("talismans_data") or ():
+        if not isinstance(entry, dict) or not entry.get("key"):
+            continue
+        label = (entry.get("en") if english else entry.get("zh")) or entry.get("key")
+        names.append(str(label))
+    if names:
+        return names
+    return [
+        _overview_name(profile, value, english, "skills")
+        for value in (profile.get("talismans") or ())
+        if value
+    ]
+
+
 def build_overview_segments(profile, items, *, english, skill_data, paragon_data):
     """Return tagged overview segments: (tag, text_with_newline)."""
     tr = (lambda zh, en: en if english else zh)
@@ -209,7 +236,11 @@ def build_overview_segments(profile, items, *, english, skill_data, paragon_data
         tag = "muted" if muted else "item"
         segments.append((tag, f"• {text}\n"))
 
-    skills = [humanize_build_label(name) for name in (profile.get("skillBar") or ()) if isinstance(name, str) and name]
+    skills = [
+        _overview_name(profile, name, english, "skills")
+        for name in (profile.get("skillBar") or ())
+        if isinstance(name, str) and name
+    ]
     section(tr("技能栏", "Skill bar"))
     if skills:
         for idx, name in enumerate(skills, 1):
@@ -217,21 +248,26 @@ def build_overview_segments(profile, items, *, english, skill_data, paragon_data
     else:
         item(tr("（未配置）", "(none)"), muted=True)
 
-    for field, title in (
-        ("specialization", tr("专精", "Specialization")),
-        ("talismans", tr("护身符", "Talismans")),
-    ):
-        values = [humanize_build_label(value) for value in (profile.get(field) or ()) if value]
-        if not values:
-            continue
-        section(title)
-        for value in values:
+    spec_values = [
+        _overview_name(profile, value, english, "expertise")
+        for value in (profile.get("specialization") or ())
+        if value
+    ]
+    if spec_values:
+        section(tr("专精", "Specialization"))
+        for value in spec_values:
+            item(value)
+
+    talisman_values = _overview_talisman_names(profile, english)
+    if talisman_values:
+        section(tr("护身符", "Talismans"))
+        for value in talisman_values:
             item(value)
 
     if isinstance(skill_data, dict) and skill_data:
         section(tr("技能节点 / 点数", "Skill nodes / ranks"))
         ranked = [
-            (humanize_build_label(node), int(rank))
+            (_overview_name(profile, node, english, "skills"), int(rank))
             for node, rank in skill_data.items()
             if rank
         ]
@@ -269,7 +305,10 @@ def build_overview_segments(profile, items, *, english, skill_data, paragon_data
             title = humanize_build_label(name) or humanize_build_label(base) or str(name)
             detail = humanize_build_label(base) if base and base != name else ""
             suffix = f" · #{power}" if power else ""
-            if detail and detail.lower() != title.lower():
+            title_has_cjk = bool(re.search(r"[\u4e00-\u9fff]", title))
+            detail_has_cjk = bool(re.search(r"[\u4e00-\u9fff]", detail))
+            show_detail = bool(detail) and detail.lower() != title.lower() and (detail_has_cjk or not title_has_cjk)
+            if show_detail:
                 item(f"{slot_label}  ·  {title}{suffix}")
                 item(detail, muted=True)
             else:
@@ -417,7 +456,7 @@ def create_build_panel(root, language, select_highlight, history_path,
     show_full_link_on_hover(link)
     if last_url:
         link.set(next(display for display, address in history_choices().items() if address == last_url))
-    button = label(ttk.Button(frame, command=lambda: start()), "导入", "Import")
+    button = ttk.Button(frame, command=lambda: start(refresh=True))
     button.grid(row=0, column=2)
     title = tk.StringVar(value=tr("粘贴构筑链接后点击导入", "Paste a planner link, then import"))
     ttk.Label(frame, textvariable=title, width=1, anchor="w").grid(
@@ -511,6 +550,9 @@ def create_build_panel(root, language, select_highlight, history_path,
     ttk.Label(gear_tab, textvariable=copy_hint, anchor="w").grid(
         row=3, column=0, columnspan=2, sticky="ew", pady=(4, 0)
     )
+
+    warplan_panel = WarplanPanel(tabs, dpi_scale=dpi_scale, tr=tr)
+    mercenary_panel = MercenaryPanel(tabs, dpi_scale=dpi_scale, tr=tr)
 
     executor = ThreadPoolExecutor(max_workers=1)
     profiles, items = [], {}
@@ -645,6 +687,8 @@ def create_build_panel(root, language, select_highlight, history_path,
         english = language.get() == "English"
         tabs.tab(0, text=tr("构筑总览", "Overview"))
         tabs.tab(1, text=tr("威能与装备核对", "Aspects & Gear"))
+        warplan_panel.set_tab_text(tabs)
+        mercenary_panel.set_tab_text(tabs)
         for col, title_text in zip(
             gear_columns,
             (tr("部位", "Slot"), tr("威能 / 暗金", "Aspect / Item"),
@@ -658,6 +702,8 @@ def create_build_panel(root, language, select_highlight, history_path,
             if on_build_aspects is not None:
                 on_build_aspects(None)
             refresh_gear_controls()
+            warplan_panel.render(None, english=english, imported=False)
+            mercenary_panel.render(None, english=english, imported=False)
             write_overview_text(output, [("empty", tr("导入构筑后在此查看总览。", "Import a build to see the overview."))])
             return
         profile = profiles[variant.current()]
@@ -756,6 +802,14 @@ def create_build_panel(root, language, select_highlight, history_path,
                 paragon_data=board_data if isinstance(board_data, list) else None,
             ),
         )
+        warplan_profile, inherited_from = resolve_warplan_source(profiles, variant.current())
+        warplan_panel.render(
+            warplan_profile, english=english, imported=True, inherited_from=inherited_from,
+        )
+        mercenary_profile, mercenary_inherited = resolve_mercenary_source(profiles, variant.current())
+        mercenary_panel.render(
+            mercenary_profile, english=english, imported=True, inherited_from=mercenary_inherited,
+        )
 
     def select_variant():
         profile = profiles[variant.current()]
@@ -780,19 +834,35 @@ def create_build_panel(root, language, select_highlight, history_path,
         combo.bind("<<ComboboxSelected>>", lambda _: render())
     pending_callback = None
 
+    def current_import_url():
+        selected = link.get().strip()
+        return history_choices().get(selected, selected)
+
+    def refresh_import_button_label(*_):
+        url = current_import_url()
+        imported = tuple(history) + ((active_url,) if active_url else ())
+        if url and build_already_imported(url, imported):
+            button.configure(text=tr("重新导入", "Re-import"))
+        else:
+            button.configure(text=tr("导入", "Import"))
+
     def refresh_language(*_):
         for widget, zh, en in localized:
             widget.configure(text=tr(zh, en))
+        refresh_import_button_label()
         if not profiles and pending_callback is None:
             title.set(tr("粘贴构筑链接后点击导入", "Paste a planner link, then import"))
         render()
 
     trace = language.trace_add("write", refresh_language)
+    link.bind("<<ComboboxSelected>>", refresh_import_button_label)
+    link.bind("<KeyRelease>", refresh_import_button_label)
+    link.bind("<FocusOut>", refresh_import_button_label)
+    refresh_import_button_label()
 
-    def start():
+    def start(refresh=True):
         nonlocal pending_callback
-        selected = link.get().strip()
-        url = history_choices().get(selected, selected)
+        url = current_import_url()
         button.state(["disabled"])
         from planner_import import BrowserImportError, browser_build_host
         if browser_build_host(url):
@@ -801,8 +871,10 @@ def create_build_panel(root, language, select_highlight, history_path,
                 "Complete the check in the popup, then choose Read build.",
             ))
         else:
-            title.set(tr("正在导入…", "Importing…"))
-        future = executor.submit(fetch_build, url)
+            title.set(tr("正在重新导入…", "Reloading…") if refresh and build_already_imported(
+                url, tuple(history) + ((active_url,) if active_url else ())
+            ) else tr("正在导入…", "Importing…"))
+        future = executor.submit(fetch_build, url, refresh)
 
         def finish():
             nonlocal profiles, items, pending_callback, active_url
@@ -837,6 +909,7 @@ def create_build_panel(root, language, select_highlight, history_path,
             active_url = url
             default_idx = next((i for i, profile in enumerate(profiles) if profile.get("_default")), 0)
             variant.current(names.index(restored) if restored in names else default_idx)
+            refresh_import_button_label()
             select_variant()
 
         pending_callback = frame.after(80, finish)
@@ -853,5 +926,5 @@ def create_build_panel(root, language, select_highlight, history_path,
 
     frame.bind("<Destroy>", close)
     if last_url:
-        pending_callback = frame.after_idle(start)
+        pending_callback = frame.after_idle(lambda: start(refresh=False))
     return frame
