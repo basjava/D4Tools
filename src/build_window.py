@@ -420,7 +420,14 @@ def create_build_panel(root, language, select_highlight, history_path,
         link.set(next(display for display, address in history_choices().items() if address == last_url))
     button = label(ttk.Button(frame, command=lambda: start()), "导入", "Import")
     button.grid(row=0, column=2)
-    title = tk.StringVar(value=tr("粘贴构筑链接后点击导入", "Paste a planner link, then import"))
+    def import_on_enter(_event):
+        if link.get().strip():
+            button.invoke()
+        return "break"
+
+    link.bind("<Return>", import_on_enter)
+    link.bind("<KP_Enter>", import_on_enter)
+    title = tk.StringVar(value=tr("粘贴构筑链接后按回车或点击导入", "Paste a planner link and press Enter or click Import"))
     ttk.Label(frame, textvariable=title, width=1, anchor="w").grid(
         row=1, column=0, columnspan=2, sticky="ew", pady=8
     )
@@ -785,7 +792,7 @@ def create_build_panel(root, language, select_highlight, history_path,
         for widget, zh, en in localized:
             widget.configure(text=tr(zh, en))
         if not profiles and pending_callback is None:
-            title.set(tr("粘贴构筑链接后点击导入", "Paste a planner link, then import"))
+            title.set(tr("粘贴构筑链接后按回车或点击导入", "Paste a planner link and press Enter or click Import"))
         render()
 
     trace = language.trace_add("write", refresh_language)

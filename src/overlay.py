@@ -36,20 +36,20 @@ from hotkeys import (
 )
 from hud_readout import HudSmoother, character_sidebar_tab, read_hud, right_sidebar_open
 from minimap import MinimapTracker, minimap_bounds, terrain_patch
-from skill_highlight import SkillTracking, ability_viewport, ability_x, skill_tab_active, target_markers
+from skill_highlight import SkillTracking, ability_x, skill_tab_active, target_markers
 from paragon_highlight import PARAGON_COLOR, ParagonTracking, paragon_tab_active
 from settings import load_settings, save_settings
 from tooltip_box import TooltipBoxTracker
 from tracker import MapTracker
 from translations import COPYRIGHT, REPOSITORY, TEXT
-from res_scale import overlay_px, ui_dpi_scale
+from res_scale import control_scale, game_viewport, overlay_px, ui_dpi_scale
 from ui_icons import build_legend_icons
 from updates import check_latest_release
 from win_overlay import LayeredCanvas, ScreenCapture
 from world_data import REGION_SCALE
 from world_legend import WORLD_MAP_HEADER_BOTTOM, world_legend_layout_for
 
-VERSION = "0.7.12"
+VERSION = "0.7.13"
 FRAME_INTERVAL = 1 / 60
 HELPERS_INTERVAL = 1 / 45
 WORLD_DETAIL_MIN_ZOOM = 0.38
@@ -76,6 +76,7 @@ close_handle = bind(KERNEL32, "CloseHandle", wt.BOOL, wt.HANDLE)
 process_path = bind(KERNEL32, "QueryFullProcessImageNameW", wt.BOOL, wt.HANDLE, wt.DWORD,
                     wt.LPWSTR, ct.POINTER(wt.DWORD))
 set_dpi = bind(USER32, "SetProcessDpiAwarenessContext", wt.BOOL, wt.HANDLE)
+set_thread_dpi = bind(USER32, "SetThreadDpiAwarenessContext", wt.HANDLE, wt.HANDLE)
 window_dpi = bind(USER32, "GetDpiForWindow", wt.UINT, wt.HWND)
 begin_timer_period = bind(WINMM, "timeBeginPeriod", wt.UINT, wt.UINT)
 end_timer_period = bind(WINMM, "timeEndPeriod", wt.UINT, wt.UINT)
@@ -153,6 +154,8 @@ def work(
     sidebar_build_enabled=None,
     diagnostic_state=None,
 ):
+    # Capture can run on a different DPI context from the Tk thread.
+    set_thread_dpi(-4)
     publish(None, None, [], "loading")
     map_updates = queue.SimpleQueue()
     threading.Thread(
@@ -161,7 +164,7 @@ def work(
     ).start()
     tracker = minimap = None
     count = 0
-    previous_window = previous_bounds = None
+    previous_window = previous_bounds = previous_view = None
     game = world_visible = False
     process_name = process_error = None
     retry_process_at = 0.0
@@ -256,6 +259,7 @@ def work(
                 last_sidebar_tab = None
                 sidebar_tab_streak = 0
                 previous_bounds = bounds
+                previous_view = None
             enabled = map_enabled.is_set() and tracker is not None
             bag_on = bool(bag_grid_enabled and bag_grid_enabled.is_set())
             sidebar_build_on = bool(sidebar_build_enabled is None or sidebar_build_enabled.is_set())
@@ -287,6 +291,23 @@ def work(
                 stopping.wait(.15)
                 continue
 
+            pixels, bounds = game_viewport(pixels, bounds)
+            left, top, width, height = bounds
+            if previous_view is not None and bounds != previous_view:
+                skill_tracking.reset()
+                paragon_tracking.reset()
+                hud_smoother.reset()
+                tooltip_box.reset()
+                rune_icons.reset()
+                last_sidebar_tab = None
+                sidebar_tab_streak = 0
+                paragon_layout = None
+                world_visible = False
+                if tracker is not None:
+                    tracker.reset()
+                    minimap.reset()
+            previous_view = bounds
+
             def gray_frame():
                 nonlocal gray_active
                 gray_active ^= 1
@@ -305,16 +326,13 @@ def work(
                 last_build = build
             nodes, ranks, boards, *extra = build if build else ((), {}, (), ())
             board_plan = extra[0] if extra else ()
-            view, inset = ability_viewport(pixels) if build else (pixels, 0)
-            view_h = view.shape[0]
-            view_bounds = (left, top + inset, width, view_h)
-            paragon_side = bool((boards or board_plan) and paragon_tab_active(view, sidebar=True))
-            paragon_open = paragon_side or bool((boards or board_plan) and paragon_tab_active(view))
+            paragon_side = bool((boards or board_plan) and paragon_tab_active(pixels, sidebar=True))
+            paragon_open = paragon_side or bool((boards or board_plan) and paragon_tab_active(pixels))
             if paragon_open:
                 last_paragon_tab = started
             elif (paragon_layout is not None and started - last_paragon_tab < .25
-                  and paragon_tracking.markers and not skill_tab_active(view, sidebar=True)
-                  and not skill_tab_active(view, sidebar=False)):
+                  and paragon_tracking.markers and not skill_tab_active(pixels, sidebar=True)
+                  and not skill_tab_active(pixels, sidebar=False)):
                 # Keep the lock through brief tab dropouts. update() still verifies the canvas.
                 paragon_open, paragon_side = True, paragon_layout
             if paragon_open:
@@ -324,9 +342,9 @@ def work(
                     paragon_tracking.reset()
                 paragon_layout = paragon_side
                 if boards:
-                    full = gray_frame()[inset:inset + view_h]
-                    board_view = paragon_tracking.board_view(view, full)
-                    sx, sy = width / board_view.shape[1], view_h / board_view.shape[0]
+                    full = gray_frame()
+                    board_view = paragon_tracking.board_view(pixels, full)
+                    sx, sy = width / board_view.shape[1], height / board_view.shape[0]
                     markers = [(x*sx, y*sy, radius*min(sx, sy), "paragon")
                                for x, y, radius in paragon_tracking.update(board_view, boards, started, paragon_side)]
                 else:
@@ -334,22 +352,22 @@ def work(
                 node_count = len(markers)
                 if board_plan:
                     if paragon_side:
-                        px = ability_x(width, view_h, .635, True)
-                        py = round(view_h * .012)
-                        psize = overlay_px(view_h, 9.5, floor=9)
+                        px = ability_x(width, height, .635, True)
+                        py = round(height * .012)
+                        psize = overlay_px(height, 9.5, floor=9)
                     else:
                         px = round(width * .988)
-                        py = round(view_h * .145)
-                        psize = overlay_px(view_h, 11.5, floor=11)
+                        py = round(height * .145)
+                        psize = overlay_px(height, 11.5, floor=11)
                     markers.append((px, py, psize, ("paragon_plan", tuple(board_plan))))
-                publish(window, view_bounds, markers, "paragon_targets", node_count)
+                publish(window, bounds, markers, "paragon_targets", node_count)
                 stopping.wait(max(0, FRAME_INTERVAL - (time.monotonic() - started)))
                 continue
             if paragon_layout is not None:
                 paragon_tracking.reset()
                 paragon_layout = None
-            sidebar = bool(ranks and skill_tab_active(view, sidebar=True))
-            skill_open = bool(ranks and (sidebar or skill_tab_active(view, sidebar=False)))
+            sidebar = bool(ranks and skill_tab_active(pixels, sidebar=True))
+            skill_open = bool(ranks and (sidebar or skill_tab_active(pixels, sidebar=False)))
             if skill_open:
                 last_skill_tab = started
             elif ranks and started - last_skill_tab < .25 and skill_tracking.transform:
@@ -358,15 +376,15 @@ def work(
                 skill_tracking.reset()
             build_sidebar = sidebar
             if skill_open:
-                full = gray_frame()[inset:inset + view_h]
-                tree = cv2.resize(full, (round(width * 720 / view_h), 720), interpolation=cv2.INTER_AREA)
+                full = gray_frame()
+                tree = cv2.resize(full, (round(width * 720 / height), 720), interpolation=cv2.INTER_AREA)
                 build_transform = skill_tracking.update(tree, nodes, sidebar, started)
                 if build_transform:
                     markers = target_markers(tree, nodes, ranks, build_transform,
-                                             width/tree.shape[1], view_h/tree.shape[0], sidebar)
-                    publish(window, view_bounds, markers, "skill_targets", len(markers))
+                                             width/tree.shape[1], height/tree.shape[0], sidebar)
+                    publish(window, bounds, markers, "skill_targets", len(markers))
                 else:
-                    publish(window, view_bounds, [], "skill_targets", 0)
+                    publish(window, bounds, [], "skill_targets", 0)
                 stopping.wait(max(0, FRAME_INTERVAL - (time.monotonic() - started)))
                 continue
 
@@ -1001,8 +1019,12 @@ def main():
             print({name: len(lock.screen) for name, lock in locks.items()})
         return
 
-    set_dpi(-4)
+    if not set_dpi(-4) and not set_thread_dpi(-4):
+        logging.warning("Could not enable per-monitor DPI awareness")
     root = tk.Tk()
+    scale = control_scale(root.winfo_screenwidth(), root.winfo_screenheight(), ui_dpi_scale(root))
+    if scale < ui_dpi_scale(root):
+        root.tk.call("tk", "scaling", scale * 96 / 72)
     apply_window_icon(root)
     dpi_scale = ui_dpi_scale(root)
     try:

@@ -6,7 +6,8 @@ import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
 from paragon_highlight import paragon_tab_active
-from skill_highlight import ability_viewport, skill_tab_active
+from res_scale import game_viewport
+from skill_highlight import skill_tab_active
 
 
 def sample_diagnostics(state, pixels, error):
@@ -18,7 +19,7 @@ def sample_diagnostics(state, pixels, error):
         state["capture"] = ("dark", None)
     else:
         state["capture"] = ("ok", None)
-        view, _ = ability_viewport(pixels)
+        view, _ = game_viewport(pixels, (0, 0, pixels.shape[1], pixels.shape[0]))
         state["tabs"] = tuple(
             any(detect(view, sidebar=sidebar) for sidebar in (True, False))
             for detect in (skill_tab_active, paragon_tab_active)

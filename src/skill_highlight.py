@@ -4,6 +4,8 @@ from concurrent.futures import ThreadPoolExecutor
 import cv2
 import numpy as np
 
+from res_scale import game_viewport
+
 
 def unchanged_fraction(first, second):
     """Return the fraction of textured 12x12 tiles that stayed pixel-aligned."""
@@ -117,13 +119,8 @@ def skill_centers(image, half, sidebar=False):
 def ability_viewport(frame):
     """Exclude symmetric black bars when a window contains a letterboxed 16:9 view."""
     height, width = frame.shape[:2]
-    pad = round((height - width * 9 / 16) / 2)
-    if pad >= 3:
-        top = frame[:pad - 1:4, ::16, :3]
-        bottom = frame[-pad + 1::4, ::16, :3]
-        if top.max() <= 5 and bottom.max() <= 5:
-            return frame[pad:height - pad], pad
-    return frame, 0
+    view, (_, top, _, _) = game_viewport(frame, (0, 0, width, height))
+    return view, top
 
 
 def ability_x(width, height, fraction, sidebar):
@@ -191,7 +188,20 @@ def abilities_tab_active(frame, target, sidebar=False):
     if _red_fraction(active) <= .35:
         return False
     s_lum, s_p90 = _luma_stats(sibling)
-    if _red_fraction(sibling) >= .08 or not (30 <= s_lum <= 115) or s_p90 < 55:
+    # Before level 70 the disabled Paragon label is dim and wider.
+    # Require the shifted red skill tab and its dark separator as well.
+    if target == "skill" and 12 <= s_lum < 30 and s_p90 >= 55:
+        shift = .018
+        x0, _, x1, _ = boxes["skill"]
+        shifted = crop((x0 - shift, y0, x1 - shift, y1))
+        separator = crop((x1 - .010, y0, x1 - .004, y1))
+        if not shifted.size or not separator.size or _red_fraction(shifted) < .45:
+            return False
+        if _red_fraction(separator) >= .08 or _luma_stats(separator)[0] >= 45:
+            return False
+    elif not (30 <= s_lum <= 115) or s_p90 < 55:
+        return False
+    if _red_fraction(sibling) >= .08:
         return False
     g_lum, _ = _luma_stats(gap)
     if _red_fraction(gap) >= .08 or g_lum >= 55:

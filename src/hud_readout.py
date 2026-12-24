@@ -83,20 +83,20 @@ def _left_dialog_close_visible(frame, height):
 
 def _sidebar_header_ok(frame, width, height):
     hdr_red, hdr_lum, hdr_p90 = _region_stats(
-        frame, round(width * .65), round(height * .005), round(width * .97), round(height * .045),
+        frame, round(width - height * .622), round(height * .005), round(width - height * .053), round(height * .045),
     )
     return .03 <= hdr_red <= .35 and hdr_lum <= 58 and hdr_p90 <= 85
 
 
 def _sidebar_edges_ok(frame, width, height):
     # Probe just inside the sidebar's dark inner vertical column (past the outer frame/level badge at ~0.64).
-    edge_x0 = max(round(width * .640), round(width - height * .618))
+    edge_x0 = max(0, round(width - height * .618))
     edge_x1 = max(edge_x0 + 2, round(width - height * .597))
     edge_red, edge_lum, edge_p90 = _region_stats(
         frame, edge_x0, round(height * .10), edge_x1, round(height * .90),
     )
     _bot_red, bot_lum, bot_p90 = _region_stats(
-        frame, round(width * .650), round(height * .940), round(width * .985), round(height * .992),
+        frame, round(width - height * .622), round(height * .940), round(width - height * .027), round(height * .992),
     )
     return (
         edge_red <= .08 and edge_lum <= 48 and edge_p90 <= 85
@@ -111,10 +111,10 @@ def _sidebar_frame_ok(frame, width, height):
 def _controller_npc_header_visible(frame, width, height):
     # Controller NPC dialogs replace the top-right nav with a dark top bar and centered Craft/Inventory toggle.
     left_red, left_lum, left_p90 = _region_stats(
-        frame, round(width * .03), round(height * .005), round(width * .35), round(height * .045),
+        frame, round(height * .053), round(height * .005), round(height * .622), round(height * .045),
     )
     right_red, right_lum, right_p90 = _region_stats(
-        frame, round(width * .65), round(height * .005), round(width * .97), round(height * .045),
+        frame, round(width - height * .622), round(height * .005), round(width - height * .053), round(height * .045),
     )
     if not (
         left_red <= .05 and left_lum <= 45 and left_p90 <= 65
@@ -185,6 +185,17 @@ def _mouse_character_tab(frame, width, height):
     top_slot1 = _box_red(frame, width, height, .225, .008, .170, .048)
     top_slot2 = _box_red(frame, width, height, .155, .008, .105, .048)
     if top_slot2 > .05:
+        # Early characters have three navigation icons and no Talisman bag tab.
+        # Equipment occupies the normal Talisman position in this layout.
+        # Confirm the neighboring inactive icon to exclude other selected menus.
+        _, _, icon_luma = _region_stats(frame, width - round(.100 * height), round(.010 * height),
+                                        width - round(.070 * height), round(.044 * height))
+        if (icon_luma >= 55 and top_slot1 < .05 and _box_red(frame, width, height, .150, .010, .115, .044) >= .20
+                and _box_red(frame, width, height, .096, .010, .012, .044) < .05):
+            tabs = [_box_red(frame, width, height, x + .017, .625, x - .017, .654)
+                    for x in (.195, .149, .103, .057)]
+            if sum(v >= .20 for v in tabs) == 1:
+                return "equip"
         return None
     if top_slot1 < .16 and not _left_dialog_close_visible(frame, height):
         # The expanded navigation row puts the helmet one icon farther left.
@@ -203,6 +214,14 @@ def _active_bag_tab(frame, width, height, boxes, y0, y1):
         return None
     tab1, tab2, tab3, tab4, tab5 = tabs
     if tab2 >= .20 and tab1 <= .06:
+        if boxes is _MOUSE_BAG_TABS:
+            # Navigation can expand before the fifth bag category unlocks.
+            def icon_peak(x):
+                return _region_stats(frame, width - round((x + .016) * height), round(.624 * height),
+                                     width - round((x - .016) * height), round(.651 * height))[2]
+
+            if icon_peak(.241) < 65 and min(icon_peak(.149), icon_peak(.103), icon_peak(.057)) > 80:
+                return "equip"
         return "talisman"
     if max(tab1, tab3, tab4, tab5) >= .20 and tab2 <= .06:
         return "equip"

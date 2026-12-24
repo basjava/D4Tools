@@ -358,6 +358,21 @@ class WinOverlayTests(unittest.TestCase):
         finally:
             ov.close()
 
+    def test_locked_paragon_label_on_skill_sidebar(self):
+        for width, height in ((3840, 2160), (3840, 2054), (1920, 1080)):
+            frame = np.full((height, width, 4), 18, np.uint8)
+            def paint(left, right, top, bottom, color):
+                x0, x1 = (skill_highlight.ability_x(width, height, x, True) for x in (left, right))
+                frame[round(height*top):round(height*bottom), x0:x1, :3] = color
+
+            paint(.754, .801, .079, .12, (18, 22, 140))
+            self.assertFalse(skill_highlight.skill_tab_active(frame, True))
+            paint(.818, .872, .096, .103, 85)
+            self.assertTrue(skill_highlight.skill_tab_active(frame, True))
+            self.assertFalse(paragon_highlight.paragon_tab_active(frame, True))
+            paint(.805, .811, .079, .12, (18, 22, 140))
+            self.assertFalse(skill_highlight.skill_tab_active(frame, True))
+
     def test_tab_detection_rejects_minimap_and_activity_tree(self):
         def make_abilities_frame(active_tab, sidebar):
             frame = np.full((720, 1280, 3), (19, 19, 17), dtype=np.uint8)
@@ -433,6 +448,27 @@ class WinOverlayTests(unittest.TestCase):
         combat_dark[round(720 * .010):round(720 * .042), round(1280 * .875):round(1280 * .905)] = (20, 22, 140)
         self.assertFalse(hud_readout.right_sidebar_open(combat_dark))
         self.assertIsNone(hud_readout.character_sidebar_tab(combat_dark))
+
+    def test_compact_character_equipment_4k_window(self):
+        import hud_readout
+
+        frame = np.full((2054, 3840, 3), 24, dtype=np.uint8)
+        frame[20:92, 3290:3780] = 40
+        frame[30:80, 3650:3680] = 128
+        frame[20:92, 3530:3600] = (18, 20, 145)
+        frame[124:165, 3780:3828] = (18, 20, 145)
+        self.assertIsNone(hud_readout.character_sidebar_tab(frame))
+        frame[1282:1350, 3400:3480] = (18, 20, 145)
+        self.assertEqual(hud_readout.character_sidebar_tab(frame), "equip")
+        frame[20:92, 3530:3600] = 40
+        frame[20:92, 3410:3490] = (18, 20, 145)
+        for x in (3534, 3628, 3723):
+            frame[1290:1335, x-16:x+16] = 135
+        self.assertEqual(hud_readout.character_sidebar_tab(frame), "equip")
+        frame[1290:1335, 3330:3360] = 135
+        self.assertEqual(hud_readout.character_sidebar_tab(frame), "talisman")
+        frame[1282:1350, 3500:3570] = (18, 20, 145)
+        self.assertIsNone(hud_readout.character_sidebar_tab(frame))
 
     def test_character_tabs_during_npc_dialog(self):
         import hud_readout
@@ -650,6 +686,38 @@ class WinOverlayTests(unittest.TestCase):
             self.assertGreaterEqual(int(float(rowheight)), linespace + 8)
         finally:
             root.destroy()
+
+    def test_import_link_enter(self):
+        import tkinter as tk
+        from tempfile import TemporaryDirectory
+        import build_window
+
+        with TemporaryDirectory() as folder:
+            root = tk.Tk()
+            try:
+                root.attributes("-alpha", 0.0)
+                frame = build_window.create_build_panel(
+                    root, tk.StringVar(root, "简体中文"), lambda _: None, Path(folder) / "history.json")
+                frame.pack()
+                link = frame.grid_slaves(row=0, column=1)[0]
+                button = frame.grid_slaves(row=0, column=2)[0]
+                calls = []
+                button.configure(command=lambda: calls.append(link.get()))
+                root.update()
+                link.focus_force()
+                root.update()
+                link.set(" ")
+                link.event_generate("<Return>")
+                link.set("https://example.org/build")
+                link.event_generate("<Return>")
+                self.assertEqual(calls, [link.get()])
+                # Windows Tk reports both physical Enter keys as Return.
+                self.assertTrue(link.bind("<KP_Enter>"))
+                button.state(["disabled"])
+                link.event_generate("<Return>")
+                self.assertEqual(calls, [link.get()])
+            finally:
+                root.destroy()
 
     def test_gear_table_fits_last_column_on_open_and_resize(self):
         import tkinter as tk
