@@ -238,12 +238,20 @@ def _capture_documents(capture):
     for body in capture.get("bodies") or ():
         if isinstance(body, (dict, list)):
             documents.append(body)
-    for text in list(capture.get("scripts") or ()) + list(capture.get("texts") or ()):
+    chunks = []
+    for text in capture.get("scripts") or ():
+        documents.extend(_documents_from_text(str(text or ""), chunks))
+    # Next.js may split one Flight record across several script elements.
+    if len(chunks) > 1 and not _has_infinity_variant(documents):
+        for line in "".join(chunks).split("\n"):
+            if '"variants"' in line:
+                documents.extend(_flight_documents(line))
+    for text in capture.get("texts") or ():
         documents.extend(_documents_from_text(str(text or "")))
     return documents
 
 
-def _documents_from_text(text):
+def _documents_from_text(text, chunks=None):
     found = []
     stripped = text.strip()
     prefix = "window.__PRELOADED_STATE__="
@@ -267,24 +275,36 @@ def _documents_from_text(text):
             continue
         start = end
         if isinstance(value, list) and len(value) >= 2 and isinstance(value[1], str):
-            parsed = _json_or_none(value[1])
-            if isinstance(parsed, (dict, list)):
-                found.append(parsed)
-            found.extend(_json_values(value[1]))
-            variants = _decode_key(value[1], "variants")
-            if variants is not None:
-                class_match = _CLASS_ID.search(value[1])
-                title_match = re.search(r'"(?:title|name|buildName)"\s*:\s*"([^"]+)"', value[1])
-                found.append({
-                    "classId": class_match.group(1) if class_match else "",
-                    "title": title_match.group(1) if title_match else "",
-                    "variants": variants,
-                })
+            if chunks is not None and value[0] == 1:
+                chunks.append(value[1])
+            found.extend(_flight_documents(value[1]))
         elif isinstance(value, (dict, list)):
             found.append(value)
     if not found and ('"variants"' in text or "buildVariants" in text):
         found.extend(_json_values(text))
     return found
+
+
+def _flight_documents(text):
+    parsed = _json_or_none(text)
+    if isinstance(parsed, (dict, list)):
+        return [parsed]
+    # A Flight record can start with a record ID. Keep the build metadata
+    # alongside its variants before considering generic JSON fragments.
+    variants = _decode_key(text, "variants")
+    if isinstance(variants, list) and variants:
+        prefix = text[:text.find('"variants":')]
+        classes = _CLASS_ID.findall(prefix)
+        title_key = re.search(r'"(?:title|name|buildName)"\s*:\s*(?=")', prefix)
+        title = ""
+        if title_key:
+            try:
+                title, _ = json.JSONDecoder().raw_decode(prefix, title_key.end())
+            except json.JSONDecodeError:
+                pass
+        return [{"classId": classes[-1] if classes else "",
+                 "title": title, "variants": variants}]
+    return _json_values(text)
 
 
 def _json_values(text):
@@ -316,7 +336,7 @@ def _json_or_none(text):
 
 
 def _has_infinity_variant(documents):
-    return any(_infinity_variants(document) for document in documents)
+    return any(_infinity_variants(document)[1] for document in documents)
 
 
 def _parse_mobalytics(url, documents, catalog):
@@ -559,7 +579,11 @@ def _skills_from_object(variant):
     found = False
     for key in ("skills", "skillTree", "skillNodes", "allocatedSkills", "assignedSkills"):
         before = len(ranks)
-        _consume_skill_value(variant.get(key), ranks)
+        value = variant.get(key)
+        # InfinityBuilds also supplies a leveling order repeating these IDs.
+        if key == "skills" and isinstance(value, dict) and isinstance(value.get("skills"), dict):
+            value = value["skills"]
+        _consume_skill_value(value, ranks)
         found = found or len(ranks) > before
     if not found:
         _consume_skill_value(variant, ranks, depth=0, nested=True)

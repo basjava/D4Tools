@@ -156,14 +156,13 @@ def right_sidebar_open(frame):
     if _mouse_close_visible(frame, width, height):
         if _left_dialog_close_visible(frame, height) and _active_bag_tab(frame, width, height, _MOUSE_BAG_TABS, .616, .648):
             return True
-        return _sidebar_frame_ok(frame, width, height)
+        # Bright armor and tooltip borders can spill into the edge samples.
+        return _sidebar_frame_ok(frame, width, height) or _mouse_character_tab(frame, width, height) is not None
 
     # Controller mode hides the top-right close (X) button; confirm via dark sidebar frame + Character/bag tabs.
-    if not _sidebar_edges_ok(frame, width, height):
-        return False
     return (
         (_sidebar_header_ok(frame, width, height) and _controller_character_tab(frame, width, height) is not None)
-        or (_controller_npc_tab(frame, width, height) is not None)
+        or (_sidebar_edges_ok(frame, width, height) and _controller_npc_tab(frame, width, height) is not None)
     )
 
 
@@ -178,19 +177,28 @@ def character_sidebar_tab(frame, sidebar_open=None):
     height, width = frame.shape[:2]
     if not _mouse_close_visible(frame, width, height):
         return _controller_character_tab(frame, width, height) or _controller_npc_tab(frame, width, height)
+    return _mouse_character_tab(frame, width, height)
+
+
+def _mouse_character_tab(frame, width, height):
     # The standalone Character panel has an active helm icon in the top navigation.
     top_slot1 = _box_red(frame, width, height, .225, .008, .170, .048)
     top_slot2 = _box_red(frame, width, height, .155, .008, .105, .048)
     if top_slot2 > .05:
         return None
     if top_slot1 < .16 and not _left_dialog_close_visible(frame, height):
-        return None
+        # The expanded navigation row puts the helmet one icon farther left.
+        helmet = _box_red(frame, width, height, .260, .008, .216, .048)
+        adjacent = _box_red(frame, width, height, .206, .008, .164, .048)
+        if helmet < .16 or adjacent > .05:
+            return None
     return _active_bag_tab(frame, width, height, _MOUSE_BAG_TABS, .616, .648)
 
 
 def _active_bag_tab(frame, width, height, boxes, y0, y1):
     # Bag category bar (Equipment, Talisman, Gems/Sockets, Consumables, Keys): require exactly one active tab.
-    tabs = tuple(_box_red(frame, width, height, x0, y0, x1, y1) for x0, x1 in boxes)
+    # Ignore the border shared with the next tab in scaled windows.
+    tabs = tuple(_box_red(frame, width, height, x0 - .004, y0, x1 + .004, y1) for x0, x1 in boxes)
     if sum(v >= .20 for v in tabs) != 1:
         return None
     tab1, tab2, tab3, tab4, tab5 = tabs

@@ -37,7 +37,7 @@ from hotkeys import (
 from hud_readout import HudSmoother, character_sidebar_tab, read_hud, right_sidebar_open
 from minimap import MinimapTracker, minimap_bounds, terrain_patch
 from skill_highlight import SkillTracking, ability_viewport, ability_x, skill_tab_active, target_markers
-from paragon_highlight import ParagonTracking, paragon_tab_active
+from paragon_highlight import PARAGON_COLOR, ParagonTracking, paragon_tab_active
 from settings import load_settings, save_settings
 from tooltip_box import TooltipBoxTracker
 from tracker import MapTracker
@@ -49,7 +49,7 @@ from win_overlay import LayeredCanvas, ScreenCapture
 from world_data import REGION_SCALE
 from world_legend import WORLD_MAP_HEADER_BOTTOM, world_legend_layout_for
 
-VERSION = "0.7.10"
+VERSION = "0.7.12"
 RENDER_INTERVAL = 1 / 60
 RECOGNIZE_INTERVAL = 1 / 30
 HELPERS_INTERVAL = 1 / 20
@@ -199,6 +199,7 @@ def work(
     process_name = process_error = None
     retry_process_at = 0.0
     next_diagnostic_sample = 0.0
+    last_paragon_tab = float("-inf")
     last_build = None
     skill_tracking = SkillTracking()
     build_sidebar = False
@@ -281,6 +282,7 @@ def work(
                 skill_tracking.reset()
                 last_skill_tab = float("-inf")
                 paragon_tracking.reset()
+                paragon_layout = None
                 tooltip_box.reset()
                 hud_smoother.reset()
                 rune_icons.reset()
@@ -346,6 +348,7 @@ def work(
                 skill_tracking.reset()
                 last_skill_tab = float("-inf")
                 paragon_tracking.reset()
+                paragon_layout = None
                 last_build = build
             nodes, ranks, boards, *extra = build if build else ((), {}, (), ())
             board_plan = extra[0] if extra else ()
@@ -355,6 +358,13 @@ def work(
             paragon_side = bool((boards or board_plan) and paragon_tab_active(view, sidebar=True))
             paragon_open = paragon_side or bool((boards or board_plan) and paragon_tab_active(view))
             if paragon_open:
+                last_paragon_tab = started
+            elif (paragon_layout is not None and started - last_paragon_tab < .25
+                  and paragon_tracking.markers and not skill_tab_active(view, sidebar=True)
+                  and not skill_tab_active(view, sidebar=False)):
+                # Keep the lock through brief tab dropouts. update() still verifies the canvas.
+                paragon_open, paragon_side = True, paragon_layout
+            if paragon_open:
                 if paragon_layout != paragon_side:
                     skill_tracking.reset()
                     last_skill_tab = float("-inf")
@@ -362,8 +372,7 @@ def work(
                 paragon_layout = paragon_side
                 if boards:
                     full = gray_frame()[inset:inset + view_h]
-                    board_view = cv2.resize(full, (round(width * 360 / view_h), 360),
-                                            interpolation=cv2.INTER_AREA)
+                    board_view = paragon_tracking.board_view(view, full)
                     sx, sy = width / board_view.shape[1], view_h / board_view.shape[0]
                     markers = [(x*sx, y*sy, radius*min(sx, sy), "paragon")
                                for x, y, radius in paragon_tracking.update(board_view, boards, started, paragon_side)]
@@ -408,7 +417,7 @@ def work(
                 stopping.wait(max(0, RECOGNIZE_INTERVAL - (time.monotonic() - started)))
                 continue
 
-            def collect_screen_helpers(hud_active, sidebar_open=False, minimap_matched=False, gray=None):
+            def collect_screen_helpers(hud_active, sidebar_open=False, gray=None):
                 extra_marks = []
                 active_box = None
                 english = english_enabled()
@@ -429,7 +438,7 @@ def work(
                             bag_gray, watched=watched_runes["keys"], english=english, tooltip_box=active_box,
                         ))
                 nonlocal last_sidebar_tab, sidebar_tab_streak
-                if sidebar_open and sidebar_build_on and build_info_now and not minimap_matched:
+                if sidebar_open and sidebar_build_on and build_info_now:
                     sidebar_tab = character_sidebar_tab(pixels, sidebar_open=True)
                     if sidebar_tab:
                         sidebar_tab_streak = sidebar_tab_streak + 1 if sidebar_tab == last_sidebar_tab else 1
@@ -462,7 +471,6 @@ def work(
                 markers.extend(collect_screen_helpers(
                     bool(hud_marks) and not sidebar_open,
                     sidebar_open=sidebar_open,
-                    minimap_matched=False,
                     gray=helpers_gray,
                 ))
                 publish(window, bounds, markers, "worms_disabled", count)
@@ -512,7 +520,6 @@ def work(
                 markers.extend(collect_screen_helpers(
                     bool(hud_marks) and not sidebar_open,
                     sidebar_open=sidebar_open,
-                    minimap_matched=bool(match),
                     gray=full,
                 ))
             else:
@@ -790,8 +797,11 @@ class Overlay:
                 _draw_slot_pill(left_x, round(height * y_frac), row, align_right=False)
 
             right_x = round(width - height * .088)
-            for y_frac, row in zip((.206, .292, .379, .557), right_rows):
+            for y_frac, row in zip((.206, .292, .379, .557), right_rows[:4]):
                 _draw_slot_pill(right_x, round(height * y_frac), row, align_right=True)
+            extra_right_x = round(width - height * .018)
+            for y_frac, row in zip((.440, .486), right_rows[4:]):
+                _draw_slot_pill(extra_right_x, round(height * y_frac), row, align_right=True)
             return
 
         if tab_kind == "talisman":
@@ -934,7 +944,7 @@ class Overlay:
                     self.surface.draw_text(x, y, text, color, radius)
                     continue
                 if rank[0] == "paragon":
-                    self.surface.draw_rect(x - radius, y - radius, x + radius, y + radius, outline="#ffca65", width=3)
+                    self.surface.draw_rect(x - radius, y - radius, x + radius, y + radius, outline=PARAGON_COLOR, width=3)
                     continue
                 self.surface.draw_rect(x - radius, y - radius, x + radius, y + radius, outline="#ffca65", width=3)
                 self.surface.draw_text(x + radius + 5, y - radius, str(rank[0]), "#ffca65", 16, anchor="w")

@@ -18,6 +18,11 @@ CORE_CONTRAST_KEEP_RATIO = 0.35
 HINT_BOX_CORE_INSET = 2
 MARKER_PAD_MIN = 2
 
+PARAGON_COLOR = "#85d6a5"
+_PEN_BGR = bytes.fromhex(PARAGON_COLOR[1:])[::-1]
+_PEN_LOW = (*[max(0, c - 6) for c in _PEN_BGR], 0)
+_PEN_HIGH = (*[min(255, c + 6) for c in _PEN_BGR], 255)
+
 
 class ParagonTracking:
     def __init__(self):
@@ -30,9 +35,27 @@ class ParagonTracking:
         self.image = None
         self.markers = []
         self.next_search = 0
+        self.previous_view = None
 
     def close(self):
         self.executor.shutdown(wait=False, cancel_futures=True)
+
+    def board_view(self, pixels, gray):
+        """Remove captured Paragon outlines before they can break motion tracking."""
+        h, w = gray.shape
+        size = (round(w * 360 / h), 360)
+        view = cv2.resize(gray, size, interpolation=cv2.INTER_AREA)
+        previous = self.previous_view
+        if self.markers and previous is not None and previous.shape == view.shape:
+            # Detect the pen at native resolution, including BGRA screen captures.
+            # Only fill covered pixels. The node centers and tooltips stay live.
+            mask = cv2.inRange(pixels, _PEN_LOW, _PEN_HIGH)
+            if cv2.countNonZero(mask):
+                mask = cv2.dilate(mask, None)
+                covered = cv2.resize(mask, size, interpolation=cv2.INTER_AREA) > 0
+                view[covered] = previous[covered]
+        self.previous_view = view
+        return view
 
     def update(self, image, boards, now, sidebar):
         if self.pending is not None and self.pending[0].done():
