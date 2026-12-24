@@ -80,3 +80,26 @@ def test_failed_bridge_does_not_override_working_live_track():
         assert abs(markers[0][0] - 225) < 1
     finally:
         tracker.close()
+
+
+def test_zoomed_and_partially_obscured_terrain():
+    rng = np.random.default_rng(73)
+    terrain = np.zeros((1024, 1400), np.uint8)
+    for _ in range(2200):
+        x, y = rng.integers((0, 0), (1400, 1024))
+        cv2.circle(terrain, (int(x), int(y)), int(rng.integers(3, 18)), int(rng.integers(50, 245)), -1)
+    tracker = MapTracker([("region", terrain, np.float32([[700, 512]]), ("worm",))])
+    try:
+        for scale in (.28, 1., 3.8):
+            matrix = np.float32([[scale, 0, 576 - 700*scale], [0, scale, 324 - 512*scale]])
+            frame = cv2.warpAffine(terrain, matrix, (1152, 648))
+            frame[:355, 450:640] = 32
+            locks = tracker.find(frame, 0.)
+            tracker.locks = tracker._advance(locks, frame, frame, .2)
+            x, y, kind, region, _ = tracker.project()[0]
+            assert abs(x-576) < 4 and abs(y-324) < 4
+            assert (kind, region) == ("worm", "region")
+        assert not tracker.find(np.full_like(frame, 42), 1.)
+        assert not tracker.find(textured_map(), 1.)
+    finally:
+        tracker.close()

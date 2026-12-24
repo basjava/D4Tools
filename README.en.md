@@ -10,7 +10,7 @@
 [![Platform: Windows x64](https://img.shields.io/badge/platform-Windows%20x64-0078D4)](#system-requirements)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
-A completely free, open-source, zero-injection Windows visual overlay for Diablo IV (no memory reading, no DLL injection). Powered by OpenCV matching and a flicker-free Win32 layered overlay, D4Tools provides live map markers, dual Helltide & event countdowns, multi-platform build tracking (D2Core / Maxroll / D4Builds / Mobalytics / InfinityBuilds), in-game Character & Talisman slot annotations, health/resource percentages, and backpack/stash rune icon recognition. Latest stable release: **v0.7.13** (Phases 1–3 complete; Phase 4 core features shipped).
+A completely free, open-source, zero-injection Windows visual overlay for Diablo IV (no memory reading, no DLL injection). Powered by OpenCV matching and a flicker-free Win32 layered overlay, D4Tools provides live map markers, dual Helltide & event countdowns, multi-platform build tracking (D2Core / Maxroll / D4Builds / Mobalytics / InfinityBuilds), in-game Character & Talisman slot annotations, health/resource percentages, and backpack/stash rune icon recognition. Latest stable release: **v0.7.14** (Phases 1–3 complete; Phase 4 core features shipped).
 
 **[Download Windows EXE](https://github.com/basjava/D4Tools/releases/latest/download/D4Tools.exe)** · [Release Notes](https://github.com/basjava/D4Tools/releases) · [Product Roadmap (PRD)](docs/PRD.md) · [Report an Issue](https://github.com/basjava/D4Tools/issues)
 
@@ -38,7 +38,7 @@ All modules are organized in a numbered two-column control window (`1–9`) with
 - **Phase 1 — Maps & Event Timers** (`F-01`–`F-03`): ✅ Done (dual `:00`/`:30` Helltides, 55 min active + 5 min cooldown each, chests, events, rituals, cellars, compact world legend)
 - **Phase 2 — Build, Paragon & Aspect Loop** (`F-05`, `F-07`): ✅ Done (D2Core/Maxroll/D4Builds imports, Mobalytics/InfinityBuilds WebView2 import, sidebar gear & talisman annotations, fast Paragon matching, unlock/rotation/glyph plan, duplicate aspect conflict warnings)
 - **Phase 3 — Bag Intelligence** (`F-09`): ✅ Done (backpack/stash rune icon recognition)
-- **Phase 4 — Polish**: ⏳ In progress (stable release **v0.7.13**)
+- **Phase 4 — Polish**: ⏳ In progress (stable release **v0.7.14**)
   - ✅ Global hotkeys (customizable; conflict auto-repair; registration failures take priority in status)
   - ✅ GitHub Actions: EXE build on every branch push; `v*` tags publish Releases
   - ✅ Quiet startup update check + **Help → Check for updates** (non-blocking)
@@ -102,9 +102,11 @@ The script runs `git pull`, installs `requirements-build.txt`, and writes `dist\
 
 ### GitHub Actions builds
 
+**v0.7.14** improves world map highlights. At extreme zoom levels, or when fog and quest popups obscured most roads, the previous matcher could lose its position and hide all markers. D4Tools now compares terrain at multiple scales and checks feature orientation and scale to reject false matches. If no terrain is visible, move the popup or pan to an area with visible roads.
+
 **v0.7.13** fixes overlay alignment on high-DPI displays, ultrawide screens and windows with black bars. Skill highlights now work before Paragon unlocks, and the Character panel recognizes four inventory tabs. Press Enter in the build link field to import. This release also includes the InfinityBuilds import fixes ([#14](https://github.com/basjava/D4Tools/issues/14)).
 
-Any branch push (or a manual **Run workflow** in Actions) builds on `windows-latest` with PyInstaller. Download the EXE from that run’s **Artifacts** (kept 30 days). Pushing a `v*` tag that matches `overlay.VERSION` also publishes a GitHub Release (current stable: [v0.7.13](https://github.com/basjava/D4Tools/releases/tag/v0.7.13)) for startup checks and **Help → Check for updates**.
+Any branch push (or a manual **Run workflow** in Actions) builds on `windows-latest` with PyInstaller. Download the EXE from that run’s **Artifacts** (kept 30 days). Pushing a `v*` tag that matches `overlay.VERSION` also publishes a GitHub Release (current stable: [v0.7.14](https://github.com/basjava/D4Tools/releases/tag/v0.7.14)) for startup checks and **Help → Check for updates**.
 
 ## Offline Maps
 

@@ -25,11 +25,11 @@ class Lock:
     verified_at: float
 
 
-def fit(terrain, screen, minimum, coverage):
+def fit(terrain, screen, minimum, coverage, tolerance=3.5):
     if len(terrain) < minimum:
         return None
     matrix, accepted = cv2.estimateAffinePartial2D(
-        terrain, screen, method=cv2.RANSAC, ransacReprojThreshold=3.5,
+        terrain, screen, method=cv2.RANSAC, ransacReprojThreshold=tolerance,
         maxIters=1800, confidence=0.995,
     )
     if matrix is None:
@@ -53,13 +53,23 @@ class MapTracker:
         self.regions = []
         for name, image, markers, *extra in maps:
             kinds = extra[0] if extra else ("worm",) * len(markers)
-            keypoints, descriptors = self.sift.detectAndCompute(image, None)
-            if descriptors is None or len(descriptors) < 2:
+            # Store every octave in original map pixels so markers never need rescaling.
+            points, features = [], []
+            for ratio in (1., .28):
+                layer = image if ratio == 1 else cv2.resize(
+                    image, None, fx=ratio, fy=ratio, interpolation=cv2.INTER_AREA)
+                keys, desc = self.sift.detectAndCompute(layer, None)
+                if desc is None:
+                    continue
+                points.extend(((k.pt[0] + .5) / ratio - .5, (k.pt[1] + .5) / ratio - .5,
+                               k.angle, k.size / ratio) for k in keys)
+                features.append(desc)
+            if len(points) < 2:
                 continue
             index = cv2.FlannBasedMatcher(dict(algorithm=1, trees=4), dict(checks=32))
-            index.add([descriptors])
+            index.add([np.vstack(features)])
             index.train()
-            self.regions.append((name, np.float32([p.pt for p in keypoints]), index, markers, kinds))
+            self.regions.append((name, np.float32(points), index, markers, kinds))
         self.executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="world-map")
         self.pending = None
         self.generation = 0
@@ -82,11 +92,22 @@ class MapTracker:
     def find(self, image, now):
         h, w = image.shape
         mask = np.zeros((h, w), dtype=np.uint8)
-        # Exclude menus and the gameplay minimap from the screen evidence.
-        mask[int(h * .14):int(h * .91), int(w * .09):int(w * .84)] = 255
+        mask[int(h*.14):int(h*.91), int(w*.05):int(w*.94)] = 255
+        mask[:int(h*.25), int(w*.83):] = 0
         keypoints, descriptors = self.sift.detectAndCompute(image, mask)
         if descriptors is None:
             return {}
+        # Include a smaller view for enlarged roads, in the same client space.
+        ratio = .35
+        small = cv2.resize(image, None, fx=ratio, fy=ratio, interpolation=cv2.INTER_AREA)
+        small_mask = cv2.resize(mask, small.shape[::-1], interpolation=cv2.INTER_NEAREST)
+        extra, desc = self.sift.detectAndCompute(small, small_mask)
+        if desc is not None:
+            for k in extra:
+                k.pt = ((k.pt[0] + .5) / ratio - .5, (k.pt[1] + .5) / ratio - .5)
+                k.size /= ratio
+            keypoints = (*keypoints, *extra)
+            descriptors = np.vstack((descriptors, desc))
         screen = np.float32([point.pt for point in keypoints])
         locks = {}
         for name, terrain, index, markers, kinds in self.regions:
@@ -95,14 +116,28 @@ class MapTracker:
                 if len(pair) != 2:
                     continue
                 first, second = pair
-                if first.distance >= second.distance * .75:
+                if first.distance >= second.distance * .94:
+                    continue
+                # The world map never rotates. Reject inconsistent local directions.
+                key = keypoints[first.queryIdx]
+                if abs((key.angle - float(terrain[first.trainIdx, 2]) + 180) % 360 - 180) > 16:
                     continue
                 old = matched.get(first.trainIdx)
                 if old is None or old.distance > first.distance:
                     matched[first.trainIdx] = first
             candidates = list(matched.values())
-            result = fit(terrain[[m.trainIdx for m in candidates]],
-                         screen[[m.queryIdx for m in candidates]], 12, h * .09)
+            if len(candidates) < 10:
+                continue
+            scales = np.array([keypoints[m.queryIdx].size / terrain[m.trainIdx, 3] for m in candidates])
+            src = terrain[[m.trainIdx for m in candidates], :2]
+            dst = screen[[m.queryIdx for m in candidates]]
+            result = None
+            # Compare nearby zoom levels before fitting to reject lookalike roads.
+            for scale in (.16, .25, .4, .63, 1., 1.6, 2.5, 4., 6.3):
+                keep = (scales > scale * .68) & (scales < scale * 1.47)
+                trial = fit(src[keep], dst[keep], 10, h * .075, 5.5 if scale >= 2.5 else 3.5)
+                if trial and (result is None or len(trial[1]) > len(result[1])):
+                    result = trial
             if result:
                 matrix, source, target = result
                 if len(source) > MAX_FLOW_POINTS:
@@ -147,7 +182,8 @@ class MapTracker:
         for lock in tracked:
             end = start + len(lock.screen)
             keep = good[start:end]
-            result = fit(lock.terrain[keep], xy[start:end][keep], 9, h * .075)
+            tolerance = 5.5 if lock.matrix[0, 0] > 2 else 3.5
+            result = fit(lock.terrain[keep], xy[start:end][keep], 9, h * .075, tolerance)
             if result:
                 matrix, source, target = result
                 moved[lock.region] = Lock(
