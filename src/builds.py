@@ -205,13 +205,13 @@ _SLOT_CANON = {
     "6": "offhand", "offhand": "offhand",
     "7": "ring", "ring1": "ring", "ring2": "ring", "ring": "ring",
     "8": "amulet", "neck": "amulet", "amulet": "amulet",
-    "9": "weapon", "10": "weapon", "11": "offhand", "12": "offhand",
+    "9": "ring", "10": "ring", "11": "offhand", "12": "weapon", "13": "weapon",
 }
 
 
 def canonical_slot(raw_slot):
     """Map D2Core/Maxroll slot names or numeric keys to canonical gear categories."""
-    text = str(raw_slot or "").strip().lower()
+    text = str(raw_slot if raw_slot is not None else "").strip().lower()
     if text in _SLOT_CANON:
         return _SLOT_CANON[text]
     for prefix, target in (
@@ -223,7 +223,7 @@ def canonical_slot(raw_slot):
     ):
         if prefix in text:
             return target
-    if any(w in text for w in ("weapon", "staff", "wand", "sword", "axe", "mace", "bow", "scythe", "polearm", "glaive")):
+    if any(w in text for w in ("weapon", "staff", "wand", "sword", "axe", "mace", "bow", "scythe", "polearm", "glaive", "dagger", "2hslash", "2hblunt", "spear", "flail")):
         return "weapon"
     return text or "other"
 
@@ -305,8 +305,9 @@ def build_sidebar_panel_data(profile, items, english=False):
         entry = _sidebar_gear_entry(item, english=english)
         if not entry[0] and not entry[1]:
             continue
-        raw_slot = str(slot or "").strip()
-        canon = canonical_slot(item.get("itemType") or raw_slot)
+        canon = canonical_slot(item.get("itemType"))
+        if canon not in _SLOT_CANON.values():
+            canon = canonical_slot(slot)
         if canon == "ring":
             rings.append(entry)
         elif canon == "weapon":
@@ -321,7 +322,7 @@ def build_sidebar_panel_data(profile, items, english=False):
     if len(rings) > 1:
         buckets["ring2"] = rings[1]
     if "offhand" not in buckets and extra_weapons:
-        buckets["offhand"] = extra_weapons[0]
+        buckets["offhand"] = extra_weapons.pop(0)
 
     if english:
         left_specs = (("helm", "Helm"), ("chest", "Chest"), ("gloves", "Gloves"),
@@ -337,13 +338,18 @@ def build_sidebar_panel_data(profile, items, english=False):
     left_rows = tuple(_format_sidebar_slot(lbl, buckets.get(k), english=english) for k, lbl in left_specs)
     right_rows = tuple(_format_sidebar_slot(lbl, buckets.get(k), english=english) for k, lbl in right_specs)
 
+    # Keep additional weapons in the empty right-side area for Rogue and Barbarian.
+    for index, weapon in enumerate(extra_weapons[:2], 1):
+        label = f"Offhand {index}" if english else f"副手{index}"
+        right_rows += (_format_sidebar_slot(label, weapon, english=english),)
+
     raw_tals = profile.get("talismans_data") or ()
     talisman_nodes = []
     has_talisman = False
     if raw_tals:
         for i in range(min(7, len(raw_tals))):
             entry = raw_tals[i] if isinstance(raw_tals[i], dict) else {}
-            tname = (entry.get("en") if english else entry.get("zh")) or ""
+            tname = (entry.get("en") if english else entry.get("zh")) or entry.get("zh") or entry.get("en") or ""
             qual = str(entry.get("quality") or "").strip()
             if tname:
                 has_talisman = True

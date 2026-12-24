@@ -8,6 +8,12 @@ import numpy as np
 from skill_highlight import abilities_tab_active, ability_x, unchanged_fraction
 
 
+PARAGON_COLOR = "#85d6a5"
+_PEN_BGR = bytes.fromhex(PARAGON_COLOR[1:])[::-1]
+_PEN_LOW = (*[max(0, c - 6) for c in _PEN_BGR], 0)
+_PEN_HIGH = (*[min(255, c + 6) for c in _PEN_BGR], 255)
+
+
 class ParagonTracking:
     def __init__(self):
         self.executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="paragon")
@@ -19,9 +25,27 @@ class ParagonTracking:
         self.image = None
         self.markers = []
         self.next_search = 0
+        self.previous_view = None
 
     def close(self):
         self.executor.shutdown(wait=False, cancel_futures=True)
+
+    def board_view(self, pixels, gray):
+        """Remove captured Paragon outlines before they can break motion tracking."""
+        h, w = gray.shape
+        size = (round(w * 360 / h), 360)
+        view = cv2.resize(gray, size, interpolation=cv2.INTER_AREA)
+        previous = self.previous_view
+        if self.markers and previous is not None and previous.shape == view.shape:
+            # Detect the pen at native resolution, including BGRA screen captures.
+            # Only fill covered pixels. The node centers and tooltips stay live.
+            mask = cv2.inRange(pixels, _PEN_LOW, _PEN_HIGH)
+            if cv2.countNonZero(mask):
+                mask = cv2.dilate(mask, None)
+                covered = cv2.resize(mask, size, interpolation=cv2.INTER_AREA) > 0
+                view[covered] = previous[covered]
+        self.previous_view = view
+        return view
 
     def update(self, image, boards, now, sidebar):
         if self.pending is not None and self.pending[0].done():
@@ -121,10 +145,13 @@ def visible_paragon_markers(reference, image, markers, shift, sidebar):
             inner = np.s_[max(top, cy-core):min(bottom, cy+core+1), max(left, cx-core):min(right, cx+core+1)]
             inner_patch = diff[inner]
             inner_before = cv2.meanStdDev(aligned[inner])[1].item() if inner_patch.size else 0.0
-            if (not inner_patch.size or float((inner_patch > 24).mean()) > .10
-                    or inner_before < 12
-                    or cv2.meanStdDev(image[inner])[1].item() < inner_before * .35):
+            if inner_before < 12 or cv2.meanStdDev(image[inner])[1].item() < inner_before * .35:
                 continue
+            # Animated node glow changes luminance without replacing the glyph.
+            if float((inner_patch > 24).mean()) > .10:
+                similarity = cv2.matchTemplate(image[inner], aligned[inner], cv2.TM_CCOEFF_NORMED)
+                if similarity.item() < .88:
+                    continue
         # A dark tooltip can erase a sparse node while barely changing its background.
         before_contrast = cv2.meanStdDev(aligned[area])[1].item()
         if before_contrast >= 12 and cv2.meanStdDev(image[area])[1].item() < before_contrast * .35:

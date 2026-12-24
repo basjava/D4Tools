@@ -905,3 +905,52 @@ class WinOverlayTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+def test_multi_weapon_sidebar_preserves_rings_and_charms():
+    from builds import build_sidebar_panel_data
+
+    types = {"5": "Mace2H", "6": "Sword", "9": "", "10": "", "12": "Sword2H", "13": "Sword"}
+    for count in (2, 3, 4):
+        items = {k: {"itemType": t, "name": k, "rarity": "unique"}
+                 for k, t in list(types.items())[:count + 2]}
+        profile = {"items": {k: k for k in items}, "talismans_data": [{"zh": "seal"}]}
+        panel = build_sidebar_panel_data(profile, items, english=True)
+        assert [r[1] for r in panel["right"][1:3]] == ["9", "10"]
+        assert len(panel["left"]) == 6
+        assert [r[0] for r in panel["right"][4:]] == [f"Offhand {i}" for i in range(1, max(0, count - 2) + 1)]
+        rows = panel["left"][5:] + panel["right"][3:]
+        assert len(rows) == count
+        assert {r[1] for r in rows} == set(items) - {"9", "10"}
+        assert panel["talismans"][0][0] == "seal"
+        panel_zh = build_sidebar_panel_data(profile, items, english=False)
+        assert [r[0] for r in panel_zh["right"][4:]] == [f"副手{i}" for i in range(1, max(0, count - 2) + 1)]
+
+
+def test_character_tabs_with_bright_sidebar_edges():
+    from hud_readout import character_sidebar_tab
+
+    for h in (1080, 1440, 2160):
+        w = round(h * 16 / 9)
+        for tab, x in (("equip", .854), ("talisman", .882)):
+            frame = np.full((h, w, 3), 112, np.uint8)
+            for x0, x1, y0, y1 in ((.875, .902, .010, .045), (.979, .995, .060, .084),
+                                   (x, x + .022, .620, .645)):
+                frame[round(h*y0):round(h*y1), round(w*x0):round(w*x1)] = (22, 24, 145)
+            assert character_sidebar_tab(frame) == tab
+            frame[:round(h*.05)] = 112
+            assert character_sidebar_tab(frame) is None
+
+
+def test_expanded_character_navigation_with_mouse_close():
+    from hud_readout import character_sidebar_tab
+
+    for x, tab in [(379, "equip"), (425, "talisman")]:
+        frame = np.full((991, 1920, 4), 18, np.uint8)
+        panel = frame[20:, -639:]
+        panel[:24, 388:421, :3] = (20, 22, 140)
+        panel[39:61, 611:633, :3] = (20, 22, 140)
+        panel[597:631, x:x+40, :3] = (20, 22, 140)
+        assert character_sidebar_tab(frame) == tab
+        panel[:24, 388:421, :3] = 18
+        panel[:24, 490:523, :3] = (20, 22, 140)
+        assert character_sidebar_tab(frame) is None

@@ -89,6 +89,33 @@ def _flight(payload):
 
 
 class PlannerImportTests(unittest.TestCase):
+    def test_infinity_late_flight_record_keeps_class_title_and_skill_ranks(self):
+        variant = {
+            "name": "BiS", "gear": [],
+            "skills": {"skills": {"sorcerer::skill-0": 2},
+                       "order": ["sorcerer::skill-0"] * 2},
+        }
+        record = "ab:" + json.dumps({
+            "title": "测试构筑", "classId": "sorcerer", "variants": [variant],
+        }, separators=(",", ":")) + "\n"
+        script = "self.__next_f.push(" + json.dumps([1, record]) + ")"
+        scripts = [_flight({"placeholder": i}) for i in range(10)]
+        scripts += [_flight({"variants": {"addVariant": "添加变体"}}), script]
+        title, profiles, _ = parse_planner_capture(
+            "https://infinitybuilds.gg/zh/builds/test", {"scripts": scripts}, _catalog())
+        self.assertEqual(title, "测试构筑")
+        self.assertEqual(len(profiles[0]["screenNodes"]), 8)
+        ranks = profiles[0]["skillTree"]["steps"][0]["data"]
+        self.assertEqual(ranks, {"sorcerer::skill-0": 2})
+
+    def test_infinity_split_flight_record(self):
+        record = 'a:{"classId":"rogue","title":"游侠","variants":[{"name":"速刷","gear":[]}]}\n'
+        scripts = ["self.__next_f.push(" + json.dumps([1, part]) + ")"
+                   for part in (record[:-8], record[-8:])]
+        title, profiles, _ = parse_planner_capture(
+            "https://infinitybuilds.gg/zh/builds/test", {"scripts": scripts})
+        self.assertEqual((title, profiles[0]["name"]), ("游侠", "速刷"))
+
     def test_host_and_response_filters(self):
         self.assertEqual(
             browser_build_host("https://mobalytics.gg/diablo-4/builds/sorcerer/ball"),

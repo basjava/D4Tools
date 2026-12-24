@@ -62,11 +62,13 @@ _CAPTURE_JS = """
 _HARVEST_JS = """
 (() => {
   const scripts = [];
+  let remaining = 8000000;
   for (const script of document.scripts) {
     const text = script.textContent || "";
-    if (/__PRELOADED_STATE__|__next_f|buildVariants|activeNodes|"variants"/.test(text))
-      scripts.push(text.slice(0, 2000000));
-    if (scripts.length >= 8) break;
+    if (!/__PRELOADED_STATE__|__next_f|buildVariants|activeNodes|"variants"/.test(text)) continue;
+    if (text.length > remaining) break;
+    scripts.push(text);
+    remaining -= text.length;
   }
   let state = null;
   try { state = window.__PRELOADED_STATE__ || null; } catch (e) {}
