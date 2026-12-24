@@ -7,6 +7,16 @@ import numpy as np
 
 from skill_highlight import abilities_tab_active, ability_x, unchanged_fraction
 
+PATCH_DIFF_LEVEL = 24
+PATCH_CHANGE_FRACTION = 0.22
+CORE_MATCH_MIN = 0.70
+CORE_FLAT_STD = 1.0
+CORE_RADIUS_RATIO = 0.75
+CORE_MIN_SIDE = 2
+CORE_MIN_CONTRAST = 12
+CORE_CONTRAST_KEEP_RATIO = 0.35
+HINT_BOX_CORE_INSET = 2
+MARKER_PAD_MIN = 2
 
 PARAGON_COLOR = "#85d6a5"
 _PEN_BGR = bytes.fromhex(PARAGON_COLOR[1:])[::-1]
@@ -118,6 +128,20 @@ def paragon_view_shift(reference, image, sidebar):
     return (0.0, 0.0) if stable >= .26 else None
 
 
+def _core_matches(before, after):
+    """Return True when the node core still looks like the locked reference."""
+    if before.size == 0 or after.shape != before.shape:
+        return False
+    before_std = float(before.std())
+    after_std = float(after.std())
+    if before_std < CORE_FLAT_STD:
+        return after_std < CORE_FLAT_STD and abs(float(after.mean()) - float(before.mean())) <= PATCH_DIFF_LEVEL
+    if min(before.shape) < 2:
+        return float(np.mean(np.abs(before.astype(np.int16) - after.astype(np.int16)))) <= PATCH_DIFF_LEVEL
+    score = cv2.matchTemplate(after.astype(np.float32), before.astype(np.float32), cv2.TM_CCOEFF_NORMED)[0, 0]
+    return bool(np.isfinite(score) and float(score) >= CORE_MATCH_MIN)
+
+
 def visible_paragon_markers(reference, image, markers, shift, sidebar):
     """Omit markers when the local node patch is covered by native focus UI."""
     dx, dy = shift
@@ -134,27 +158,22 @@ def visible_paragon_markers(reference, image, markers, shift, sidebar):
         if not (left + radius < px < right - radius and top + radius < py < bottom - radius):
             continue
         cx, cy = round(px), round(py)
-        pad = max(2, round(radius + 1))
+        pad = max(MARKER_PAD_MIN, round(radius + 1))
         area = np.s_[max(top, cy-pad):min(bottom, cy+pad+1), max(left, cx-pad):min(right, cx+pad+1)]
         patch = diff[area]
         if not patch.size:
             continue
-        if float((patch > 24).mean()) > .22:
-            # Holding Ctrl draws a golden grid border on the cell perimeter while leaving the node core intact.
-            core = max(2, round(radius * .75))
+        if float((patch > PATCH_DIFF_LEVEL).mean()) > PATCH_CHANGE_FRACTION:
+            # Hint boxes and Ctrl grids change the rim; keep the mark while the node core still matches.
+            core = max(CORE_MIN_SIDE, round(radius * CORE_RADIUS_RATIO))
+            core = min(core, max(CORE_MIN_SIDE, round(radius) - HINT_BOX_CORE_INSET))
             inner = np.s_[max(top, cy-core):min(bottom, cy+core+1), max(left, cx-core):min(right, cx+core+1)]
-            inner_patch = diff[inner]
-            inner_before = cv2.meanStdDev(aligned[inner])[1].item() if inner_patch.size else 0.0
-            if inner_before < 12 or cv2.meanStdDev(image[inner])[1].item() < inner_before * .35:
+            inner_before = cv2.meanStdDev(aligned[inner])[1].item() if aligned[inner].size else 0.0
+            if inner_before < CORE_MIN_CONTRAST or not _core_matches(aligned[inner], image[inner]):
                 continue
-            # Animated node glow changes luminance without replacing the glyph.
-            if float((inner_patch > 24).mean()) > .10:
-                similarity = cv2.matchTemplate(image[inner], aligned[inner], cv2.TM_CCOEFF_NORMED)
-                if similarity.item() < .88:
-                    continue
         # A dark tooltip can erase a sparse node while barely changing its background.
         before_contrast = cv2.meanStdDev(aligned[area])[1].item()
-        if before_contrast >= 12 and cv2.meanStdDev(image[area])[1].item() < before_contrast * .35:
+        if before_contrast >= CORE_MIN_CONTRAST and cv2.meanStdDev(image[area])[1].item() < before_contrast * CORE_CONTRAST_KEEP_RATIO:
             continue
         visible.append((px, py, radius))
     return visible

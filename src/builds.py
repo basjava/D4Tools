@@ -5,7 +5,7 @@ from urllib.parse import urlsplit
 from urllib.request import Request, urlopen
 
 from aspects_data import clean_aspect_search, lookup_aspect
-from d2core import fetch_d2core
+from d2core import d2core_bd_id, fetch_d2core
 from d4builds import fetch_d4builds_build
 from maxroll import fetch_maxroll_build
 
@@ -19,24 +19,50 @@ SUPPORTED_BUILD_SOURCES = (
 )
 
 
-def fetch_build(url):
+_BUILD_CACHE = {}
+
+
+def imported_build_key(url):
+    """Return a cache key for one planner URL; D2Core ignores the variant query."""
+    text = str(url or "").strip()
+    bd = d2core_bd_id(text)
+    if bd:
+        return f"d2core:{bd}"
+    return text
+
+
+def build_already_imported(url, imported_urls):
+    """Return True when this URL, or the same D2Core BD, has already been imported."""
+    key = imported_build_key(url)
+    if not key:
+        return False
+    return any(imported_build_key(item) == key for item in imported_urls or ())
+
+
+def fetch_build(url, refresh=False):
     url = url.strip()
     host = (urlsplit(url).hostname or "").lower()
+    cache_key = imported_build_key(url)
     if host in {"d2core.com", "www.d2core.com"}:
-        return fetch_d2core(url)
+        return fetch_d2core(url, refresh=refresh)
+    if not refresh and cache_key in _BUILD_CACHE:
+        return _BUILD_CACHE[cache_key]
     if host in {"maxroll.gg", "www.maxroll.gg"}:
-        return fetch_maxroll_build(url)
-    if host in {"d4builds.gg", "www.d4builds.gg"}:
-        return fetch_d4builds_build(url)
-    if host in {
+        result = fetch_maxroll_build(url)
+    elif host in {"d4builds.gg", "www.d4builds.gg"}:
+        result = fetch_d4builds_build(url)
+    elif host in {
         "mobalytics.gg", "www.mobalytics.gg",
         "infinitybuilds.gg", "www.infinitybuilds.gg", "tools.infinitybuilds.gg",
     }:
         from planner_import import fetch_browser_build
-        return fetch_browser_build(url)
-    raise ValueError(
-        "Unsupported build URL: currently supports D2Core, Maxroll, D4Builds, Mobalytics, and InfinityBuilds"
-    )
+        result = fetch_browser_build(url)
+    else:
+        raise ValueError(
+            "Unsupported build URL: currently supports D2Core, Maxroll, D4Builds, Mobalytics, and InfinityBuilds"
+        )
+    _BUILD_CACHE[cache_key] = result
+    return result
 
 
 def fetch_maxroll(url):

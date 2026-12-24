@@ -528,7 +528,10 @@ class LayeredCanvas:
         if not self.handle:
             raise ct.WinError(ct.get_last_error())
         if not _set_display_affinity(self.handle, WDA_EXCLUDEFROMCAPTURE):
-            logging.debug("Windows screen capture exclusion unavailable")
+            logging.warning(
+                "Overlay capture exclusion failed; captured frames may include hint boxes err=%s",
+                ct.get_last_error(),
+            )
 
         self._screen_dc = _get_dc(None)
         self._mem_dc = _create_compatible_dc(self._screen_dc)

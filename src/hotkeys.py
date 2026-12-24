@@ -17,15 +17,26 @@ MOD_SHIFT = 0x0004
 MOD_WIN = 0x0008
 MOD_NOREPEAT = 0x4000
 
+# Tk KeyPress.state bits on Windows. 0x8 is NumLock, not Alt.
+TK_STATE_SHIFT = 0x0001
+TK_STATE_CONTROL = 0x0004
+TK_STATE_ALT = 0x20000
+TK_STATE_WIN = 0x40000
+
 WM_HOTKEY = 0x0312
 WM_QUIT = 0x0012
+
+FKEY_FIRST = 1
+FKEY_LAST = 12
+VK_F1 = 0x70
+VK_F12 = VK_F1 + (FKEY_LAST - FKEY_FIRST)
 
 # Virtual-key codes used by our default chords (letters / digits / F-keys).
 # Letter VKs are uppercase A–Z even when the chord string is lower-cased.
 _VK_BY_NAME = {
     **{chr(code): code for code in range(ord("0"), ord("9") + 1)},
     **{chr(code): ord(chr(code).upper()) for code in range(ord("a"), ord("z") + 1)},
-    **{f"f{n}": 0x70 + (n - 1) for n in range(1, 13)},
+    **{f"f{n}": VK_F1 + (n - FKEY_FIRST) for n in range(FKEY_FIRST, FKEY_LAST + 1)},
 }
 
 _MOD_BY_NAME = {
@@ -138,7 +149,7 @@ _MODIFIER_KEYSYMS = {
 def hotkey_from_tk_event(event) -> str | None:
     """Convert a Tk ``KeyPress`` into a normalized chord, or ``None`` if incomplete.
 
-    Raises ``ValueError`` when the key is unsupported or lacks a modifier.
+    Raises ``ValueError`` when the key is unsupported, or when a letter/digit lacks a modifier.
     """
     keysym = str(getattr(event, "keysym", "") or "").lower()
     if not keysym or keysym in _MODIFIER_KEYSYMS or keysym == "escape":
@@ -154,16 +165,15 @@ def hotkey_from_tk_event(event) -> str | None:
 
     state = int(getattr(event, "state", 0) or 0)
     mods = 0
-    if state & 0x4:  # Control
+    if state & TK_STATE_CONTROL:
         mods |= MOD_CONTROL
-    if state & 0x1:  # Shift
+    if state & TK_STATE_SHIFT:
         mods |= MOD_SHIFT
-    if state & 0x20000 or state & 0x8:  # Alt / Mod1
+    if state & TK_STATE_ALT:
         mods |= MOD_ALT
-    if state & 0x40000:  # Mod4 / Win on many Tk builds
+    if state & TK_STATE_WIN:
         mods |= MOD_WIN
-    if mods == 0:
-        raise ValueError("hotkey needs at least one modifier")
+    _require_modifier_unless_function_key(mods, vk_name)
 
     ordered = []
     for name, flag in (("ctrl", MOD_CONTROL), ("alt", MOD_ALT), ("shift", MOD_SHIFT), ("win", MOD_WIN)):
@@ -188,9 +198,19 @@ def _split_spec(spec: str) -> tuple[int, str]:
         if flag is None:
             raise ValueError(f"unsupported modifier: {token}")
         mods |= flag
-    if mods == 0:
-        raise ValueError("hotkey needs at least one modifier")
+    _require_modifier_unless_function_key(mods, vk_name)
     return mods, vk_name
+
+
+def _is_function_key(vk_name: str) -> bool:
+    """Return True for supported F-keys such as ``f1`` … ``f12``."""
+    return vk_name.startswith("f") and vk_name[1:].isdigit() and vk_name in _VK_BY_NAME
+
+
+def _require_modifier_unless_function_key(mods: int, vk_name: str) -> None:
+    """Letters and digits need a modifier; F-keys may stand alone."""
+    if mods == 0 and not _is_function_key(vk_name):
+        raise ValueError("hotkey needs at least one modifier")
 
 
 class HotkeyService:
