@@ -66,7 +66,7 @@ _HARVEST_JS = """
   for (const script of document.scripts) {
     const text = script.textContent || "";
     if (!/__PRELOADED_STATE__|__next_f|buildVariants|activeNodes|"variants"/.test(text)) continue;
-    if (text.length > remaining) break;
+    if (text.length > remaining) continue;
     scripts.push(text);
     remaining -= text.length;
   }
