@@ -6,12 +6,17 @@ import time
 import cv2
 import numpy as np
 
+from skill_highlight import unchanged_fraction
 
-RELOCK_SECONDS = 0.70
+
+RELOCK_SECONDS = 0.75
+STATIC_RELOCK_SECONDS = 5.0
+UNLOCKED_SEARCH_SECONDS = 1.0
+UNLOCKED_MAX_BACKOFF = 5.0
 MAX_TRACK_SECONDS = 1.4
 MAX_RELOCK_FRAME_AGE = 0.55
 MAX_FLOW_POINTS = 160
-SIFT_FEATURES = 2600
+SIFT_FEATURES = 1400
 
 
 @dataclass
@@ -50,10 +55,11 @@ def fit(terrain, screen, minimum, coverage, tolerance=3.5):
 class MapTracker:
     def __init__(self, maps):
         self.sift = cv2.SIFT_create(nfeatures=SIFT_FEATURES, contrastThreshold=0.027)
+        self.matcher = cv2.BFMatcher(cv2.NORM_L2)
         self.regions = []
         for name, image, markers, *extra in maps:
             kinds = extra[0] if extra else ("worm",) * len(markers)
-            # Store every octave in original map pixels so markers never need rescaling.
+            # Store compact uint8 descriptors (~2.5 MB total vs ~57 MB for 7 FLANN KD-trees).
             points, features = [], []
             for ratio in (1., .28):
                 layer = image if ratio == 1 else cv2.resize(
@@ -63,13 +69,10 @@ class MapTracker:
                     continue
                 points.extend(((k.pt[0] + .5) / ratio - .5, (k.pt[1] + .5) / ratio - .5,
                                k.angle, k.size / ratio) for k in keys)
-                features.append(desc)
+                features.append(np.clip(np.rint(desc), 0, 255).astype(np.uint8))
             if len(points) < 2:
                 continue
-            index = cv2.FlannBasedMatcher(dict(algorithm=1, trees=4), dict(checks=32))
-            index.add([np.vstack(features)])
-            index.train()
-            self.regions.append((name, np.float32(points), index, markers, kinds))
+            self.regions.append((name, np.float32(points), np.vstack(features), markers, kinds))
         self.executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="world-map")
         self.pending = None
         self.generation = 0
@@ -83,8 +86,12 @@ class MapTracker:
 
     def reset(self):
         self.previous = None
+        self.prev_thumb = None
+        self.last_failed_thumb = None
+        self.static = False
         self.locks = {}
         self.last_search = float("-inf")
+        self.fail_backoff = UNLOCKED_SEARCH_SECONDS
         self.generation += 1
         if self.pending and self.pending.cancel():
             self.pending = None
@@ -110,9 +117,9 @@ class MapTracker:
             descriptors = np.vstack((descriptors, desc))
         screen = np.float32([point.pt for point in keypoints])
         locks = {}
-        for name, terrain, index, markers, kinds in self.regions:
+        for name, terrain, train_u8, markers, kinds in self.regions:
             matched = {}
-            for pair in index.knnMatch(descriptors, k=2):
+            for pair in self.matcher.knnMatch(descriptors, train_u8.astype(np.float32), k=2):
                 if len(pair) != 2:
                     continue
                 first, second = pair
@@ -196,27 +203,63 @@ class MapTracker:
         now = time.monotonic()
         if self.previous is not None and image.shape != self.previous.shape:
             self.reset()
-        moved = self.move(image, now)
+        h, w = image.shape
+        thumb = cv2.resize(
+            image[int(h * .14):int(h * .91), int(w * .05):int(w * .94)],
+            (192, 160),
+            interpolation=cv2.INTER_AREA,
+        )
+        stability = unchanged_fraction(self.prev_thumb, thumb) if self.prev_thumb is not None else 0.0
+        self.prev_thumb = thumb
+
+        # On a stationary locked World Map, skip optical flow and SIFT relocks completely.
+        is_stationary = self.previous is not None and stability >= 0.96
+        if is_stationary and self.locks:
+            self.static = True
+            moved = {
+                name: Lock(lock.region, lock.terrain, lock.screen, lock.markers, lock.kinds, lock.matrix, now)
+                for name, lock in self.locks.items()
+            }
+        else:
+            self.static = False
+            moved = self.move(image, now)
+
         if self.pending is not None and self.pending.done():
-            generation, captured_at, relock_frame, locks = self.pending.result()
+            generation, captured_at, relock_frame, locks, *extra = self.pending.result()
+            job_thumb = extra[0] if extra else None
             self.pending = None
-            if generation == self.generation and locks and now - captured_at <= MAX_RELOCK_FRAME_AGE:
-                # The asynchronous search describes a past capture. Only use it
-                # after matching that capture to the current frame; a bad bridge
-                # must never replace the latest incremental track.
-                moved.update(self._advance(locks, relock_frame, image, now))
-        interval = RELOCK_SECONDS if moved else .20
-        if self.pending is None and now - self.last_search >= interval:
+            if generation == self.generation:
+                if locks and now - captured_at <= MAX_RELOCK_FRAME_AGE:
+                    # The asynchronous search describes a past capture. Only use it
+                    # after matching that capture to the current frame; a bad bridge
+                    # must never replace the latest incremental track.
+                    moved.update(self._advance(locks, relock_frame, image, now))
+                    self.last_failed_thumb = None
+                    self.fail_backoff = UNLOCKED_SEARCH_SECONDS
+                elif not locks and not moved:
+                    self.last_failed_thumb = job_thumb
+                    self.fail_backoff = min(UNLOCKED_MAX_BACKOFF, self.fail_backoff * 2.0)
+
+        if moved:
+            interval = STATIC_RELOCK_SECONDS if is_stationary else RELOCK_SECONDS
+            should_search = now - self.last_search >= interval
+        else:
+            same_failed = (
+                self.last_failed_thumb is not None
+                and unchanged_fraction(self.last_failed_thumb, thumb) >= 0.90
+            )
+            should_search = not same_failed and now - self.last_search >= self.fail_backoff
+        if self.pending is None and should_search:
             self.last_search = now
             # Copy so the worker keeps a stable frame while the main loop swaps buffers.
             generation = self.generation
-            self.pending = self.executor.submit(self._find_frame, image.copy(), now, generation)
+            self.pending = self.executor.submit(self._find_frame, image.copy(), now, generation, thumb.copy())
         self.locks = moved
         self.previous = image
         return self.project()
 
-    def _find_frame(self, image, now, generation):
-        return generation, now, image, self.find(image, now)
+    def _find_frame(self, image, now, generation, thumb=None):
+        return generation, now, image, self.find(image, now), thumb
 
     def project(self):
         markers = []

@@ -371,15 +371,14 @@ def argb(color):
 class ScreenCapture:
     """Capture desktop client regions via GDI BitBlt without CAPTUREBLT cursor flicker.
 
-    Two DIB buffers swap each grab so the returned frame stays valid until the grab
-    after next, without allocating a fresh ``.copy()`` every frame.
+    Reuses a single DIB buffer (halving 2K/4K capture RAM) and supports releasing it
+    whenever the game is idle or out of focus.
     """
 
     def __init__(self):
         self._src_dc = None
         self._mem_dc = None
-        self._slots = [None, None]  # each: (hbmp, old_bmp, array)
-        self._active = 0
+        self._slot = None  # (hbmp, old_bmp, array)
         self._size = (0, 0)
 
     def __enter__(self):
@@ -390,22 +389,20 @@ class ScreenCapture:
     def __exit__(self, *_exc):
         self.close()
 
-    def _release_slot(self, index):
-        slot = self._slots[index]
-        if not slot:
-            return
-        hbmp, old_bmp, _array = slot
-        if self._mem_dc and old_bmp:
-            _select_object(self._mem_dc, old_bmp)
-        if hbmp:
-            _delete_object(hbmp)
-        self._slots[index] = None
-
     def _release_dib(self):
-        for index in (0, 1):
-            self._release_slot(index)
+        slot = self._slot
+        if slot:
+            hbmp, old_bmp, _array = slot
+            if self._mem_dc and old_bmp:
+                _select_object(self._mem_dc, old_bmp)
+            if hbmp:
+                _delete_object(hbmp)
+            self._slot = None
         self._size = (0, 0)
-        self._active = 0
+
+    def release(self):
+        """Free the capture DIB buffer while idle/out-of-focus to keep RAM low."""
+        self._release_dib()
 
     def _make_slot(self, width, height):
         bmi = BITMAPINFOHEADER(
@@ -423,22 +420,18 @@ class ScreenCapture:
         old_bmp = _select_object(self._mem_dc, hbmp)
         buf = (ct.c_uint8 * (width * height * 4)).from_address(bits.value)
         array = np.ctypeslib.as_array(buf).reshape((height, width, 4))
-        # Deselect so the other slot can own the DC; grab reselects before BitBlt.
         _select_object(self._mem_dc, old_bmp)
         return hbmp, old_bmp, array
 
     def _ensure_dib(self, width, height):
-        if self._size == (width, height) and all(self._slots):
+        if self._size == (width, height) and self._slot is not None:
             return True
         self._release_dib()
-        for index in (0, 1):
-            slot = self._make_slot(width, height)
-            if slot is None:
-                self._release_dib()
-                return False
-            self._slots[index] = slot
+        slot = self._make_slot(width, height)
+        if slot is None:
+            return False
+        self._slot = slot
         self._size = (width, height)
-        self._active = 0
         return True
 
     def grab(self, left, top, width, height):
@@ -448,8 +441,7 @@ class ScreenCapture:
             return None
         if not self._ensure_dib(width, height):
             return None
-        self._active ^= 1
-        hbmp, old_bmp, array = self._slots[self._active]
+        hbmp, old_bmp, array = self._slot
         _select_object(self._mem_dc, hbmp)
         # Omit CAPTUREBLT so Windows skips layered overlays and does not blink the mouse cursor.
         ok = _bit_blt(self._mem_dc, 0, 0, width, height, self._src_dc, left, top, SRCCOPY)

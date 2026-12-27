@@ -12,6 +12,25 @@ ATLAS_SCALE = .42
 SEARCH_WIDTHS = (24, 29, 35, 41, 47, 57, 70, 85, 104, 127)
 SEARCH_MARGIN = 21
 TERRAIN_INSET = .035
+MIN_NEEDLE_WIDTH = 22
+ZOOM_REFINE_RATIO = .07
+ZOOM_REFINE_MIN_STEP = 2
+LOCKED_REFINE_RADIUS = 1
+FULL_REFINE_SECONDS = .45
+RETRY_INITIAL_SECONDS = 1.6
+RETRY_MAX_SECONDS = 12.0
+STATIC_LOCKED_DIFF = 3.5
+STATIC_FAILED_DIFF = 5.0
+
+
+def _patch_fingerprint(patch):
+    return cv2.resize(patch, (16, 12), interpolation=cv2.INTER_AREA).astype(np.int16)
+
+
+def _patch_diff(first, second):
+    if first is None or second is None or first.shape != second.shape:
+        return 255.0
+    return float(np.abs(first - second).mean())
 
 
 @dataclass(frozen=True)
@@ -48,15 +67,19 @@ class MinimapTracker:
         self.maps = {}
         for region, image, markers, *extra in maps:
             kinds = extra[0] if extra else ("worm",) * len(markers)
+            # Store uint8 atlases (~1.7 MB total vs ~75 MB for float32 + 70 cached DoG copies).
             scaled = cv2.resize(image, None, fx=ATLAS_SCALE, fy=ATLAS_SCALE,
-                                interpolation=cv2.INTER_AREA).astype(np.float32)
+                                interpolation=cv2.INTER_AREA)
             self.maps[region] = (scaled, markers, kinds)
-        self.atlas = {}
         self.executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="minimap")
         self.pending = None
         self.generation = 0
         self.match = None
         self.retry_at = 0.0
+        self.retry_delay = RETRY_INITIAL_SECONDS
+        self.last_full_refine = float("-inf")
+        self._last_match_fp = None
+        self._last_failed_fp = None
 
     def close(self):
         self.executor.shutdown(wait=False, cancel_futures=True)
@@ -64,6 +87,10 @@ class MinimapTracker:
     def reset(self):
         self.match = None
         self.retry_at = 0.0
+        self.retry_delay = RETRY_INITIAL_SECONDS
+        self.last_full_refine = float("-inf")
+        self._last_match_fp = None
+        self._last_failed_fp = None
         self.generation += 1
         if self.pending and self.pending.cancel():
             self.pending = None
@@ -73,13 +100,7 @@ class MinimapTracker:
         smaller = cv2.resize(patch, (width, height), interpolation=cv2.INTER_AREA)
         return filtered(smaller.astype(np.float32), width)
 
-    def atlas_image(self, region, width):
-        key = region, width
-        if key not in self.atlas:
-            self.atlas[key] = filtered(self.maps[region][0], width)
-        return self.atlas[key]
-
-    def compare(self, region, needle, previous=None):
+    def compare(self, region, needle, previous=None, target_atlas=None):
         height, width = needle.shape
         if previous:
             # Use a small neighborhood for frame-to-frame tracking.
@@ -87,11 +108,12 @@ class MinimapTracker:
             u, v = round(previous.x), round(previous.y)
             x = max(0, u - SEARCH_MARGIN)
             y = max(0, v - SEARCH_MARGIN)
-            target = filtered(image[y:v + height + SEARCH_MARGIN,
-                                    x:u + width + SEARCH_MARGIN], width)
+            crop = image[y:v + height + SEARCH_MARGIN, x:u + width + SEARCH_MARGIN]
+            target = filtered(crop.astype(np.float32), width)
         else:
             x = y = 0
-            target = self.atlas_image(region, width)
+            target = (target_atlas if target_atlas is not None
+                      else filtered(self.maps[region][0].astype(np.float32), width))
         if target.shape[0] < height or target.shape[1] < width:
             return ()
         scores = cv2.matchTemplate(target, needle, cv2.TM_CCOEFF_NORMED)
@@ -107,10 +129,13 @@ class MinimapTracker:
             region, x + p, y + q, width, second
         )
 
-    def refine(self, patch, previous):
-        step = max(2, math.ceil(previous.width * .07))
+    def refine(self, patch, previous, full=True):
+        if full:
+            step = max(ZOOM_REFINE_MIN_STEP, math.ceil(previous.width * ZOOM_REFINE_RATIO))
+        else:
+            step = LOCKED_REFINE_RADIUS
         results = []
-        for width in range(max(22, previous.width - step), previous.width + step + 1):
+        for width in range(max(MIN_NEEDLE_WIDTH, previous.width - step), previous.width + step + 1):
             matches = self.compare(previous.region, self.needle(patch, width), previous)
             results.extend(matches)
         return self.choose(results, .39, .045)
@@ -130,11 +155,18 @@ class MinimapTracker:
         return top
 
     def search(self, patch):
+        needles = [(width, self.needle(patch, width)) for width in SEARCH_WIDTHS]
         results = []
-        for width in SEARCH_WIDTHS:
-            needle = self.needle(patch, width)
-            for region in self.maps:
-                results.extend(self.compare(region, needle))
+        # Filter one region at a time and discard immediately so zero atlas cache lingers in RAM.
+        # Reuse the fine blur across all widths where max(0.45, sigma * 0.13) == 0.45 (~2x faster).
+        for region, (atlas_u8, _markers, _kinds) in self.maps.items():
+            atlas_f = atlas_u8.astype(np.float32)
+            fine_045 = cv2.GaussianBlur(atlas_f, (0, 0), 0.45)
+            for width, needle in needles:
+                sigma = width * .027
+                fine = fine_045 if sigma * .13 <= .45 else cv2.GaussianBlur(atlas_f, (0, 0), sigma * .13)
+                target = fine - cv2.GaussianBlur(atlas_f, (0, 0), sigma)
+                results.extend(self.compare(region, needle, target_atlas=target))
         candidate = self.choose(results, .43, .085)
         if candidate:
             match = self.refine(patch, candidate)
@@ -144,22 +176,58 @@ class MinimapTracker:
 
     def locate(self, image):
         patch, _, _ = terrain_patch(image)
+        fp = _patch_fingerprint(patch)
+        now = time.monotonic()
         previous = self.match
         if previous is None and self.pending and self.pending.done():
-            match = self.pending.result()
+            gen, found, job_fp = self.pending.result()
             self.pending = None
-            if match[0] == self.generation:
-                previous = match[1]
-        self.match = self.refine(patch, previous) if previous else None
-        now = time.monotonic()
-        if self.match is None and self.pending is None and now >= self.retry_at and patch.std() > 8:
-            generation = self.generation
-            self.retry_at = now + .9
-            self.pending = self.executor.submit(self.search_frame, patch.copy(), generation)
+            if gen == self.generation:
+                if found is not None:
+                    previous = found
+                    self.retry_delay = RETRY_INITIAL_SECONDS
+                    self._last_failed_fp = None
+                else:
+                    self._last_failed_fp = job_fp
+                    self.retry_at = now + self.retry_delay
+                    self.retry_delay = min(RETRY_MAX_SECONDS, self.retry_delay * 2.0)
+        if previous:
+            # Skip redundant per-frame blur + matchTemplate when the minimap is stationary.
+            if (self.match is not None and self._last_match_fp is not None
+                    and _patch_diff(fp, self._last_match_fp) < STATIC_LOCKED_DIFF):
+                return self.match
+            full = now - self.last_full_refine >= FULL_REFINE_SECONDS
+            self.match = self.refine(patch, previous, full=full)
+            if self.match is None and not full:
+                self.match = self.refine(patch, previous, full=True)
+                full = True
+            if self.match is not None:
+                self._last_match_fp = fp
+                self.retry_delay = RETRY_INITIAL_SECONDS
+                if full:
+                    self.last_full_refine = now
+            else:
+                self._last_match_fp = None
+        else:
+            self.match = None
+        if self.match is None and self.pending is None and patch.std() > 8:
+            # Reset backoff immediately if the minimap changed drastically (e.g. teleported out of dungeon).
+            if self._last_failed_fp is not None and _patch_diff(fp, self._last_failed_fp) > 28.0:
+                self.retry_delay = RETRY_INITIAL_SECONDS
+                self.retry_at = 0.0
+                self._last_failed_fp = None
+            unchanged_fail = (
+                self._last_failed_fp is not None
+                and _patch_diff(fp, self._last_failed_fp) < STATIC_FAILED_DIFF
+            )
+            if not unchanged_fail and now >= self.retry_at:
+                generation = self.generation
+                self.retry_at = now + self.retry_delay
+                self.pending = self.executor.submit(self.search_frame, patch.copy(), generation, fp)
         return self.match
 
-    def search_frame(self, patch, generation):
-        return generation, self.search(patch)
+    def search_frame(self, patch, generation, fp=None):
+        return generation, self.search(patch), fp
 
     def project(self, image, match):
         patch, left, top = terrain_patch(image)

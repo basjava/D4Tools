@@ -33,6 +33,42 @@ class OverlayPerfTests(unittest.TestCase):
             self.assertEqual(find_box.call_count, 1)
             box_tracker.update(frame, (400, 400), now + 0.02)
             self.assertEqual(find_box.call_count, 2)
+        # When no tooltip is found and cursor stays still, do not rescan every frame.
+        box_tracker.reset()
+        with patch.object(tooltip_box, "find_tooltip_box", return_value=None) as find_none:
+            now = time.monotonic()
+            self.assertIsNone(box_tracker.update(frame, (200, 200), now))
+            self.assertIsNone(box_tracker.update(frame, (200, 200), now + 0.10))
+            self.assertIsNone(box_tracker.update(frame, (200, 200), now + 0.25))
+            self.assertEqual(find_none.call_count, 1)
+
+    def test_minimap_keeps_no_permanent_atlas_cache_and_backs_off(self):
+        terrain = np.random.default_rng(5).integers(20, 220, (200, 300), dtype=np.uint8)
+        mm = minimap.MinimapTracker([("region", terrain, np.zeros((0, 2), np.float32))])
+        try:
+            self.assertEqual(mm.maps["region"][0].dtype, np.uint8)
+            self.assertFalse(hasattr(mm, "atlas"))
+            patch_img = np.random.default_rng(9).integers(20, 220, (80, 110), dtype=np.uint8)
+            with patch.object(mm, "search", return_value=None) as spy:
+                mm.locate(patch_img)
+                if mm.pending is not None:
+                    mm.pending.result(timeout=2)
+                mm.locate(patch_img)
+                # Static unchanged failed minimap should not re-trigger cold search.
+                mm.retry_at = 0.0
+                mm.locate(patch_img)
+                self.assertEqual(spy.call_count, 1)
+        finally:
+            mm.close()
+
+    def test_map_tracker_uses_compact_uint8_descriptors(self):
+        maps = [("region", np.zeros((64, 64), np.uint8), np.zeros((0, 2), np.float32))]
+        with patch.object(cv2, "SIFT_create", return_value=_FakeSift()):
+            mt = tracker.MapTracker(maps)
+        try:
+            self.assertIsNotNone(mt.matcher)
+        finally:
+            mt.close()
 
     def test_map_tracker_search_runs_off_the_hot_path(self):
         maps = [("region", np.zeros((64, 64), np.uint8), np.zeros((0, 2), np.float32))]

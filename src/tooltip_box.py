@@ -8,11 +8,11 @@ def find_tooltip_box(pixels, cursor_x, cursor_y):
     h, w = pixels.shape[:2]
     if not (0 <= cursor_x < w and 0 <= cursor_y < h):
         return None
-    scale = h / 720.0
-    min_w, max_w = round(165 * scale), round(440 * scale)
-    min_h, max_h = round(90 * scale), round(650 * scale)
-    pad_x = round(480 * scale)
-    pad_y = round(540 * scale)
+    # Downscale high-res ROIs to 720p scale (~6-9x fewer pixels at 2K/4K) before morphology.
+    ds = min(1.0, 720.0 / float(h))
+    orig_scale = h / 720.0
+    pad_x = round(480 * orig_scale)
+    pad_y = round(540 * orig_scale)
 
     x0 = max(0, cursor_x - pad_x)
     x1 = min(w, cursor_x + pad_x)
@@ -22,7 +22,25 @@ def find_tooltip_box(pixels, cursor_x, cursor_y):
     if roi.size == 0:
         return None
 
-    bright = roi.max(axis=2)
+    if ds < 0.99:
+        rw = max(16, round(roi.shape[1] * ds))
+        rh = max(16, round(roi.shape[0] * ds))
+        roi_work = cv2.resize(roi, (rw, rh), interpolation=cv2.INTER_AREA)
+        sx = roi_work.shape[1] / roi.shape[1]
+        sy = roi_work.shape[0] / roi.shape[0]
+        scale = (h * sy) / 720.0
+        local_cx = round((cursor_x - x0) * sx)
+        local_cy = round((cursor_y - y0) * sy)
+    else:
+        roi_work = roi
+        sx = sy = 1.0
+        scale = orig_scale
+        local_cx = cursor_x - x0
+        local_cy = cursor_y - y0
+
+    min_w, max_w = round(165 * scale), round(440 * scale)
+    min_h, max_h = round(90 * scale), round(650 * scale)
+    bright = roi_work.max(axis=2)
     # Use thin frame gradients to separate the tooltip card from dark bag/stash panels behind it.
     edge = cv2.absdiff(bright, cv2.erode(bright, np.ones((3, 3), np.uint8)))
     border_px = (edge >= 15).astype(np.uint8)
@@ -46,10 +64,9 @@ def find_tooltip_box(pixels, cursor_x, cursor_y):
                 continue
             if area < bw * bh * 0.52:
                 continue
-            gx, gy = x0 + bx, y0 + by
-            if not (gy - round(95 * scale) <= cursor_y <= gy + bh + round(65 * scale)):
+            if not (by - round(95 * scale) <= local_cy <= by + bh + round(65 * scale)):
                 continue
-            horiz_gap = 0 if gx <= cursor_x <= gx + bw else min(abs(cursor_x - gx), abs(cursor_x - (gx + bw)))
+            horiz_gap = 0 if bx <= local_cx <= bx + bw else min(abs(local_cx - bx), abs(local_cx - (bx + bw)))
             if horiz_gap > round(120 * scale):
                 continue
             sub_bright = bright[by:by + bh, bx:bx + bw]
@@ -79,7 +96,7 @@ def find_tooltip_box(pixels, cursor_x, cursor_y):
                 new_by = search_top + int(hits[0])
                 bh += by - new_by
                 by = new_by
-    return x0 + bx, y0 + by, bw, bh
+    return x0 + round(bx / sx), y0 + round(by / sy), round(bw / sx), round(bh / sy)
 
 
 class TooltipBoxTracker:
@@ -119,8 +136,8 @@ class TooltipBoxTracker:
             self._last_cursor = (cx, cy)
             self._next_scan = now
         box = self._last_box
-        if moved or now >= self._next_scan or box is None or not self._still_valid(pixels, box):
+        if moved or (box is not None and not self._still_valid(pixels, box)) or now >= self._next_scan:
             box = find_tooltip_box(pixels, cx, cy)
-            self._next_scan = now + (0.045 if box is None else 0.08)
+            self._next_scan = now + (0.60 if box is None else 0.25)
         self._last_box = box
         return box

@@ -9,12 +9,14 @@ from res_scale import overlay_px
 ICON_MATCH_THRESHOLD = 0.62
 ICON_MATCH_MARGIN = 0.05
 ICON_SCALES = (0.78, 0.85, 0.92, 1.0)
+ICON_COARSE_SCALES = (0.82, 0.94)
 ICON_BATCH = 4
 ICON_SHORTLIST = 6
 ICON_COARSE_FLOOR = 0.4
 ICON_RECHECK_SECONDS = 0.35
 ICON_EMPTY_STD = 7.0
-ICON_PANEL_MAX_LUMA = 110.0
+ICON_PANEL_MAX_LUMA = 82.0
+ICON_PANEL_MAX_MEDIAN = 62.0
 RITUAL_COLOR = "#f0a24a"
 INVOCATION_COLOR = "#c58cff"
 WATCH_COLOR = "#ffd54a"
@@ -152,7 +154,7 @@ class RuneIconScanner:
         background = float(np.percentile(patch_f, 10))
         coarse_patch = cv2.resize(patch_f, None, fx=0.5, fy=0.5, interpolation=cv2.INTER_AREA)
         coarse = {}
-        for scale in ICON_SCALES:
+        for scale in ICON_COARSE_SCALES:
             self._score_side(coarse_patch, background, max(8, round(cell_side * scale * 0.5)), coarse)
         shortlist = sorted(coarse.values(), key=lambda item: item[0], reverse=True)[:ICON_SHORTLIST]
         shortlist = {template.key for score, template in shortlist if score >= ICON_COARSE_FLOOR}
@@ -194,7 +196,11 @@ class RuneIconScanner:
             if grid not in panel_ok:
                 bounds_fn = bag_grid_bounds if grid == "bag" else stash_grid_bounds
                 gx0, gy0, gx1, gy1, _r, _c = bounds_fn(width, height)
-                panel_ok[grid] = float(gray[gy0:gy1, gx0:gx1].mean()) <= ICON_PANEL_MAX_LUMA
+                sample = gray[gy0:gy1:2, gx0:gx1:2]
+                panel_ok[grid] = (
+                    float(sample.mean()) <= ICON_PANEL_MAX_LUMA
+                    and float(np.median(sample)) <= ICON_PANEL_MAX_MEDIAN
+                )
             if not panel_ok[grid]:
                 self._cells.pop(key, None)
                 continue

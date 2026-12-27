@@ -3,6 +3,7 @@ import argparse
 from contextlib import ExitStack, closing
 import ctypes as ct
 from ctypes import wintypes as wt
+import gc
 import logging
 import math
 import os
@@ -53,6 +54,9 @@ from world_legend import WORLD_MAP_HEADER_BOTTOM, world_legend_layout_for
 VERSION = "0.7.14"
 FRAME_INTERVAL = 1 / 60
 HELPERS_INTERVAL = 1 / 45
+OPENCV_THREAD_LIMIT = 2
+NORMAL_PRIORITY_CLASS = 0x00000020
+BELOW_NORMAL_PRIORITY_CLASS = 0x00004000
 WORLD_DETAIL_MIN_ZOOM = 0.38
 HELLTIDE_MARKER_KINDS = {"worm", "chest_mystery", "chest_steel", "helltide_event", "ritual"}
 
@@ -79,8 +83,26 @@ process_path = bind(KERNEL32, "QueryFullProcessImageNameW", wt.BOOL, wt.HANDLE, 
 set_dpi = bind(USER32, "SetProcessDpiAwarenessContext", wt.BOOL, wt.HANDLE)
 set_thread_dpi = bind(USER32, "SetThreadDpiAwarenessContext", wt.HANDLE, wt.HANDLE)
 window_dpi = bind(USER32, "GetDpiForWindow", wt.UINT, wt.HWND)
+current_process = bind(KERNEL32, "GetCurrentProcess", wt.HANDLE)
+set_priority_class = bind(KERNEL32, "SetPriorityClass", wt.BOOL, wt.HANDLE, wt.DWORD)
+set_working_set = bind(KERNEL32, "SetProcessWorkingSetSize", wt.BOOL, wt.HANDLE, ct.c_size_t, ct.c_size_t)
 begin_timer_period = bind(WINMM, "timeBeginPeriod", wt.UINT, wt.UINT)
 end_timer_period = bind(WINMM, "timeEndPeriod", wt.UINT, wt.UINT)
+
+
+def apply_process_priority(lower):
+    """Drop D4Tools below the game while recognition is active; restore otherwise."""
+    priority = BELOW_NORMAL_PRIORITY_CLASS if lower else NORMAL_PRIORITY_CLASS
+    return bool(set_priority_class(current_process(), priority))
+
+
+def trim_working_set():
+    """Ask Windows to reclaim cold startup and idle pages from this process."""
+    gc.collect()
+    try:
+        set_working_set(current_process(), ct.c_size_t(-1), ct.c_size_t(-1))
+    except Exception:
+        pass
 
 
 def window_process(window):
@@ -158,9 +180,11 @@ def work(
     bag_grid_enabled=None,
     sidebar_build_enabled=None,
     diagnostic_state=None,
+    overlay_visible=None,
 ):
     # Capture can run on a different DPI context from the Tk thread.
     set_thread_dpi(-4)
+    cv2.setNumThreads(OPENCV_THREAD_LIMIT)
     publish(None, None, [], "loading")
     map_updates = queue.SimpleQueue()
     threading.Thread(
@@ -197,11 +221,18 @@ def work(
     threading.Thread(target=load_rune_icons, name="d4tools-rune-icons", daemon=True).start()
     last_sidebar_tab = None
     sidebar_tab_streak = 0
-    gray_slots = [None, None]
-    gray_active = 0
+    gray_slot = None
+    was_idle = False
     with (closing(skill_tracking), closing(ParagonTracking()) as paragon_tracking,
           closing(PageOcrTracker()) as page_ocr,
           ExitStack() as map_trackers, ScreenCapture() as capture):
+        def enter_idle():
+            nonlocal gray_slot, was_idle
+            if not was_idle:
+                capture.release()
+                gray_slot = None
+                was_idle = True
+
         while not stopping.is_set():
             started = time.monotonic()
             try:
@@ -225,6 +256,10 @@ def work(
                         world_visible = False
                 except Exception:
                     logging.exception("Could not initialize map tracking; keeping other overlays active")
+                finally:
+                    # Drop the temporary full-res map images (~10-17 MB) immediately after indexing.
+                    maps = None
+                    trim_working_set()
             window = foreground()
             changed_window = window != previous_window
             if changed_window or (process_error is not None and started >= retry_process_at):
@@ -283,12 +318,20 @@ def work(
                 and not timers_enabled.is_set() and not bag_on
             ):
                 publish(None, None, [], "worms_disabled", count)
+                enter_idle()
+                stopping.wait(.15)
+                continue
+            if not diagnose and overlay_visible is not None and not overlay_visible.is_set():
+                publish(window, None, [], "waiting", count)
+                enter_idle()
                 stopping.wait(.15)
                 continue
             if not bounds:
                 publish(None, None, [], "waiting", count)
+                enter_idle()
                 stopping.wait(.15)
                 continue
+            was_idle = False
             left, top, width, height = bounds
             pixels = capture.grab(left, top, width, height)
             if sample:
@@ -311,20 +354,18 @@ def work(
                 sidebar_tab_streak = 0
                 paragon_layout = None
                 world_visible = False
+                gray_slot = None
                 if tracker is not None:
                     tracker.reset()
                     minimap.reset()
             previous_view = bounds
 
             def gray_frame():
-                nonlocal gray_active
-                gray_active ^= 1
-                slot = gray_slots[gray_active]
-                if slot is None or slot.shape != pixels.shape[:2]:
-                    slot = np.empty(pixels.shape[:2], dtype=np.uint8)
-                    gray_slots[gray_active] = slot
-                cv2.cvtColor(pixels, cv2.COLOR_BGRA2GRAY, dst=slot)
-                return slot
+                nonlocal gray_slot
+                if gray_slot is None or gray_slot.shape != pixels.shape[:2]:
+                    gray_slot = np.empty(pixels.shape[:2], dtype=np.uint8)
+                cv2.cvtColor(pixels, cv2.COLOR_BGRA2GRAY, dst=gray_slot)
+                return gray_slot
 
             if build is not last_build:
                 skill_tracking.reset()
@@ -439,7 +480,7 @@ def work(
                 stopping.wait(max(0, FRAME_INTERVAL - (time.monotonic() - started)))
                 continue
 
-            def collect_screen_helpers(hud_active, sidebar_open=False, gray=None):
+            def collect_screen_helpers(sidebar_open=False, gray=None):
                 extra_marks = []
                 active_box = None
                 english = english_enabled()
@@ -448,11 +489,11 @@ def work(
                         pixels, cursor_client_pos(left, top, width, height), started,
                     )
                 if bag_on:
-                    bag_gray = gray if gray is not None else gray_frame()
                     if rune_icon_templates["ready"] is not None:
                         rune_icons.set_templates(rune_icon_templates["ready"])
                         rune_icon_templates["ready"] = None
                     if sidebar_open and rune_icons.ready:
+                        bag_gray = gray if gray is not None else gray_frame()
                         if started - watched_runes["at"] >= 2.0:
                             watched_runes["keys"] = load_watched_runes()
                             watched_runes["at"] = started
@@ -492,22 +533,63 @@ def work(
                     last_sidebar_tab = None
                 return extra_marks
 
+            if ocr_page in ("sidebar_equip", "sidebar_talisman", "sidebar_skill", "sidebar_paragon", "sidebar_other"):
+                sidebar_open = True
+            elif ocr_page in ("full_skill", "full_paragon"):
+                sidebar_open = False
+            else:
+                sidebar_open = vis_sidebar
+
+            # When a right sidebar is open, neither the World Map nor the top-right minimap
+            # is visible — skip heavy SIFT and minimap template matching completely.
+            if sidebar_open:
+                if world_visible and tracker is not None:
+                    tracker.reset()
+                    world_visible = False
+                hud_smoother.reset()
+                markers = collect_screen_helpers(sidebar_open=True)
+                status = "searching" if enabled else "worms_disabled"
+                publish(window, bounds, markers, status, count, 0)
+                stopping.wait(max(0, HELPERS_INTERVAL - (time.monotonic() - started)))
+                continue
+
+            raw_hud = raw_hud_probe if raw_hud_probe is not None else read_hud(pixels, sidebar_open=False)
+            hud_marks = hud_smoother.update(raw_hud, started) if (hud_enabled.is_set() or timers_enabled.is_set() or raw_hud) else []
+
             if not enabled:
-                sidebar_open = right_sidebar_open(pixels)
-                need_hud = (hud_enabled.is_set() or timers_enabled.is_set()) and not sidebar_open
-                hud_marks = hud_smoother.update(read_hud(pixels, sidebar_open=False), started) if need_hud else []
-                markers = list(hud_marks) if hud_enabled.is_set() and not sidebar_open else []
-                if timers_enabled.is_set() and not sidebar_open and hud_marks:
+                markers = list(hud_marks) if hud_enabled.is_set() else []
+                if timers_enabled.is_set() and hud_marks:
                     markers.append(timer_marker(width, height))
-                helpers_gray = gray_frame() if bag_on else None
-                markers.extend(collect_screen_helpers(
-                    bool(hud_marks) and not sidebar_open,
-                    sidebar_open=sidebar_open,
-                    gray=helpers_gray,
-                ))
                 publish(window, bounds, markers, "worms_disabled", count)
                 stopping.wait(max(0, HELPERS_INTERVAL - (time.monotonic() - started)))
                 continue
+
+            # Live gameplay HUD orbs prove the World Map is closed: bypass full-screen
+            # grayscale conversion, resize, and SIFT World Map search completely (0% SIFT CPU).
+            if raw_hud:
+                if world_visible:
+                    tracker.reset()
+                    world_visible = False
+                gray_slot = None
+                x0, y0, x1, y1 = minimap_bounds(width, height)
+                crop = cv2.cvtColor(pixels[y0:y1, x0:x1], cv2.COLOR_BGRA2GRAY)
+                match = minimap.locate(crop)
+                status = "mini" if match else "searching"
+                radius = overlay_px(height, 3, floor=4)
+                markers = [(x0 + x, y0 + y, radius, ("map", kind, region))
+                           for x, y, kind, region in minimap.project(crop, match)] if match else []
+                map_count = len(markers)
+                if hud_enabled.is_set():
+                    markers.extend(hud_marks)
+                if timers_enabled.is_set() and (hud_marks or match):
+                    markers.append(timer_marker(width, height))
+                sidebar_tab_streak = 0
+                last_sidebar_tab = None
+                publish(window, bounds, markers, status, count, map_count)
+                stopping.wait(max(0, FRAME_INTERVAL - (time.monotonic() - started)))
+                continue
+
+            # No HUD orbs and no right sidebar: could be World Map, menu, or loading screen.
             full = gray_frame()
             gray = full
             factor = min(1, 1152 / width, 850 / height)
@@ -542,21 +624,12 @@ def work(
             world_visible = bool(tracker.locks)
             map_count = len(markers)
             if not world_visible:
-                sidebar_open = right_sidebar_open(pixels)
-                need_hud = (hud_enabled.is_set() or timers_enabled.is_set()) and not sidebar_open
-                hud_marks = hud_smoother.update(read_hud(pixels, sidebar_open=False), started) if need_hud else []
-                if hud_enabled.is_set() and not sidebar_open:
+                if hud_enabled.is_set():
                     markers.extend(hud_marks)
-                if timers_enabled.is_set() and not sidebar_open and (hud_marks or match):
+                if timers_enabled.is_set() and (hud_marks or match):
                     markers.append(timer_marker(width, height))
-                markers.extend(collect_screen_helpers(
-                    bool(hud_marks) and not sidebar_open,
-                    sidebar_open=sidebar_open,
-                    gray=full,
-                ))
-            else:
-                sidebar_tab_streak = 0
-                last_sidebar_tab = None
+            sidebar_tab_streak = 0
+            last_sidebar_tab = None
             publish(window, bounds, markers, status, count, map_count)
             stopping.wait(max(0, FRAME_INTERVAL - (time.monotonic() - started)))
 
@@ -1916,6 +1989,7 @@ def main():
                 bag_grid_enabled=bag_grid_enabled,
                 sidebar_build_enabled=sidebar_build_enabled,
                 diagnostic_state=diagnostic_state,
+                overlay_visible=overlay_visible,
             )
         except Exception as exc:
             diagnostic_state["worker_error"] = True
