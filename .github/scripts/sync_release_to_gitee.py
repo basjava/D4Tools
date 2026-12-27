@@ -10,6 +10,7 @@ only missing attachments are uploaded, so re-runs are safe.
 """
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import urllib.request
@@ -53,29 +54,22 @@ def gitee(method, path, payload=None):
 
 
 def upload_attachment(release_id, filepath, filename):
-    boundary = uuid.uuid4().hex
-    with open(filepath, "rb") as f:
-        content = f.read()
-    parts = []
-    for name, value in [("access_token", GITEE_TOKEN), ("release_id", str(release_id))]:
-        parts.append(
-            f"--{boundary}\r\nContent-Disposition: form-data; name=\"{name}\"\r\n\r\n{value}\r\n".encode()
-        )
-    parts.append(
-        (
-            f"--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; "
-            f"filename=\"{filename}\"\r\nContent-Type: application/octet-stream\r\n\r\n"
-        ).encode()
-        + content
-        + b"\r\n"
-    )
-    parts.append(f"--{boundary}--\r\n".encode())
-    return http(
-        "POST",
-        f"{GITEE_API}/releases/{release_id}/attach_files",
-        data=b"".join(parts),
-        headers={"Content-Type": f"multipart/form-data; boundary={boundary}"},
-    )
+    url = f"{GITEE_API}/releases/{release_id}/attach_files"
+    cmd = [
+        "curl", "-sS", "--fail-with-body",
+        "--connect-timeout", "30",
+        "--max-time", "7200",
+        "--speed-limit", "1024", "--speed-time", "300",
+        "--retry", "3", "--retry-delay", "60", "--retry-all-errors",
+        "-F", f"access_token={GITEE_TOKEN}",
+        "-F", f"release_id={release_id}",
+        "-F", f"file=@{filepath};filename={filename}",
+        url,
+    ]
+    out = subprocess.run(cmd, capture_output=True, text=True)
+    if out.returncode != 0:
+        raise RuntimeError(f"curl exit {out.returncode}: {out.stdout[:500]} {out.stderr[:500]}")
+    return json.loads(out.stdout or "{}")
 
 
 def main():
