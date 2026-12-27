@@ -213,6 +213,74 @@ class OverlayPerfTests(unittest.TestCase):
         finally:
             st.close()
 
+    def test_skill_tracking_zero_drift_under_fast_shake_and_teleport(self):
+        scale = 0.387
+        tx0, ty0 = 640.0, 950.0
+        nodes = [
+            ("b1", -108.0, -1670.0, True), ("b2", 84.0, -1670.0, True),
+            ("b3", -183.0, -1478.0, True), ("b4", 159.0, -1478.0, True),
+            ("c1", -483.0, -1158.0, True), ("c2", -76.0, -1051.0, True),
+            ("c3", -503.0, -943.0, True), ("c4", -76.0, -901.0, True),
+            ("m1", 351.0, -687.0, True), ("m2", 500.0, -431.0, True),
+            ("m3", 351.0, -174.0, True), ("m4", -354.0, -153.0, True),
+            ("k1", -353.0, 318.0, True), ("k2", -204.0, 702.0, True), ("k3", 180.0, 703.0, True),
+            ("u1", -247.5, 1450.2, True), ("u2", 223.7, 1450.7, True),
+            ("u3", -204.4, 1643.9, True), ("u4", 180.6, 1644.0, True),
+        ]
+        passives = [
+            (f"p_{nid}_{k}", nx + dx, ny + dy, False)
+            for nid, nx, ny, _ in nodes
+            for k, (dx, dy) in enumerate(((-80, -45), (80, 45)))
+        ]
+        all_nodes = nodes + passives
+
+        rng = np.random.default_rng(7)
+        canvas = np.full((2200, 1280), 24, dtype=np.uint8)
+        canvas = cv2.add(canvas, cv2.GaussianBlur(rng.integers(0, 14, canvas.shape, dtype=np.uint8), (5, 5), 0))
+        half = round(scale * 34)
+        for _nid, nx, ny, anc in all_nodes:
+            px, py = round(nx * scale + tx0), round(ny * scale + ty0)
+            if anc:
+                cv2.rectangle(canvas, (px - half, py - half), (px + half, py + half), 190, 2)
+                cv2.rectangle(canvas, (px - half + 3, py - half + 3), (px + half - 3, py + half - 3), 85, -1)
+            else:
+                cv2.circle(canvas, (px, py), max(4, round(scale * 16)), 155, 2)
+
+        st = skill_highlight.SkillTracking()
+        try:
+            now = 1.0
+            st.update(canvas[0:720], all_nodes, False, now)
+            if st.pending:
+                st.pending[0].result(timeout=2)
+            self.assertIsNotNone(st.update(canvas[0:720], all_nodes, False, now + 0.02))
+
+            # 60 frames of wild +-160px/frame fast drags followed by 450px single-frame jumps.
+            positions = []
+            cur = 0
+            for _ in range(60):
+                cur = max(0, min(1300, cur + int(rng.integers(-160, 161))))
+                positions.append(cur)
+            positions.extend([0, 450, 900, 1300, 950, 450, 0])
+
+            max_err = 0.0
+            for sy in positions:
+                now += 0.016
+                tracked = st.update(canvas[sy:sy + 720], all_nodes, False, now)
+                self.assertIsNotNone(tracked, f"Lost lock at scroll={sy}")
+                err = float(np.linalg.norm(tracked[2] - np.array([tx0, ty0 - sy])))
+                max_err = max(max_err, err)
+            self.assertLess(max_err, 2.5, f"Fast drag drifted by {max_err:.2f}px")
+
+            # Even a 450px teleport straight into a 3-anchor sparse gap must NEVER display a drifted box.
+            now += 0.016
+            self.assertIsNotNone(st.update(canvas[1300:2020], all_nodes, False, now))
+            now += 0.016
+            sparse = st.update(canvas[850:1570], all_nodes, False, now)
+            if sparse is not None:
+                self.assertLess(float(np.linalg.norm(sparse[2] - np.array([tx0, ty0 - 850]))), 2.5)
+        finally:
+            st.close()
+
     def test_minimap_search_widths_are_coarse(self):
         self.assertLessEqual(len(minimap.SEARCH_WIDTHS), 12)
         self.assertIn(41, minimap.SEARCH_WIDTHS)

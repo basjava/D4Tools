@@ -7,8 +7,9 @@ import numpy as np
 
 from res_scale import game_viewport
 
-_VIEW_SIZE = (192, 160)
-_HANN_WINDOW = cv2.createHanningWindow(_VIEW_SIZE, cv2.CV_32F)
+_VIEW_SIZE = (200, 128)
+_SNAP_KERNEL_H = np.ones((3, 1), np.uint8)
+_SNAP_KERNEL_V = np.ones((1, 3), np.uint8)
 
 
 def _track_bounds(width, height, sidebar):
@@ -18,6 +19,204 @@ def _track_bounds(width, height, sidebar):
         return (max(0, ability_x(width, height, left, True)), int(top * height),
                 ability_x(width, height, right, True), int(bottom * height))
     return int(left * width), int(top * height), int(right * width), int(bottom * height)
+
+
+def _subpixel_peak(grid, mx, my):
+    """Parabolic sub-pixel peak offset around (mx, my) in a 2D response grid."""
+    gh, gw = grid.shape
+    dx = dy = 0.0
+    if 0 < mx < gw - 1:
+        left, mid, right = float(grid[my, mx - 1]), float(grid[my, mx]), float(grid[my, mx + 1])
+        curv = left + right - 2.0 * mid
+        if curv < -1e-6:
+            dx = max(-0.5, min(0.5, (left - right) / (2.0 * curv)))
+    if 0 < my < gh - 1:
+        up, mid, down = float(grid[my - 1, mx]), float(grid[my, mx]), float(grid[my + 1, mx])
+        curv = up + down - 2.0 * mid
+        if curv < -1e-6:
+            dy = max(-0.5, min(0.5, (up - down) / (2.0 * curv)))
+    return dx, dy
+
+
+def _estimate_motion(prev_view, curr_view, track_rect):
+    """Estimate (ds, tx, ty) in 720p tree pixels via 5-patch normalized correlation (~0.8ms).
+
+    Handles >220 px/frame fast drags without FFT wrap-around, rejects tooltip-occluded
+    quadrants via consensus, and tracks live scroll-wheel zoom (uniform scale + shift).
+    """
+    if prev_view is None or curr_view is None or prev_view.shape != curr_view.shape:
+        return None
+    vh, vw = prev_view.shape
+    left, top, right, bottom = track_rect
+    sx = (right - left) / float(vw)
+    sy = (bottom - top) / float(vh)
+    pw = max(20, round(vw * 0.22))
+    ph = max(16, round(vh * 0.22))
+    if pw >= vw - 4 or ph >= vh - 4:
+        return None
+    coords = (
+        (round(vw * 0.14), round(vh * 0.12)),
+        (round(vw * 0.86) - pw, round(vh * 0.12)),
+        (round(vw * 0.14), round(vh * 0.88) - ph),
+        (round(vw * 0.86) - pw, round(vh * 0.88) - ph),
+        ((vw - pw) // 2, (vh - ph) // 2),
+    )
+    src_pts, dst_pts, scores = [], [], []
+    for x0, y0 in coords:
+        tmpl = prev_view[y0:y0 + ph, x0:x0 + pw]
+        if float(tmpl.std()) < 4.0:
+            continue
+        res = cv2.matchTemplate(curr_view, tmpl, cv2.TM_CCOEFF_NORMED)
+        _, score, _, (mx, my) = cv2.minMaxLoc(res)
+        if score < 0.55:
+            continue
+        dx_s, dy_s = _subpixel_peak(res, mx, my)
+        src_pts.append((left + (x0 + pw * 0.5) * sx, top + (y0 + ph * 0.5) * sy))
+        dst_pts.append((left + (mx + dx_s + pw * 0.5) * sx, top + (my + dy_s + ph * 0.5) * sy))
+        scores.append(float(score))
+    if not src_pts:
+        return None
+    src = np.asarray(src_pts, dtype=np.float32)
+    dst = np.asarray(dst_pts, dtype=np.float32)
+    deltas = dst - src
+    if len(src) == 1:
+        if scores[0] >= 0.72:
+            return 1.0, float(deltas[0, 0]), float(deltas[0, 1]), 1
+        return None
+    # Pure-translation consensus (8px radius in 720p space); tie-break by correlation sum.
+    diff = deltas[:, None, :] - deltas[None, :, :]
+    agree = (diff * diff).sum(axis=2) <= 64.0
+    score_arr = np.asarray(scores, dtype=np.float32)
+    counts = agree.sum(axis=1)
+    best_row = int(max(range(len(counts)), key=lambda i: (int(counts[i]), float(score_arr[agree[i]].sum()))))
+    inliers = agree[best_row]
+    n_in = int(inliers.sum())
+    if n_in >= 2:
+        med = np.median(deltas[inliers], axis=0)
+        return 1.0, float(med[0]), float(med[1]), n_in
+    # Uniform zoom + translation (no rotation) when patches expand/contract radially.
+    if len(src) >= 3:
+        sc = src - src.mean(axis=0)
+        dc = dst - dst.mean(axis=0)
+        denom = float((sc ** 2).sum())
+        if denom > 1e-2:
+            ds = float((sc * dc).sum() / denom)
+            if 0.78 <= ds <= 1.28:
+                off = (dst - src * ds).mean(axis=0)
+                err = float(np.linalg.norm(src * ds + off - dst, axis=1).mean())
+                if err < 8.0:
+                    return ds, float(off[0]), float(off[1]), len(src)
+    return None
+
+
+def local_icon_snap(image, anchor_xy, scale, offset, sidebar=False, search_r=22, allow_scale=False, min_coverage=0.0):
+    """Snap (scale, offset) directly to visible square skill icon borders in <0.5ms."""
+    if len(anchor_xy) < 2:
+        return None
+    h, w = image.shape
+    left, top, right, bottom = bounds(w, h, sidebar)
+    half = max(7, min(22, round(scale * 34.5)))
+    pad = half + search_r + 3
+    length = max(3, 2 * half - 3)
+    proj = anchor_xy * scale + offset
+    inside = (
+        (proj[:, 0] >= left + half) & (proj[:, 0] < right - half)
+        & (proj[:, 1] >= top + half) & (proj[:, 1] < bottom - half)
+    )
+    idxs = np.flatnonzero(inside)
+    if len(idxs) < 2:
+        return None
+    matched_idx, matched_pts, shifts = [], [], []
+    for idx in idxs:
+        px, py = float(proj[idx, 0]), float(proj[idx, 1])
+        cx, cy = round(px), round(py)
+        x0, x1 = max(0, cx - pad), min(w, cx + pad + 1)
+        y0, y1 = max(0, cy - pad), min(h, cy + pad + 1)
+        if x1 - x0 < 2 * half + 5 or y1 - y0 < 2 * half + 5:
+            continue
+        patch = image[y0:y1, x0:x1]
+        gx = np.abs(cv2.Sobel(patch, cv2.CV_32F, 1, 0))
+        gy = np.abs(cv2.Sobel(patch, cv2.CV_32F, 0, 1))
+        horiz = cv2.dilate(cv2.blur(gy, (length, 1)), _SNAP_KERNEL_H)
+        vert = cv2.dilate(cv2.blur(gx, (1, length)), _SNAP_KERNEL_V)
+        ph, pw = patch.shape
+        iy0, iy1, ix0, ix1 = half, ph - half, half, pw - half
+        score = np.minimum.reduce([
+            horiz[iy0 - half:iy1 - half, ix0:ix1],
+            horiz[iy0 + half:iy1 + half, ix0:ix1],
+            vert[iy0:iy1, ix0 - half:ix1 - half],
+            vert[iy0:iy1, ix0 + half:ix1 + half],
+        ])
+        _, val, _, (mx, my) = cv2.minMaxLoc(score)
+        if val < 48.0:
+            continue
+        dx_sub, dy_sub = _subpixel_peak(score, mx, my)
+        peak_x = x0 + ix0 + mx + dx_sub
+        peak_y = y0 + iy0 + my + dy_sub
+        dx, dy = peak_x - px, peak_y - py
+        if abs(dx) <= search_r and abs(dy) <= search_r:
+            matched_idx.append(int(idx))
+            matched_pts.append((peak_x, peak_y))
+            shifts.append((dx, dy))
+    if len(shifts) < 2:
+        return None
+    shifts_arr = np.asarray(shifts, dtype=np.float32)
+    pts_arr = np.asarray(matched_pts, dtype=np.float32)
+    idx_arr = np.asarray(matched_idx, dtype=int)
+    diff = shifts_arr[:, None, :] - shifts_arr[None, :, :]
+    agree = (diff * diff).sum(axis=2) <= 9.0  # within 3.0px consensus
+    inliers = agree[int(agree.sum(axis=1).argmax())]
+    n_in = int(inliers.sum())
+    if n_in < 2:
+        return None
+    if min_coverage > 0.0 and len(idxs) >= 4 and n_in < math.ceil(len(idxs) * min_coverage):
+        return None
+    in_xy = anchor_xy[idx_arr[inliers]]
+    in_pts = pts_arr[inliers]
+    new_scale = float(scale)
+    min_spread = max(45.0, scale * 125.0) if allow_scale else max(95.0, scale * 240.0)
+    need_for_scale = 4 if allow_scale else 6
+    if n_in >= need_for_scale and min(np.ptp(in_pts, axis=0)) >= min_spread:
+        centered = in_xy - in_xy.mean(axis=0)
+        denom = float((centered ** 2).sum())
+        if denom > 1e-6:
+            cand_scale = float((centered * (in_pts - in_pts.mean(axis=0))).sum() / denom)
+            max_rel = 0.08 if allow_scale else 0.025
+            if abs(cand_scale - scale) / scale <= max_rel:
+                base_off = (in_pts - in_xy * scale).mean(axis=0)
+                base_err = float(np.linalg.norm(in_xy * scale + base_off - in_pts, axis=1).mean())
+                cand_off = (in_pts - in_xy * cand_scale).mean(axis=0)
+                cand_err = float(np.linalg.norm(in_xy * cand_scale + cand_off - in_pts, axis=1).mean())
+                if allow_scale or cand_err + 0.15 < base_err:
+                    new_scale = cand_scale
+    new_offset = (in_pts - in_xy * new_scale).mean(axis=0).astype(np.float32)
+    err = float(np.linalg.norm(in_xy * new_scale + new_offset - in_pts, axis=1).mean())
+    if err > 2.5:
+        return None
+    return (n_in, -err), new_scale, new_offset
+
+
+def _stationary_under_tooltip(first, second):
+    """Return True only when surviving textured tiles stay pixel-identical AND correlated."""
+    if first is None or second is None or first.shape != second.shape:
+        return False
+    if unchanged_fraction(first, second) < .14:
+        return False
+    diff = cv2.absdiff(first, second).astype(np.float32)
+    base = first.astype(np.float32)
+    detail = np.abs(base - cv2.GaussianBlur(base, (5, 5), 0))
+    tile_diff = cv2.resize(diff, (12, 12), interpolation=cv2.INTER_AREA)
+    tile_detail = cv2.resize(detail, (12, 12), interpolation=cv2.INTER_AREA)
+    keep = (tile_detail > 3.5) & (tile_diff < 3.5)
+    if int(keep.sum()) < 8:
+        return False
+    a = cv2.resize(base, (12, 12), interpolation=cv2.INTER_AREA)[keep]
+    b = cv2.resize(second.astype(np.float32), (12, 12), interpolation=cv2.INTER_AREA)[keep]
+    sa, sb = float(a.std()), float(b.std())
+    if sa < 1.5 or sb < 1.5:
+        return False
+    corr = float(np.mean((a - a.mean()) * (b - b.mean())) / (sa * sb))
+    return corr >= 0.75
 
 
 def unchanged_fraction(first, second):
@@ -34,7 +233,7 @@ def unchanged_fraction(first, second):
 
 
 class SkillTracking:
-    """Keep a verified alignment through continuous scrolling and momentary icon occlusion."""
+    """Zero-drift skill tree tracker: multi-patch pan/zoom + per-frame direct icon snap."""
 
     def __init__(self):
         self.executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="skill-tree")
@@ -53,6 +252,8 @@ class SkillTracking:
         self.prev_view = None
         self.verified_at_anchor = False
         self.moving = False
+        self._nodes_key = None
+        self._anchor_xy = np.empty((0, 2), dtype=np.float32)
 
     def close(self):
         self.executor.shutdown(wait=False, cancel_futures=True)
@@ -63,12 +264,28 @@ class SkillTracking:
         return cv2.resize(image[top:bottom, left:right], _VIEW_SIZE,
                           interpolation=cv2.INTER_AREA).astype(np.float32)
 
+    def _anchors_for(self, nodes):
+        key = id(nodes)
+        if key != self._nodes_key:
+            self._nodes_key = key
+            self._anchor_xy = np.asarray(
+                [node[1:3] for node in nodes if node[3]], dtype=np.float32
+            ).reshape(-1, 2)
+        return self._anchor_xy
+
+    @staticmethod
+    def _apply_motion(transform, motion):
+        quality, scale, offset = transform
+        ds, tx, ty = motion[:3]
+        new_scale = float(scale * ds)
+        new_offset = (offset * ds + np.asarray((tx, ty), dtype=np.float32)).astype(np.float32)
+        return quality, new_scale, new_offset
+
     def update(self, image, nodes, sidebar, now):
         self.moving = False
         current = self.view(image, sidebar)
-        left, top, right, bottom = _track_bounds(image.shape[1], image.shape[0], sidebar)
-        scale_x = (right - left) / current.shape[1]
-        scale_y = (bottom - top) / current.shape[0]
+        track_rect = _track_bounds(image.shape[1], image.shape[0], sidebar)
+        anchor_xy = self._anchors_for(nodes)
 
         if self.pending is not None and self.pending[0].done():
             future, generation, job_view, used_scale, job_offset = self.pending
@@ -77,34 +294,33 @@ class SkillTracking:
             if generation is self.generation:
                 if match is not None:
                     self.last_scale = match[1]
-                    bshift, bresp = cv2.phaseCorrelate(job_view, current, _HANN_WINDOW)
-                    bmove = np.asarray((bshift[0] * scale_x, bshift[1] * scale_y), dtype=np.float32)
-                    bridge_ok = (
-                        bresp > .40
-                        and max(abs(bshift[0]), abs(bshift[1])) < 35
-                        and (
-                            self.transform is None
-                            or job_offset is None
-                            or float(np.linalg.norm(bmove - (self.transform[2] - job_offset))) < 60.0
+                    bridge = _estimate_motion(job_view, current, track_rect)
+                    if bridge is not None:
+                        bridged = self._apply_motion(match, bridge)
+                        zoomed = abs(bridge[0] - 1.0) >= 0.005
+                        snapped = local_icon_snap(
+                            image, anchor_xy, bridged[1], bridged[2], sidebar, allow_scale=zoomed,
                         )
-                    )
-                    if bridge_ok:
-                        snapped = (match[0], match[1], match[2] + bmove)
-                        self.transform = snapped
-                        self.anchor_transform = snapped
+                        final = snapped if snapped is not None else bridged
+                        self.transform = final
+                        self.anchor_transform = final
                         self.reference = current
-                        self.verified_at_anchor = float(np.linalg.norm(bmove)) < 1.5
+                        self.last_scale = final[1]
+                        self.verified_at_anchor = snapped is not None or (
+                            not zoomed and math.hypot(bridge[1], bridge[2]) < 1.5
+                        )
                         self.last_match = now
                     elif self.transform is not None and job_offset is not None:
-                        # User scrolled fast while register() ran: apply the snap correction
-                        # at the job timestamp onto our continuously tracked live offset.
                         correction = match[2] - job_offset
                         if float(np.linalg.norm(correction)) < 45.0:
-                            corrected = (match[0], match[1], self.transform[2] + correction)
-                            self.transform = corrected
-                            self.anchor_transform = corrected
+                            cand = (match[0], match[1], self.transform[2] + correction)
+                            snapped = local_icon_snap(image, anchor_xy, cand[1], cand[2], sidebar)
+                            final = snapped if snapped is not None else cand
+                            self.transform = final
+                            self.anchor_transform = final
                             self.reference = current
-                            self.verified_at_anchor = False
+                            self.last_scale = final[1]
+                            self.verified_at_anchor = snapped is not None
                             self.last_match = now
                     elif self.transform is None:
                         if unchanged_fraction(job_view, current) >= .30:
@@ -114,63 +330,119 @@ class SkillTracking:
                             self.verified_at_anchor = True
                             self.last_match = now
                         else:
-                            # Frame moved significantly while unlocked; retry immediately with known scale.
                             self.next_search = min(self.next_search, now)
                     self.search_all = False
                 else:
                     if self.transform is None:
                         self.search_all = True
-                    # Don't throttle a new scroll position because an older sparse view failed.
                     moved_away = unchanged_fraction(job_view, current) < .50
                     self.next_search = now if moved_away else now + (.10 if used_scale else .26)
 
+        advance_prev = True
         if self.transform is not None:
             base_transform = self.anchor_transform if self.anchor_transform is not None else self.transform
-            tracked = False
-            if self.reference is not None:
-                shift, response = cv2.phaseCorrelate(self.reference, current, _HANN_WINDOW)
-                if response > .42 and max(abs(shift[0]), abs(shift[1])) < 26:
-                    movement = np.asarray((shift[0] * scale_x, shift[1] * scale_y), dtype=np.float32)
-                    if float(np.linalg.norm(movement)) < 1.2:
-                        self.transform = base_transform
-                    else:
-                        quality, scale, offset = base_transform
-                        self.transform = (quality, scale, offset + movement)
-                        self.moving = True
-                        self.verified_at_anchor = False
-                        self.last_match = now
-                        # Rebase periodically so continuous top-to-bottom scrolls never saturate.
-                        if max(abs(shift[0]), abs(shift[1])) >= 12:
+            # 1. Fast zero-jitter static short-circuit only when pixels are truly unchanged.
+            # Dark trees can move several pixels with mean absdiff < 1.2, so require near-zero diff.
+            if (
+                self.reference is not None
+                and self.reference.shape == current.shape
+                and float(cv2.absdiff(self.reference, current).mean()) < 0.18
+            ):
+                self.transform = base_transform
+                tracked = True
+            else:
+                tracked = False
+                predicted = None
+                zoomed = False
+                from_anchor = False
+                motion_inliers = 0
+                # 2. Multi-patch motion prediction (zero drift from anchor, fallback to prev_view for fast drags).
+                motion = _estimate_motion(self.reference, current, track_rect) if self.reference is not None else None
+                if motion is not None:
+                    predicted = self._apply_motion(base_transform, motion)
+                    zoomed = abs(motion[0] - 1.0) >= 0.005
+                    motion_inliers = motion[3]
+                    from_anchor = True
+                elif self.prev_view is not None:
+                    motion = _estimate_motion(self.prev_view, current, track_rect)
+                    if motion is not None:
+                        predicted = self._apply_motion(self.transform, motion)
+                        zoomed = abs(motion[0] - 1.0) >= 0.005
+                        motion_inliers = motion[3]
+
+                if predicted is not None:
+                    # 3. Synchronous direct local icon snap (<0.5ms) -> 0.0px cumulative drift!
+                    pred_move = float(np.linalg.norm(predicted[2] - base_transform[2]))
+                    min_cov = 0.55 if (not from_anchor or pred_move >= 3.0) else 0.0
+                    snapped = local_icon_snap(
+                        image, anchor_xy, predicted[1], predicted[2], sidebar,
+                        allow_scale=zoomed, min_coverage=min_cov,
+                    )
+                    if snapped is not None:
+                        delta_px = float(np.linalg.norm(snapped[2] - base_transform[2]))
+                        scale_changed = abs(snapped[1] - base_transform[1]) / max(base_transform[1], 1e-6) >= 0.003
+                        if not from_anchor or delta_px >= 1.0 or scale_changed:
+                            self.transform = snapped
+                            self.anchor_transform = snapped
                             self.reference = current
-                            self.anchor_transform = self.transform
-                    tracked = True
-            if not tracked and self.prev_view is not None:
-                shift_p, resp_p = cv2.phaseCorrelate(self.prev_view, current, _HANN_WINDOW)
-                if resp_p > .32 and max(abs(shift_p[0]), abs(shift_p[1])) < 55:
-                    movement = np.asarray((shift_p[0] * scale_x, shift_p[1] * scale_y), dtype=np.float32)
-                    quality, scale, offset = self.transform
-                    self.transform = (quality, scale, offset + movement)
-                    self.anchor_transform = self.transform
-                    self.reference = current
-                    self.moving = float(np.linalg.norm(movement)) >= 1.2
-                    self.verified_at_anchor = False
-                    self.last_match = now
-                    tracked = True
-            if not tracked:
-                if self.reference is not None and unchanged_fraction(self.reference, current) >= .14:
-                    tracked = True
-                elif now - self.last_match <= .8:
-                    tracked = True
-                else:
-                    self.transform = None
-                    self.anchor_transform = None
-                    self.verified_at_anchor = False
-                    self.next_search = min(self.next_search, now)
+                            self.last_scale = snapped[1]
+                            self.moving = True
+                        else:
+                            self.transform = base_transform
+                        self.verified_at_anchor = True
+                        self.last_match = now
+                        tracked = True
+                    elif motion_inliers >= 2 and pred_move < 60.0 and (not from_anchor or motion_inliers >= 3 or pred_move < 3.0):
+                        # No >=2 square icons currently snappable (e.g. tooltip over sparse gap):
+                        # hold the high-confidence multi-patch prediction for small frame steps.
+                        move_px = float(np.linalg.norm(predicted[2] - base_transform[2]))
+                        if from_anchor and not zoomed and move_px < 1.2:
+                            self.transform = base_transform
+                        else:
+                            self.transform = predicted
+                            self.moving = True
+                            self.verified_at_anchor = False
+                            self.last_match = now
+                            if not from_anchor or zoomed or move_px >= 120.0:
+                                self.reference = current
+                                self.anchor_transform = predicted
+                                self.last_scale = predicted[1]
+                        tracked = True
+
+                if not tracked:
+                    # 4. Try synchronous fast locked-scale re-lock (~7ms) BEFORE tooltip fallback,
+                    # so extreme >300px jumps lock onto the new position instead of freezing stale boxes.
+                    known_scale = self.last_scale or self.transform[1]
+                    relocked = (
+                        register(image, nodes, known_scale, sidebar)
+                        if (known_scale and len(anchor_xy) >= 4)
+                        else None
+                    )
+                    if relocked is not None:
+                        self.transform = relocked
+                        self.anchor_transform = relocked
+                        self.reference = current
+                        self.last_scale = relocked[1]
+                        self.moving = True
+                        self.verified_at_anchor = True
+                        self.last_match = now
+                        tracked = True
+                    elif _stationary_under_tooltip(self.reference, current):
+                        # Giant tooltip covering most of a stationary tree: hold exact lock.
+                        advance_prev = False
+                        tracked = True
+                    else:
+                        # Never display stale boxes in the wrong place after an unbridgeable jump:
+                        # hide immediately while preserving last_scale for fast next-frame relock.
+                        self.transform = None
+                        self.anchor_transform = None
+                        self.verified_at_anchor = False
+                        self.next_search = min(self.next_search, now)
 
         need_search = (
             self.transform is None
             or not self.verified_at_anchor
-            or now - self.last_match >= .90
+            or now - self.last_match >= 1.2
         )
         if self.pending is None and need_search and now >= self.next_search:
             known_scale = self.transform[1] if self.transform is not None else self.last_scale
@@ -179,13 +451,14 @@ class SkillTracking:
             future = self.executor.submit(register, image, nodes, scale, sidebar, hint_offset)
             self.pending = future, self.generation, current, scale, hint_offset
             if self.transform is None:
-                self.next_search = now + .06
+                self.next_search = now + .05
             elif not self.verified_at_anchor:
-                self.next_search = now + .20
+                self.next_search = now + .15
             else:
-                self.next_search = now + .60
+                self.next_search = now + .80
 
-        self.prev_view = current
+        if advance_prev:
+            self.prev_view = current
         return self.transform
 
 

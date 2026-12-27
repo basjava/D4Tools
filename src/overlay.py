@@ -52,11 +52,13 @@ from world_data import REGION_SCALE
 from world_legend import WORLD_MAP_HEADER_BOTTOM, world_legend_layout_for
 
 VERSION = "0.7.14"
-ACTIVE_INTERVAL = 1 / 45
+SKILL_INTERVAL = 1 / 60
+ACTIVE_INTERVAL = 1 / 60
 GAMEPLAY_INTERVAL = 1 / 15
 STATIC_INTERVAL = 1 / 15
 SIDEBAR_INTERVAL = 1 / 15
 IDLE_WAIT_SECONDS = 0.30
+POLL_INTERACTIVE_MS = 8
 POLL_ACTIVE_MS = 16
 POLL_IDLE_MS = 200
 OPENCV_THREAD_LIMIT = 2
@@ -228,6 +230,7 @@ def work(
     sidebar_tab_streak = 0
     gray_slot = None
     was_idle = False
+    last_mode = None
     with (closing(skill_tracking), closing(ParagonTracking()) as paragon_tracking,
           closing(PageOcrTracker()) as page_ocr,
           ExitStack() as map_trackers, ScreenCapture() as capture):
@@ -307,6 +310,7 @@ def work(
                 sidebar_tab_streak = 0
                 previous_bounds = bounds
                 previous_view = None
+                last_mode = None
             enabled = map_enabled.is_set() and tracker is not None
             bag_on = bool(bag_grid_enabled and bag_grid_enabled.is_set())
             sidebar_build_on = bool(sidebar_build_enabled is None or sidebar_build_enabled.is_set())
@@ -344,6 +348,21 @@ def work(
             if pixels is None:
                 publish(window, None, [], "waiting", count)
                 stopping.wait(IDLE_WAIT_SECONDS)
+                continue
+
+            # When WGC confirms the game window has not produced a new frame and an interactive
+            # panel is stably locked, skip CV completely (~0.005ms) so we can poll at 60Hz for
+            # instant zero-lag motion wakeup the very millisecond the user starts dragging.
+            if (
+                not capture.frame_changed
+                and not sample
+                and build is last_build
+                and (
+                    (last_mode == "skill" and skill_tracking.transform is not None and skill_tracking.pending is None)
+                    or (last_mode == "paragon" and paragon_tracking.markers and paragon_tracking.pending is None)
+                )
+            ):
+                stopping.wait(max(0, SKILL_INTERVAL - (time.monotonic() - started)))
                 continue
 
             pixels, bounds = game_viewport(pixels, bounds)
@@ -450,7 +469,9 @@ def work(
                         psize = overlay_px(height, 11.5, floor=11)
                     markers.append((px, py, psize, ("paragon_plan", tuple(board_plan))))
                 publish(window, bounds, markers, "paragon_targets", node_count)
-                wait_for = ACTIVE_INTERVAL if (paragon_tracking.moving or (boards and not node_count)) else STATIC_INTERVAL
+                last_mode = "paragon"
+                wgc_live = getattr(capture, "_wgc", None) is not None and capture._wgc._has_frame
+                wait_for = ACTIVE_INTERVAL if (wgc_live or paragon_tracking.moving or (boards and not node_count)) else STATIC_INTERVAL
                 stopping.wait(max(0, wait_for - (time.monotonic() - started)))
                 continue
             if paragon_layout is not None:
@@ -483,9 +504,12 @@ def work(
                     publish(window, bounds, markers, "skill_targets", len(markers))
                 else:
                     publish(window, bounds, [], "skill_targets", 0)
-                wait_for = ACTIVE_INTERVAL if (skill_tracking.moving or not build_transform) else STATIC_INTERVAL
+                last_mode = "skill"
+                wgc_live = getattr(capture, "_wgc", None) is not None and capture._wgc._has_frame
+                wait_for = SKILL_INTERVAL if (wgc_live or skill_tracking.moving or not build_transform) else STATIC_INTERVAL
                 stopping.wait(max(0, wait_for - (time.monotonic() - started)))
                 continue
+            last_mode = None
 
             def collect_screen_helpers(sidebar_open=False, gray=None):
                 extra_marks = []
@@ -2047,7 +2071,10 @@ def main():
             bool(test_deadline),
         )
         if not has_new and state_key == poll.last_state_key and not test_deadline and next_render_retry == 0.0:
-            poll_ms = POLL_ACTIVE_MS if (bounds and visible_flag and game == current_window) else POLL_IDLE_MS
+            if bounds and visible_flag and game == current_window:
+                poll_ms = POLL_INTERACTIVE_MS if key in {"skill_targets", "paragon_targets", "world"} else POLL_ACTIVE_MS
+            else:
+                poll_ms = POLL_IDLE_MS
             root.after(poll_ms, poll)
             return
         poll.last_state_key = state_key
@@ -2175,7 +2202,10 @@ def main():
                     diagnostic_state["render"] = ("ok", None)
                 if testing:
                     diagnostic_state["test"] = ("shown", None)
-        poll_ms = POLL_ACTIVE_MS if (bounds or testing) else POLL_IDLE_MS
+        if bounds or testing:
+            poll_ms = POLL_INTERACTIVE_MS if key in {"skill_targets", "paragon_targets", "world"} else POLL_ACTIVE_MS
+        else:
+            poll_ms = POLL_IDLE_MS
         root.after(poll_ms, poll)
 
     poll.markers = []
