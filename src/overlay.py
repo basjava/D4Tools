@@ -51,7 +51,7 @@ from win_overlay import LayeredCanvas, ScreenCapture
 from world_data import REGION_SCALE
 from world_legend import WORLD_MAP_HEADER_BOTTOM, world_legend_layout_for
 
-VERSION = "0.7.15"
+VERSION = "0.7.14"
 SKILL_INTERVAL = 1 / 60
 ACTIVE_INTERVAL = 1 / 60
 MINIMAP_ACTIVE_INTERVAL = 1 / 40
@@ -676,7 +676,7 @@ def work(
 
 
 class Overlay:
-    def __init__(self, _root=None, allow_capture=True):
+    def __init__(self, _root=None, allow_capture=False):
         self.surface = LayeredCanvas()
         self.surface.set_capture_allowed(allow_capture)
         self._world_legend_layout = world_legend_layout_for(self.surface.measure_text)
@@ -1180,6 +1180,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--probe", type=Path, help="Check map recognition against a saved screenshot")
     parser.add_argument("--probe-minimap", type=Path, help="Check minimap recognition on a game screenshot")
+    parser.add_argument("--dev-capture", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
     cv2.setNumThreads(min(4, os.cpu_count() or 1))
     CACHE.mkdir(parents=True, exist_ok=True)
@@ -1335,7 +1336,6 @@ def main():
         prefs["timer_legion"] = bool(timer_legion.get())
         prefs["bag_grid_enabled"] = bool(bag_grid_checked.get())
         prefs["sidebar_build_enabled"] = bool(sidebar_build_checked.get())
-        prefs["allow_capture"] = bool(allow_capture_checked.get())
         prefs["hotkeys_enabled"] = bool(hotkeys_checked.get())
         prefs["hotkey_toggle_overlay"] = hotkey_specs["toggle_overlay"]
         prefs["hotkey_toggle_map"] = hotkey_specs["toggle_map"]
@@ -1661,12 +1661,8 @@ def main():
         sticky="w", padx=GRID_PADX, pady=(GRID_PADY, 0),
     )
 
-    allow_capture_checked = tk.BooleanVar(value=bool(prefs.get("allow_capture", True)))
-    overlay = Overlay(root, allow_capture=allow_capture_checked.get())
-
-    def toggle_allow_capture():
-        overlay.set_capture_allowed(bool(allow_capture_checked.get()))
-        persist_settings()
+    dev_capture = {"on": bool(args.dev_capture)}
+    overlay = Overlay(root, allow_capture=dev_capture["on"])
     timer_store = EventTimerStore()
     stopping = threading.Event()
     overlay_visible = threading.Event()
@@ -1714,12 +1710,36 @@ def main():
         body = ttk.Frame(dialog, padding=16)
         body.pack(fill="both", expand=True)
         ttk.Label(body, text="D4Tools", font=tkfont.nametofont("TkDefaultFont")).pack(anchor="w")
-        ttk.Label(body, text=strings["version"].format(VERSION)).pack(anchor="w", pady=(4, 0))
+        version_label = ttk.Label(body, text=strings["version"].format(VERSION))
+        version_label.pack(anchor="w", pady=(4, 0))
         ttk.Label(body, text=strings["free"]).pack(anchor="w", pady=(2, 0))
         ttk.Label(body, text=strings["about_blurb"], wraplength=round(360 * dpi_scale), justify="left").pack(
             anchor="w", pady=(10, 0)
         )
         ttk.Label(body, text=COPYRIGHT).pack(anchor="w", pady=(10, 0))
+        dev_slot = ttk.Frame(body)
+        dev_clicks = {"n": 0, "open": False}
+
+        def reveal_dev(_event=None):
+            if dev_clicks["open"]:
+                return
+            dev_clicks["n"] += 1
+            if dev_clicks["n"] < 7:
+                return
+            dev_clicks["open"] = True
+            dev_slot.pack(fill="x", pady=(10, 0), before=actions)
+            ttk.Separator(dev_slot, orient="horizontal").pack(fill="x", pady=(0, 8))
+            dev_var = tk.BooleanVar(value=dev_capture["on"])
+
+            def on_dev_capture():
+                dev_capture["on"] = bool(dev_var.get())
+                overlay.set_capture_allowed(dev_capture["on"])
+
+            label = "Developer: Allow screen capture" if language.get() == "English" else "开发者选项：允许截屏捕获"
+            ttk.Checkbutton(dev_slot, text=label, variable=dev_var, command=on_dev_capture).pack(anchor="w")
+            dialog.update_idletasks()
+
+        version_label.bind("<Button-1>", reveal_dev)
         actions = ttk.Frame(body)
         actions.pack(fill="x", pady=(14, 0))
         ttk.Button(actions, text=strings["about_open_repo"], command=lambda: webbrowser.open(REPOSITORY)).pack(
@@ -1830,11 +1850,6 @@ def main():
                 value=name,
                 command=lambda chosen=name: choose_language(chosen),
             )
-        file_menu.add_checkbutton(
-            label=strings["menu_allow_capture"],
-            variable=allow_capture_checked,
-            command=toggle_allow_capture,
-        )
         file_menu.add_cascade(label=strings["menu_language"], menu=language_menu)
         file_menu.add_separator()
         file_menu.add_command(label=strings["menu_exit"], command=root.destroy)

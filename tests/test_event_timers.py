@@ -19,20 +19,19 @@ class SettingsTests(unittest.TestCase):
             self.assertTrue(loaded["worms_enabled"])
             self.assertTrue(loaded["timers_enabled"])
             self.assertEqual(loaded["timer_position"], "top_left")
-            self.assertTrue(loaded["allow_capture"])
+            self.assertNotIn("allow_capture", loaded)
             self.assertTrue(loaded["active_zone_only"])
             self.assertFalse(loaded["world_events_enabled"])
             self.assertFalse(loaded["cellars_enabled"])
             loaded["timers_enabled"] = False
             loaded["timer_position"] = "minimap"
-            loaded["allow_capture"] = False
             loaded["world_events_enabled"] = True
             loaded["language"] = "English"
             settings.save_settings(path, loaded)
             reloaded = settings.load_settings(path)
             self.assertFalse(reloaded["timers_enabled"])
             self.assertEqual(reloaded["timer_position"], "minimap")
-            self.assertFalse(reloaded["allow_capture"])
+            self.assertNotIn("allow_capture", reloaded)
             self.assertTrue(reloaded["world_events_enabled"])
             self.assertEqual(reloaded["language"], "English")
 

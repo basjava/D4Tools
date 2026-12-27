@@ -1081,7 +1081,7 @@ class LayeredCanvas:
         )
         if not self.handle:
             raise ct.WinError(ct.get_last_error())
-        self.set_capture_allowed(True)
+        self.set_capture_allowed(False)
 
         self._screen_dc = _get_dc(None)
         self._mem_dc = _create_compatible_dc(self._screen_dc)
