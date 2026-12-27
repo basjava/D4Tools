@@ -5,12 +5,15 @@ import logging
 import re
 import tkinter as tk
 from tkinter import font as tkfont, ttk
+import webbrowser
 
 from aspects_data import (
     ASPECTS,
     clean_aspect_search,
     lookup_aspect,
 )
+from build_cache import delete_cached_build, load_cached_build, save_cached_build
+from build_guide import localize_section_title
 from builds import (
     SUPPORTED_BUILD_SOURCES,
     build_aspect_targets,
@@ -191,9 +194,80 @@ def configure_overview_text(widget):
         highlightthickness=0,
     )
     widget.tag_configure("section", font=header, foreground="#1f5f8b", spacing1=12, spacing3=3)
+    widget.tag_configure("body", lmargin1=6, lmargin2=6, spacing1=2, spacing3=3)
     widget.tag_configure("item", lmargin1=14, lmargin2=28, spacing1=1)
     widget.tag_configure("muted", foreground="#667085", lmargin1=14, lmargin2=28, spacing1=1)
     widget.tag_configure("empty", foreground="#98a2b3", spacing1=8)
+    widget.tag_configure("link", foreground="#1565c0", underline=True)
+
+
+_URL_RE = re.compile(r"https?://[^\s)\]<>\"'，。；、]+")
+
+
+def build_intro_segments(profile, *, english):
+    """Return tagged intro/guide segments: (tag, text_with_newline)."""
+    tr = (lambda zh, en: en if english else zh)
+    raw_guide = profile.get("guide") if isinstance(profile, dict) else None
+    sections = []
+    if isinstance(raw_guide, (list, tuple)):
+        for entry in raw_guide:
+            if isinstance(entry, (list, tuple)) and len(entry) >= 2:
+                body = str(entry[1] or "").strip()
+                if body:
+                    sections.append((str(entry[0] or ""), body))
+    elif isinstance(raw_guide, str) and raw_guide.strip():
+        sections.append(("overview", raw_guide.strip()))
+
+    if not sections:
+        return [("empty", tr("该构筑未提供简介或攻略说明。", "No build introduction or guide notes provided."))]
+
+    segments = []
+    for raw_title, body in sections:
+        heading = localize_section_title(raw_title, english=english)
+        if segments:
+            segments.append(("body", "\n"))
+        if heading:
+            segments.append(("section", f"{heading}\n"))
+        for line in body.split("\n"):
+            stripped = line.strip()
+            if not stripped:
+                segments.append(("body", "\n"))
+            elif stripped.startswith(("• ", "- ", "* ")):
+                bullet = stripped[2:].strip()
+                segments.append(("item", f"• {bullet}\n"))
+            else:
+                segments.append(("body", f"{stripped}\n"))
+    return segments
+
+
+def write_intro_text(widget, segments):
+    """Replace intro Text contents with tagged segments and clickable URL links."""
+    widget.configure(state="normal")
+    widget.delete("1.0", "end")
+    for tag in list(widget.tag_names()):
+        if tag.startswith("url-"):
+            widget.tag_delete(tag)
+    if not segments:
+        widget.insert("end", "", ("empty",))
+    else:
+        url_idx = 0
+        for tag, text in segments:
+            pos = 0
+            for match in _URL_RE.finditer(text):
+                start, end = match.span()
+                if start > pos:
+                    widget.insert("end", text[pos:start], (tag,))
+                url = match.group(0)
+                url_tag = f"url-{url_idx}"
+                url_idx += 1
+                widget.insert("end", url, (tag, "link", url_tag))
+                widget.tag_bind(url_tag, "<Button-1>", lambda _e, u=url: webbrowser.open(u))
+                widget.tag_bind(url_tag, "<Enter>", lambda _e: widget.configure(cursor="hand2"))
+                widget.tag_bind(url_tag, "<Leave>", lambda _e: widget.configure(cursor=""))
+                pos = end
+            if pos < len(text):
+                widget.insert("end", text[pos:], (tag,))
+    widget.configure(state="disabled")
 
 
 def build_overview_segments(profile, items, *, english, skill_data, paragon_data):
@@ -355,7 +429,196 @@ def attach_hover_tip(widget, text_getter, *, delay_ms=280, wrap=None, extra_hide
 
 
 def show_full_link_on_hover(link):
-    attach_hover_tip(link, link.get, delay_ms=350, extra_hide=("<KeyPress>",))
+    """Show the complete URL + remark when hovering/focusing the combobox or its dropdown rows."""
+    popup = None
+    timer = None
+    last_text = None
+
+    def hide(_event=None):
+        nonlocal popup, timer, last_text
+        if timer is not None:
+            try:
+                link.after_cancel(timer)
+            except tk.TclError:
+                pass
+            timer = None
+        if popup is not None:
+            try:
+                popup.destroy()
+            except tk.TclError:
+                pass
+            popup = None
+        last_text = None
+
+    def show_text(value, anchor_x=None, anchor_y=None, avoid_y=None):
+        nonlocal popup, timer, last_text
+        timer = None
+        text = str(value or "").strip()
+        if not text:
+            hide()
+            return
+        if popup is not None and text == last_text:
+            return
+        if popup is not None:
+            try:
+                popup.destroy()
+            except tk.TclError:
+                pass
+            popup = None
+        last_text = text
+        popup = tk.Toplevel(link)
+        popup.withdraw()
+        popup.overrideredirect(True)
+        popup.attributes("-topmost", True)
+        scale = max(1.0, link.winfo_fpixels("1i") / 96.0)
+        screen_w = link.winfo_screenwidth()
+        screen_h = link.winfo_screenheight()
+        wraplength = max(round(480 * scale), min(round(1080 * scale), screen_w - 32))
+        tk.Label(
+            popup,
+            text=text,
+            justify="left",
+            padx=9,
+            pady=5,
+            relief="solid",
+            borderwidth=1,
+            wraplength=wraplength,
+            background="#fff8dc",
+            foreground="#202020",
+        ).pack()
+        popup.update_idletasks()
+        width, height = popup.winfo_reqwidth(), popup.winfo_reqheight()
+        x = link.winfo_rootx() if anchor_x is None else anchor_x
+        x = max(8, min(x, screen_w - width - 8))
+        if anchor_y is None:
+            y = link.winfo_rooty() + link.winfo_height() + 5
+            if y + height > screen_h - 8:
+                y = link.winfo_rooty() - height - 5
+        else:
+            y = anchor_y
+            if y + height > screen_h - 8:
+                y = (avoid_y - height - 6) if avoid_y is not None else (screen_h - height - 8)
+        popup.geometry(f"+{x}+{max(8, y)}")
+        popup.deiconify()
+
+    def schedule_entry(_event=None):
+        nonlocal timer
+        if timer is not None:
+            try:
+                link.after_cancel(timer)
+            except tk.TclError:
+                pass
+            timer = None
+        timer = link.after(180, lambda: show_text(link.get()))
+
+    link.bind("<Enter>", schedule_entry, add="+")
+    link.bind("<FocusIn>", schedule_entry, add="+")
+    for event in ("<Leave>", "<FocusOut>", "<ButtonPress>", "<KeyPress>", "<Unmap>", "<Destroy>", "<<ComboboxSelected>>"):
+        link.bind(event, hide, add="+")
+
+    # Auto-widen the combobox popdown listbox AND show full URL + remark on row hover/arrow keys.
+    popdown_bound = {"done": False}
+    popdown_refs = []  # Prevent GC of Tcl command registrations.
+
+    def widen_popdown():
+        try:
+            pop = str(link.tk.call("ttk::combobox::PopdownWindow", str(link)))
+            lb = f"{pop}.f.l"
+            values = link.cget("values") or ()
+            if not values:
+                return
+            scale = max(1.0, link.winfo_fpixels("1i") / 96.0)
+            lb_font_spec = link.tk.call(lb, "cget", "-font")
+            measure_font = tkfont.Font(root=link, font=lb_font_spec) if lb_font_spec else tkfont.nametofont("TkDefaultFont", root=link)
+            max_px = max((measure_font.measure(str(item)) for item in values), default=0)
+            screen_w = link.winfo_screenwidth()
+            desired_w = max(link.winfo_width(), min(max_px + round(38 * scale), screen_w - 32))
+            geo = str(link.tk.call("wm", "geometry", pop))
+            m = re.match(r"^(\d+)x(\d+)\+(-?\d+)\+(-?\d+)$", geo)
+            if not m:
+                return
+            _cur_w, cur_h, cur_x, cur_y = map(int, m.groups())
+            new_x = max(8, min(cur_x, screen_w - desired_w - 8))
+            link.tk.call("wm", "geometry", pop, f"{desired_w}x{cur_h}+{new_x}+{cur_y}")
+        except tk.TclError:
+            pass
+
+    def bind_popdown():
+        if popdown_bound["done"]:
+            return
+        try:
+            pop = str(link.tk.call("ttk::combobox::PopdownWindow", str(link)))
+            lb = f"{pop}.f.l"
+
+            def on_lb_motion(x_str, y_str):
+                try:
+                    y_val = int(y_str)
+                    size = int(link.tk.call(lb, "size"))
+                    if size <= 0:
+                        hide()
+                        return
+                    idx = int(link.tk.call(lb, "nearest", y_val))
+                    bbox = link.tk.call(lb, "bbox", idx)
+                    if not bbox:
+                        hide()
+                        return
+                    bx, by, _bw, bh = (int(v) for v in link.tk.splitlist(bbox))
+                    if not (by <= y_val <= by + bh):
+                        hide()
+                        return
+                    item_text = str(link.tk.call(lb, "get", idx))
+                    pop_x = int(link.tk.call("winfo", "rootx", pop))
+                    pop_y = int(link.tk.call("winfo", "rooty", pop))
+                    pop_h = int(link.tk.call("winfo", "height", pop))
+                    row_top = int(link.tk.call("winfo", "rooty", lb)) + by
+                    # Place full-text preview cleanly below the dropdown (or above the hovered row).
+                    show_text(item_text, anchor_x=pop_x, anchor_y=pop_y + pop_h + 4, avoid_y=row_top)
+                except (tk.TclError, ValueError):
+                    hide()
+
+            def on_lb_key():
+                try:
+                    cur = link.tk.call(lb, "curselection")
+                    if not cur:
+                        return
+                    idx = int(link.tk.splitlist(cur)[0])
+                    item_text = str(link.tk.call(lb, "get", idx))
+                    pop_x = int(link.tk.call("winfo", "rootx", pop))
+                    pop_y = int(link.tk.call("winfo", "rooty", pop))
+                    pop_h = int(link.tk.call("winfo", "height", pop))
+                    show_text(item_text, anchor_x=pop_x, anchor_y=pop_y + pop_h + 4, avoid_y=pop_y)
+                except (tk.TclError, ValueError):
+                    hide()
+
+            def on_pop_hide():
+                hide()
+
+            def on_pop_map():
+                link.after_idle(widen_popdown)
+
+            motion_cmd = link.register(on_lb_motion)
+            key_cmd = link.register(on_lb_key)
+            hide_cmd = link.register(on_pop_hide)
+            map_cmd = link.register(on_pop_map)
+            popdown_refs.extend((motion_cmd, key_cmd, hide_cmd, map_cmd))
+            link.tk.call("bind", lb, "<Motion>", f"+{motion_cmd} %x %y")
+            link.tk.call("bind", lb, "<KeyRelease-Up>", f"+{key_cmd}")
+            link.tk.call("bind", lb, "<KeyRelease-Down>", f"+{key_cmd}")
+            link.tk.call("bind", lb, "<Leave>", f"+{hide_cmd}")
+            link.tk.call("bind", lb, "<ButtonRelease-1>", f"+{hide_cmd}")
+            link.tk.call("bind", pop, "<Unmap>", f"+{hide_cmd}")
+            link.tk.call("bind", pop, "<Map>", f"+{map_cmd}")
+            popdown_bound["done"] = True
+        except tk.TclError:
+            pass
+
+    def on_postcommand():
+        hide()
+        bind_popdown()
+        link.after_idle(widen_popdown)
+
+    link.configure(postcommand=on_postcommand)
+    return hide
 
 
 def create_build_panel(root, language, select_highlight, history_path,
@@ -413,6 +676,28 @@ def create_build_panel(root, language, select_highlight, history_path,
     def history_choices():
         return {f"{url}（{' '.join(title.split())}）": url for url, title in history.items()}
 
+    def current_link_url():
+        selected = link.get().strip()
+        return history_choices().get(selected, selected)
+
+    def persist_history():
+        try:
+            history_path.parent.mkdir(parents=True, exist_ok=True)
+            temporary = history_path.with_suffix(".tmp")
+            temporary.write_text(json.dumps(history, ensure_ascii=False, indent=2), encoding="utf-8")
+            temporary.replace(history_path)
+        except OSError:
+            logging.warning("Could not save imported build history", exc_info=True)
+
+    def persist_last_build():
+        try:
+            last_path.parent.mkdir(parents=True, exist_ok=True)
+            temporary = last_path.with_suffix(".tmp")
+            temporary.write_text(json.dumps(last_build, ensure_ascii=False), encoding="utf-8")
+            temporary.replace(last_path)
+        except OSError:
+            logging.warning("Could not save the last build selection", exc_info=True)
+
     link = ttk.Combobox(frame, values=tuple(history_choices()), width=43)
     link.grid(row=0, column=1, sticky="ew", padx=8)
     show_full_link_on_hover(link)
@@ -420,6 +705,16 @@ def create_build_panel(root, language, select_highlight, history_path,
         link.set(next(display for display, address in history_choices().items() if address == last_url))
     button = label(ttk.Button(frame, command=lambda: start()), "导入", "Import")
     button.grid(row=0, column=2)
+    delete_button = label(ttk.Button(frame, command=lambda: delete_selected_url()), "删除", "Delete")
+    delete_button.grid(row=0, column=3, padx=(4, 0))
+
+    def sync_delete_button(*_):
+        url = current_link_url()
+        if url and (url in history or url == active_url):
+            delete_button.state(["!disabled"])
+        else:
+            delete_button.state(["disabled"])
+
     def import_on_enter(_event):
         if link.get().strip():
             button.invoke()
@@ -427,12 +722,13 @@ def create_build_panel(root, language, select_highlight, history_path,
 
     link.bind("<Return>", import_on_enter)
     link.bind("<KP_Enter>", import_on_enter)
+    link.bind("<KeyRelease>", sync_delete_button, add="+")
     title = tk.StringVar(value=tr("粘贴构筑链接后按回车或点击导入", "Paste a planner link and press Enter or click Import"))
     ttk.Label(frame, textvariable=title, width=1, anchor="w").grid(
         row=1, column=0, columnspan=2, sticky="ew", pady=8
     )
     options = ttk.Frame(frame)
-    options.grid(row=1, column=2, rowspan=3, sticky="nw", padx=(4, 0))
+    options.grid(row=1, column=2, columnspan=2, rowspan=3, sticky="nw", padx=(4, 0))
     pinned = tk.BooleanVar(value=False)
     window = root.winfo_toplevel()
 
@@ -462,7 +758,18 @@ def create_build_panel(root, language, select_highlight, history_path,
         choices.append(combo)
     variant, skill, paragon = choices
     tabs = ttk.Notebook(frame, style=apply_build_notebook_style(root))
-    tabs.grid(row=5, column=0, columnspan=3, sticky="nsew", pady=(8, 0))
+    tabs.grid(row=5, column=0, columnspan=4, sticky="nsew", pady=(8, 0))
+
+    intro_tab = ttk.Frame(tabs)
+    tabs.add(intro_tab, text=tr("构筑简介", "Intro"))
+    intro_tab.columnconfigure(0, weight=1)
+    intro_tab.rowconfigure(0, weight=1)
+    intro_output = tk.Text(intro_tab, width=52, height=18, wrap="word", state="disabled")
+    intro_output.grid(row=0, column=0, sticky="nsew")
+    intro_scroll = ttk.Scrollbar(intro_tab, command=intro_output.yview)
+    intro_scroll.grid(row=0, column=1, sticky="ns")
+    intro_output.configure(yscrollcommand=intro_scroll.set)
+    configure_overview_text(intro_output)
 
     overview_tab = ttk.Frame(tabs)
     tabs.add(overview_tab, text=tr("构筑总览", "Overview"))
@@ -520,9 +827,12 @@ def create_build_panel(root, language, select_highlight, history_path,
         row=3, column=0, columnspan=2, sticky="ew", pady=(4, 0)
     )
 
-    executor = ThreadPoolExecutor(max_workers=1)
+    executor = ThreadPoolExecutor(max_workers=2)
     profiles, items = [], {}
     row_meta = {}
+    request_seq = 0
+    pending_callbacks = set()
+    deleted_urls = set()
 
     def refresh_gear_controls(_event=None):
         selected = gear_tree.selection()
@@ -651,8 +961,9 @@ def create_build_panel(root, language, select_highlight, history_path,
 
     def render():
         english = language.get() == "English"
-        tabs.tab(0, text=tr("构筑总览", "Overview"))
-        tabs.tab(1, text=tr("威能与装备核对", "Aspects & Gear"))
+        tabs.tab(0, text=tr("构筑简介", "Intro"))
+        tabs.tab(1, text=tr("构筑总览", "Overview"))
+        tabs.tab(2, text=tr("威能与装备核对", "Aspects & Gear"))
         for col, title_text in zip(
             gear_columns,
             (tr("部位", "Slot"), tr("威能 / 暗金", "Aspect / Item"),
@@ -666,6 +977,10 @@ def create_build_panel(root, language, select_highlight, history_path,
             if on_build_aspects is not None:
                 on_build_aspects(None)
             refresh_gear_controls()
+            write_intro_text(
+                intro_output,
+                [("empty", tr("导入构筑后在此查看构筑简介与攻略说明。", "Import a build to read its introduction and guide notes."))],
+            )
             write_overview_text(output, [("empty", tr("导入构筑后在此查看总览。", "Import a build to see the overview."))])
             return
         profile = profiles[variant.current()]
@@ -754,6 +1069,10 @@ def create_build_panel(root, language, select_highlight, history_path,
         skill_data = targets if isinstance(targets, dict) else None
         if skill.current() < 0:
             skill_data = None
+        write_intro_text(
+            intro_output,
+            build_intro_segments(profile, english=english),
+        )
         write_overview_text(
             output,
             build_overview_segments(
@@ -775,84 +1094,187 @@ def create_build_panel(root, language, select_highlight, history_path,
                 combo.current(0)
         render()
         if active_url:
-            last_build.update(url=active_url, variant=variant.get())
-            try:
-                temporary = last_path.with_suffix(".tmp")
-                temporary.write_text(json.dumps(last_build, ensure_ascii=False), encoding="utf-8")
-                temporary.replace(last_path)
-            except OSError:
-                logging.warning("Could not save the last build selection", exc_info=True)
+            variants_map = last_build.get("variants")
+            if not isinstance(variants_map, dict):
+                variants_map = {}
+            variants_map[active_url] = variant.get()
+            last_build.update(url=active_url, variant=variant.get(), variants=variants_map)
+            persist_last_build()
 
     variant.bind("<<ComboboxSelected>>", lambda _: select_variant())
     for combo in (skill, paragon):
         combo.bind("<<ComboboxSelected>>", lambda _: render())
-    pending_callback = None
 
     def refresh_language(*_):
         for widget, zh, en in localized:
             widget.configure(text=tr(zh, en))
-        if not profiles and pending_callback is None:
+        if not profiles and not pending_callbacks:
             title.set(tr("粘贴构筑链接后按回车或点击导入", "Paste a planner link and press Enter or click Import"))
         render()
 
     trace = language.trace_add("write", refresh_language)
 
-    def start():
-        nonlocal pending_callback
-        selected = link.get().strip()
-        url = history_choices().get(selected, selected)
-        button.state(["disabled"])
-        from planner_import import BrowserImportError, browser_build_host
-        if browser_build_host(url):
-            title.set(tr(
-                "请在弹出的窗口完成验证，看到构筑后点击「读取构筑」。",
-                "Complete the check in the popup, then choose Read build.",
-            ))
+    def apply_loaded_build(url, name, loaded_profiles, loaded_items, *, status_suffix="", update_history=True):
+        nonlocal profiles, items, active_url
+        same_url = url == active_url
+        current_variant_name = variant.get() if same_url else None
+        profiles, items, active_url = loaded_profiles, loaded_items, url
+        clean_name = " ".join(str(name).split())
+        title.set(f"{clean_name}{status_suffix}")
+        if update_history:
+            history[url] = str(name)
+            persist_history()
+            choices_map = history_choices()
+            link.configure(values=tuple(choices_map))
+            display = next((disp for disp, addr in choices_map.items() if addr == url), url)
+            link.set(display)
+        variant.configure(values=[profile.get("name") or str(i) for i, profile in enumerate(profiles, 1)])
+        names = tuple(variant.cget("values"))
+        variants_map = last_build.get("variants") if isinstance(last_build.get("variants"), dict) else {}
+        preferred = current_variant_name or variants_map.get(url) or (
+            last_build.get("variant") if url == last_build.get("url") else None
+        )
+        default_idx = next((i for i, profile in enumerate(profiles) if profile.get("_default")), 0)
+        if names:
+            variant.current(names.index(preferred) if preferred in names else default_idx)
+            select_variant()
         else:
-            title.set(tr("正在导入…", "Importing…"))
+            variant.set("")
+            render()
+        sync_delete_button()
+
+    def clear_loaded_build(message):
+        nonlocal profiles, items, active_url
+        profiles, items, active_url = [], {}, None
+        for combo in (variant, skill, paragon):
+            combo.configure(values=())
+            combo.set("")
+        title.set(message)
+        render()
+
+    def delete_selected_url():
+        nonlocal request_seq
+        url = current_link_url()
+        if not url:
+            return
+        request_seq += 1
+        deleted_urls.add(url)
+        button.state(["!disabled"])
+        removed_history = history.pop(url, None) is not None
+        delete_cached_build(history_path, url)
+        if removed_history:
+            persist_history()
+        variants_map = last_build.get("variants")
+        if isinstance(variants_map, dict) and url in variants_map:
+            variants_map.pop(url, None)
+        if last_build.get("url") == url:
+            last_build.pop("url", None)
+            last_build.pop("variant", None)
+        persist_last_build()
+        choices_map = history_choices()
+        link.configure(values=tuple(choices_map))
+        link.set("")
+        if active_url == url:
+            clear_loaded_build(tr("已删除该构筑链接及本地缓存", "Removed build URL and local cache"))
+        elif removed_history:
+            title.set(tr("已删除该构筑链接及本地缓存", "Removed build URL and local cache"))
+        sync_delete_button()
+
+    def start(auto_startup=False):
+        nonlocal request_seq
+        url = current_link_url()
+        if not url:
+            return
+        deleted_urls.discard(url)
+        request_seq += 1
+        my_seq = request_seq
+        cached = load_cached_build(history_path, url)
+        has_cache = cached is not None
+        if has_cache:
+            c_name, c_profiles, c_items = cached
+            apply_loaded_build(
+                url,
+                c_name,
+                c_profiles,
+                c_items,
+                status_suffix=tr("（本地缓存 · 正在更新…）", " (cached · refreshing…)"),
+                update_history=url in history,
+            )
+        from planner_import import BrowserImportError, browser_build_host
+        is_browser_site = bool(browser_build_host(url))
+        # On startup auto-restore of a cached WebView2 build, avoid popping up a Cloudflare window unsolicited.
+        if has_cache and is_browser_site and auto_startup:
+            c_name, _, _ = cached
+            title.set(" ".join(str(c_name).split()) + tr("（本地缓存）", " (cached)"))
+            sync_delete_button()
+            return
+        if not has_cache:
+            button.state(["disabled"])
+            if is_browser_site:
+                title.set(tr(
+                    "请在弹出的窗口完成验证，看到构筑后点击「读取构筑」。",
+                    "Complete the check in the popup, then choose Read build.",
+                ))
+            else:
+                title.set(tr("正在导入…", "Importing…"))
         future = executor.submit(fetch_build, url)
 
         def finish():
-            nonlocal profiles, items, pending_callback, active_url
+            pending_callbacks.discard(cb_id_box[0])
             if not future.done():
-                pending_callback = frame.after(80, finish)
+                cb_id_box[0] = frame.after(80, finish)
+                pending_callbacks.add(cb_id_box[0])
                 return
-            pending_callback = None
-            button.state(["!disabled"])
+            if my_seq == request_seq:
+                button.state(["!disabled"])
             try:
-                name, profiles, items = future.result()
+                name, new_profiles, new_items = future.result()
             except BrowserImportError as exc:
-                title.set(tr(exc.zh, exc.en))
+                if my_seq == request_seq:
+                    if has_cache:
+                        c_name, _, _ = cached
+                        title.set(" ".join(str(c_name).split()) + tr("（本地缓存 · 未更新）", " (cached · not refreshed)"))
+                    else:
+                        title.set(tr(exc.zh, exc.en))
                 return
             except Exception:
                 logging.exception("Build import failed for %s", url)
-                title.set(tr("导入失败，请检查网络和构筑链接。",
-                             "Import failed. Check your connection and planner link."))
+                if my_seq == request_seq:
+                    if has_cache:
+                        c_name, _, _ = cached
+                        title.set(" ".join(str(c_name).split()) + tr("（本地缓存 · 更新失败）", " (cached · refresh failed)"))
+                    else:
+                        title.set(tr("导入失败，请检查网络和构筑链接。",
+                                     "Import failed. Check your connection and planner link."))
                 return
-            title.set(" ".join(str(name).split()))
-            history[url] = str(name)
-            link.configure(values=tuple(history_choices()))
-            link.set(next(display for display, address in history_choices().items() if address == url))
-            try:
-                temporary = history_path.with_suffix(".tmp")
-                temporary.write_text(json.dumps(history, ensure_ascii=False, indent=2), encoding="utf-8")
-                temporary.replace(history_path)
-            except OSError:
-                logging.warning("Could not save imported build history", exc_info=True)
-            variant.configure(values=[profile.get("name") or str(i) for i, profile in enumerate(profiles, 1)])
-            names = tuple(variant.cget("values"))
-            restored = last_build.get("variant") if url == last_build.get("url") else None
-            active_url = url
-            default_idx = next((i for i, profile in enumerate(profiles) if profile.get("_default")), 0)
-            variant.current(names.index(restored) if restored in names else default_idx)
-            select_variant()
+            if url in deleted_urls:
+                return
+            save_cached_build(history_path, url, name, new_profiles, new_items)
+            if my_seq != request_seq:
+                if url in history:
+                    history[url] = str(name)
+                    persist_history()
+                return
+            apply_loaded_build(url, name, new_profiles, new_items, status_suffix="", update_history=True)
 
-        pending_callback = frame.after(80, finish)
+        cb_id_box = [None]
+        cb_id_box[0] = frame.after(80, finish)
+        pending_callbacks.add(cb_id_box[0])
+
+    def on_link_selected(_event=None):
+        sync_delete_button()
+        start(auto_startup=False)
+
+    link.bind("<<ComboboxSelected>>", on_link_selected, add="+")
 
     def close(event):
         if event.widget is frame:
-            if pending_callback is not None:
-                frame.after_cancel(pending_callback)
+            for cb_id in list(pending_callbacks):
+                try:
+                    frame.after_cancel(cb_id)
+                except tk.TclError:
+                    pass
+            pending_callbacks.clear()
             language.trace_remove("write", trace)
             select_highlight(None)
             if on_build_aspects is not None:
@@ -860,6 +1282,8 @@ def create_build_panel(root, language, select_highlight, history_path,
             executor.shutdown(wait=False, cancel_futures=True)
 
     frame.bind("<Destroy>", close)
+    sync_delete_button()
     if last_url:
-        pending_callback = frame.after_idle(start)
+        init_cb = frame.after_idle(lambda: start(auto_startup=True))
+        pending_callbacks.add(init_cb)
     return frame

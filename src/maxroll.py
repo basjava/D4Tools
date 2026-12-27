@@ -8,6 +8,7 @@ from urllib.parse import urlsplit
 from urllib.request import Request, urlopen
 
 from aspects_data import lookup_aspect
+from build_guide import extract_maxroll_guide
 import d2core
 from paragon_highlight import prepare_board
 
@@ -401,6 +402,7 @@ def parse_maxroll_profile(raw, fragment="", game_data=None):
             "talismans": [entry["key"] for entry in talismans_data if entry.get("key")],
             "talismans_data": talismans_data,
             "screenNodes": screen_nodes,
+            "guide": extract_maxroll_guide(data, prof),
             "_default": p_idx == default_idx,
         })
 

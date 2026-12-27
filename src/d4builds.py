@@ -9,6 +9,7 @@ from urllib.parse import parse_qs, urlsplit
 from urllib.request import Request, urlopen
 
 from aspects_data import lookup_aspect
+from build_guide import extract_d4builds_guide
 import maxroll
 from paragon_highlight import prepare_board
 
@@ -541,6 +542,7 @@ def parse_d4builds_profile(build_doc, var_index=0, static_data=None):
             "talismans": [entry["key"] for entry in talismans_data if entry.get("key")],
             "talismans_data": talismans_data,
             "screenNodes": screen_nodes,
+            "guide": extract_d4builds_guide(build_doc, variant),
             "_default": v_idx == default_idx,
         })
 

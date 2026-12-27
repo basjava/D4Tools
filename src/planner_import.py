@@ -15,6 +15,7 @@ import threading
 from urllib.parse import parse_qs, urlsplit
 from urllib.request import Request, urlopen
 
+from build_guide import extract_generic_guide
 from paragon_highlight import prepare_board
 
 LOGGER = logging.getLogger(__name__)
@@ -353,6 +354,7 @@ def _parse_mobalytics(url, documents, catalog):
             profile_items, profile = _mobalytics_profile(
                 variant, build["variant_titles"].get(variant_id) or variant.get("name") or f"Variant {index + 1}",
                 build["class_name"], catalog, items, len(profiles),
+                guide=extract_generic_guide(build.get("raw"), variant),
             )
             items.update(profile_items)
             profile["_default"] = variant_id == chosen
@@ -406,10 +408,11 @@ def _mobalytics_build(document):
         "variants": variants,
         "variant_titles": titles,
         "first_id": first_id or next(iter(variants)),
+        "raw": data,
     }
 
 
-def _mobalytics_profile(variant, name, class_name, catalog, items, offset):
+def _mobalytics_profile(variant, name, class_name, catalog, items, offset, guide=()):
     gear_items = {}
     slots = ((variant.get("genericBuilder") or {}).get("slots") if isinstance(variant.get("genericBuilder"), dict) else None) or []
     talismans = []
@@ -442,7 +445,7 @@ def _mobalytics_profile(variant, name, class_name, catalog, items, offset):
     skill_ranks, _points = _skills_from_object(variant)
     screen_nodes = _screen_nodes(class_name, skill_ranks, _point_clouds([variant]), catalog)
     paragon = _mobalytics_paragon(variant.get("paragon") if isinstance(variant.get("paragon"), dict) else {}, class_name, catalog)
-    profile = _profile(name, gear_items, skill_ranks, screen_nodes, paragon, _talisman_nodes(talismans))
+    profile = _profile(name, gear_items, skill_ranks, screen_nodes, paragon, _talisman_nodes(talismans), guide=guide)
     return {}, profile
 
 
@@ -459,7 +462,10 @@ def _parse_infinity(url, documents, catalog):
         for index, variant in enumerate(variants):
             if not isinstance(variant, dict):
                 continue
-            profile = _infinity_profile(variant, class_name, catalog, items, len(profiles))
+            profile = _infinity_profile(
+                variant, class_name, catalog, items, len(profiles),
+                guide=extract_generic_guide(document, variant),
+            )
             profile["_default"] = index == chosen
             profiles.append(profile)
         if profiles:
@@ -486,7 +492,7 @@ def _infinity_title(document):
     return ""
 
 
-def _infinity_profile(variant, class_name, catalog, items, offset):
+def _infinity_profile(variant, class_name, catalog, items, offset, guide=()):
     gear_items = {}
     for piece in variant.get("gear") or ():
         if not isinstance(piece, dict):
@@ -502,7 +508,11 @@ def _infinity_profile(variant, class_name, catalog, items, offset):
     screen_nodes = _screen_nodes(class_name or str(variant.get("classId") or ""), skill_ranks, _point_clouds([variant]), catalog)
     paragon = _infinity_paragon(variant.get("paragon") if isinstance(variant.get("paragon"), dict) else {}, catalog)
     name = str(variant.get("name") or variant.get("title") or "Variant")
-    return _profile(name, gear_items, skill_ranks, screen_nodes, paragon, _infinity_talismans(variant.get("talisman"), catalog))
+    return _profile(
+        name, gear_items, skill_ranks, screen_nodes, paragon,
+        _infinity_talismans(variant.get("talisman"), catalog),
+        guide=guide,
+    )
 
 
 def _infinity_item(piece, catalog):
@@ -560,7 +570,7 @@ def _item_record(title, slot_name, rarity, affixes, aspect_name):
     }
 
 
-def _profile(name, gear_items, skill_ranks, screen_nodes, paragon, talismans):
+def _profile(name, gear_items, skill_ranks, screen_nodes, paragon, talismans, guide=()):
     return {
         "name": name,
         "items": gear_items,
@@ -571,6 +581,7 @@ def _profile(name, gear_items, skill_ranks, screen_nodes, paragon, talismans):
         "talismans": [entry["key"] for entry in talismans if entry.get("key")],
         "talismans_data": tuple(talismans),
         "screenNodes": screen_nodes,
+        "guide": tuple(guide),
     }
 
 

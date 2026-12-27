@@ -10,6 +10,7 @@ from urllib.error import HTTPError
 from urllib.parse import parse_qs, urlsplit
 from urllib.request import Request, urlopen
 
+from build_guide import extract_d2core_guide
 from paragon_highlight import prepare_board
 
 SITE = "https://www.d2core.com"
@@ -358,5 +359,6 @@ def fetch_d2core(url):
             "talismans": [item.get("key") for item in variant.get("charms") or [] if item],
             "talismans_data": tuple(talismans_data),
             "screenNodes": nodes,
+            "guide": extract_d2core_guide(build, variant),
         })
     return build.get("title") or ids[0], profiles, items
