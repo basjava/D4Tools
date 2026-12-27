@@ -30,4 +30,4 @@ jobs:
         env:
           GITEE_TOKEN: ${{ secrets.GITEE_TOKEN }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: python3 .github/scripts/sync_release_to_gitee.py
+        run: python3 -u .github/scripts/sync_release_to_gitee.py
