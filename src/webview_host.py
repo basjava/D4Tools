@@ -139,8 +139,11 @@ def _run_form(url):
     clr.AddReference("System.Drawing")
     clr.AddReference(interop_dll_path("Microsoft.Web.WebView2.Core.dll"))
     clr.AddReference(interop_dll_path("Microsoft.Web.WebView2.WinForms.dll"))
-    for platform in ("win-arm64", "win-x64", "win-x86"):
-        os.environ["Path"] = os.environ.get("Path", "") + ";" + interop_dll_path(platform)
+    for platform in ("win-x64", "win-arm64", "win-x86"):
+        try:
+            os.environ["Path"] = os.environ.get("Path", "") + ";" + interop_dll_path(platform)
+        except FileNotFoundError:
+            continue
 
     import System.Windows.Forms as WinForms
     from System import Action, String

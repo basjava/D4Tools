@@ -5,4 +5,5 @@ dist/
 dist_out/
 dist_release/
 *.spec
+!D4Tools.spec
 .verify-env/

@@ -56,25 +56,10 @@ jobs:
       - name: Build EXE
         shell: pwsh
         run: |
-          $src = Join-Path $PWD "src"
-          $entry = Join-Path $src "overlay.py"
           $dist = Join-Path $PWD "dist"
-          $icon = Join-Path $PWD "assets\logo.ico"
-          $assets = Join-Path $PWD "assets"
+          $spec = Join-Path $PWD "D4Tools.spec"
           New-Item -ItemType Directory -Force -Path $dist | Out-Null
-          $args = @(
-            "-m", "PyInstaller",
-            "--noconfirm", "--noupx", "--onefile", "--windowed",
-            "--name", "D4Tools",
-            "--paths", $src,
-            "--distpath", $dist,
-            "--collect-all", "webview",
-            "--hidden-import", "clr"
-          )
-          if (Test-Path $icon) { $args += @("--icon", $icon) }
-          if (Test-Path $assets) { $args += @("--add-data", "$assets;assets") }
-          $args += $entry
-          python @args
+          python -m PyInstaller --noconfirm --distpath $dist $spec
           if (-not (Test-Path (Join-Path $dist "D4Tools.exe"))) {
             throw "D4Tools.exe was not produced"
           }

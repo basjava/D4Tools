@@ -8,7 +8,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
 
 def _install_cv_stubs():
-    for name in ("cv2", "numpy", "mss"):
+    for name in ("cv2", "numpy"):
         if name not in sys.modules:
             sys.modules[name] = types.ModuleType(name)
 

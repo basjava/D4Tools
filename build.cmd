@@ -10,10 +10,9 @@ set "PROJECT=%cd%"
 set "PYTHON=%PROJECT%\.venv\Scripts\python.exe"
 set "SRC=%PROJECT%\src"
 set "ENTRY=%SRC%\overlay.py"
+set "SPEC=%PROJECT%\D4Tools.spec"
 set "DIST=%PROJECT%\dist"
 set "EXE=%DIST%\D4Tools.exe"
-set "ICON=%PROJECT%\assets\logo.ico"
-set "ASSETS=%PROJECT%\assets"
 set "BUILD_REQ=%PROJECT%\requirements-build.txt"
 
 echo === [1/3] Updating latest code ===
@@ -71,25 +70,11 @@ if errorlevel 1 (
     goto :fail
 )
 
-if exist "%ICON%" goto :build_with_icon
-if exist "%ASSETS%\" goto :build_with_assets_only
-goto :build_plain
-
-:build_with_icon
-if exist "%ASSETS%\" goto :build_with_icon_and_assets
-"%PYTHON%" -m PyInstaller --noconfirm --noupx --onefile --windowed --name D4Tools --paths "%SRC%" --distpath "%DIST%" --icon "%ICON%" --collect-all webview --hidden-import clr "%ENTRY%"
-goto :after_build
-
-:build_with_icon_and_assets
-"%PYTHON%" -m PyInstaller --noconfirm --noupx --onefile --windowed --name D4Tools --paths "%SRC%" --distpath "%DIST%" --icon "%ICON%" --add-data "%ASSETS%;assets" --collect-all webview --hidden-import clr "%ENTRY%"
-goto :after_build
-
-:build_with_assets_only
-"%PYTHON%" -m PyInstaller --noconfirm --noupx --onefile --windowed --name D4Tools --paths "%SRC%" --distpath "%DIST%" --add-data "%ASSETS%;assets" --collect-all webview --hidden-import clr "%ENTRY%"
-goto :after_build
-
-:build_plain
-"%PYTHON%" -m PyInstaller --noconfirm --noupx --onefile --windowed --name D4Tools --paths "%SRC%" --distpath "%DIST%" --collect-all webview --hidden-import clr "%ENTRY%"
+if not exist "%SPEC%" (
+    echo ERROR: Missing PyInstaller spec: %SPEC%
+    goto :fail
+)
+"%PYTHON%" -m PyInstaller --noconfirm --distpath "%DIST%" "%SPEC%"
 goto :after_build
 
 :after_build
