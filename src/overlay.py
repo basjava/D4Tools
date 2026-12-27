@@ -124,7 +124,11 @@ def world_marker_radius(locks, height):
     return overlay_px(height, max(6, min(12, radius)) / 1.5, floor=4)
 
 
-def timer_marker(width, height):
+def timer_marker(width, height, position="minimap"):
+    if position == "top_left":
+        size = overlay_px(height, 14.5, floor=13)
+        max_width = max(round(width * .55), round(height * .60))
+        return 0, 0, size, ("timers", max_width)
     x0, _y0, x1, y1 = minimap_bounds(width, height)
     scale = height / 720
     size = overlay_px(height, 8.5, floor=8)
@@ -501,12 +505,16 @@ def work(
 
 
 class Overlay:
-    def __init__(self, _root=None):
+    def __init__(self, _root=None, allow_capture=True):
         self.surface = LayeredCanvas()
+        self.surface.set_capture_allowed(allow_capture)
         self._world_legend_layout = world_legend_layout_for(self.surface.measure_text)
         self.bounds = None
         self.visible = False
         self._has_content = False
+
+    def set_capture_allowed(self, allowed):
+        return self.surface.set_capture_allowed(allowed)
 
     def close(self):
         self.surface.close()
@@ -915,8 +923,13 @@ class Overlay:
                 if rank[0] == "paragon":
                     self.surface.draw_rect(x - radius, y - radius, x + radius, y + radius, outline=PARAGON_COLOR, width=3)
                     continue
-                self.surface.draw_rect(x - radius, y - radius, x + radius, y + radius, outline="#ffca65", width=3)
-                self.surface.draw_text(x + radius + 5, y - radius, str(rank[0]), "#ffca65", 16, anchor="w")
+                self.surface.draw_rect(x - radius, y - radius, x + radius, y + radius, outline=PARAGON_COLOR, width=3)
+                rank_size = overlay_px(bounds[3], 17, floor=20)
+                rx = x + radius + max(5, round(rank_size * .20))
+                ry = y - radius
+                rank_text = str(rank[0])
+                self.surface.draw_text(rx + 1, ry + 1, rank_text, "#0d0a09", rank_size, anchor="w")
+                self.surface.draw_text(rx, ry, rank_text, PARAGON_COLOR, rank_size, anchor="w")
                 continue
             inner = radius - 1
             self.surface.draw_oval(x - radius, y - radius, x + radius, y + radius, outline="#220b26", width=4)
@@ -1145,11 +1158,13 @@ def main():
         prefs["cellars_enabled"] = bool(cellars_checked.get())
         prefs["hud_enabled"] = bool(hud_checked.get())
         prefs["timers_enabled"] = bool(timers_checked.get())
+        prefs["timer_position"] = timer_position.get()
         prefs["timer_helltide"] = bool(timer_helltide.get())
         prefs["timer_boss"] = bool(timer_boss.get())
         prefs["timer_legion"] = bool(timer_legion.get())
         prefs["bag_grid_enabled"] = bool(bag_grid_checked.get())
         prefs["sidebar_build_enabled"] = bool(sidebar_build_checked.get())
+        prefs["allow_capture"] = bool(allow_capture_checked.get())
         prefs["hotkeys_enabled"] = bool(hotkeys_checked.get())
         prefs["hotkey_toggle_overlay"] = hotkey_specs["toggle_overlay"]
         prefs["hotkey_toggle_map"] = hotkey_specs["toggle_map"]
@@ -1312,6 +1327,33 @@ def main():
         persist_settings()
 
     timers_cell, timers_toggle = make_icon_checkbutton(features, timers_checked, toggle_timers, "timers")
+    timer_position = tk.StringVar(value=prefs.get("timer_position", "top_left"))
+    if timer_position.get() not in {"top_left", "minimap"}:
+        timer_position.set("top_left")
+    timer_pos_options = (("top_left", "timer_pos_top_left"), ("minimap", "timer_pos_minimap"))
+    timer_pos_cell = ttk.Frame(features)
+    timer_pos_cell.columnconfigure(1, weight=1)
+    timer_pos_label = ttk.Label(timer_pos_cell)
+    timer_pos_label.grid(row=0, column=0, sticky="w", padx=(0, 6))
+    timer_pos_display = tk.StringVar()
+    timer_pos_combo = ttk.Combobox(
+        timer_pos_cell,
+        textvariable=timer_pos_display,
+        state="readonly",
+        width=10,
+    )
+    timer_pos_combo.grid(row=0, column=1, sticky="ew")
+
+    def on_timer_position_change(_event=None):
+        strings = TEXT[language.get()]
+        selected = timer_pos_display.get()
+        for value, text_key in timer_pos_options:
+            if strings[text_key] == selected:
+                timer_position.set(value)
+                break
+        persist_settings()
+
+    timer_pos_combo.bind("<<ComboboxSelected>>", on_timer_position_change)
     timer_helltide = tk.BooleanVar(value=bool(prefs.get("timer_helltide", True)))
     timer_boss = tk.BooleanVar(value=bool(prefs.get("timer_boss", True)))
     timer_legion = tk.BooleanVar(value=bool(prefs.get("timer_legion", True)))
@@ -1400,6 +1442,7 @@ def main():
     register_feature(timer_legion_cell, timer_legion_check, lambda strings: strings["timer_legion"])
     register_feature(bag_grid_cell, bag_grid_check, lambda strings: strings["bag_grid"])
     register_feature(sidebar_build_cell, sidebar_build_check, lambda strings: strings["sidebar_build"])
+    register_feature(timer_pos_cell, timer_pos_label, lambda strings: strings["timer_position"])
 
     layers_title, layers_frame, sync_layers = make_collapsible_section(
         main_panel, layers_expanded, on_change=after_section_toggle,
@@ -1447,7 +1490,12 @@ def main():
         sticky="w", padx=GRID_PADX, pady=(GRID_PADY, 0),
     )
 
-    overlay = Overlay(root)
+    allow_capture_checked = tk.BooleanVar(value=bool(prefs.get("allow_capture", True)))
+    overlay = Overlay(root, allow_capture=allow_capture_checked.get())
+
+    def toggle_allow_capture():
+        overlay.set_capture_allowed(bool(allow_capture_checked.get()))
+        persist_settings()
     timer_store = EventTimerStore()
     stopping = threading.Event()
     overlay_visible = threading.Event()
@@ -1611,6 +1659,11 @@ def main():
                 value=name,
                 command=lambda chosen=name: choose_language(chosen),
             )
+        file_menu.add_checkbutton(
+            label=strings["menu_allow_capture"],
+            variable=allow_capture_checked,
+            command=toggle_allow_capture,
+        )
         file_menu.add_cascade(label=strings["menu_language"], menu=language_menu)
         file_menu.add_separator()
         file_menu.add_command(label=strings["menu_exit"], command=root.destroy)
@@ -1627,6 +1680,9 @@ def main():
         root.title(strings["title"])
         rebuild_menubar(strings)
         features_title.configure(text=strings["features"])
+        timer_pos_combo.configure(values=[strings[key] for _value, key in timer_pos_options])
+        current_pos_key = dict(timer_pos_options).get(timer_position.get(), "timer_pos_top_left")
+        timer_pos_display.set(strings[current_pos_key])
         layers_title.configure(text=strings["map_layers"])
         hotkeys_title.configure(text=strings["hotkeys"])
         hotkeys_toggle.configure(text=strings["hotkeys_enabled"])
@@ -1861,7 +1917,12 @@ def main():
                                 show_legion=timer_legion.get(),
                             )
                             if entries:
-                                filtered.append((mark[0], mark[1], mark[2], ("timers", mark[3][1], entries)))
+                                pos = timer_position.get()
+                                if bounds and len(bounds) == 4:
+                                    tx, ty, tsize, (_, tmax_w) = timer_marker(bounds[2], bounds[3], position=pos)
+                                    filtered.append((tx, ty, tsize, ("timers", tmax_w, entries)))
+                                else:
+                                    filtered.append((mark[0], mark[1], mark[2], ("timers", mark[3][1], entries)))
                     elif tag in {
                         "icon_label", "icon_watch",
                         "sidebar_build",

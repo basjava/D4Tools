@@ -16,11 +16,13 @@ DEFAULTS = {
     "build_hud_enabled": False,
     "hud_enabled": True,
     "timers_enabled": True,
+    "timer_position": "top_left",
     "timer_helltide": True,
     "timer_boss": True,
     "timer_legion": True,
     "bag_grid_enabled": True,
     "sidebar_build_enabled": True,
+    "allow_capture": True,
     "hotkeys_enabled": True,
     "hotkey_toggle_overlay": "ctrl+shift+h",
     "hotkey_toggle_map": "ctrl+shift+m",
@@ -46,6 +48,8 @@ def load_settings(path):
                 settings[key] = data[key]
         if isinstance(data.get("language"), str):
             settings["language"] = data["language"]
+        if data.get("timer_position") in {"top_left", "minimap"}:
+            settings["timer_position"] = data["timer_position"]
         for key in ("hotkey_toggle_overlay", "hotkey_toggle_map"):
             value = data.get(key)
             if isinstance(value, str) and value.strip():

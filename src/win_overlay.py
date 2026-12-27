@@ -30,6 +30,7 @@ SWP_NOSIZE = 0x0001
 SWP_NOMOVE = 0x0002
 SWP_NOACTIVATE = 0x0010
 HWND_TOPMOST = wt.HWND(-1)
+WDA_NONE = 0x00
 WDA_EXCLUDEFROMCAPTURE = 0x11
 ULW_ALPHA = 0x02
 AC_SRC_OVER = 0x00
@@ -527,8 +528,7 @@ class LayeredCanvas:
         )
         if not self.handle:
             raise ct.WinError(ct.get_last_error())
-        if not _set_display_affinity(self.handle, WDA_EXCLUDEFROMCAPTURE):
-            logging.debug("Windows screen capture exclusion unavailable")
+        self.set_capture_allowed(True)
 
         self._screen_dc = _get_dc(None)
         self._mem_dc = _create_compatible_dc(self._screen_dc)
@@ -549,6 +549,14 @@ class LayeredCanvas:
         self._fonts = {}
         self._blend = BLENDFUNCTION(AC_SRC_OVER, 0, 255, AC_SRC_ALPHA)
         self._layout_box = RectF(0.0, 0.0, 4096.0, 1024.0)
+
+    def set_capture_allowed(self, allowed):
+        """Allow or exclude the overlay window from screen captures."""
+        affinity = WDA_NONE if allowed else WDA_EXCLUDEFROMCAPTURE
+        ok = bool(_set_display_affinity(self.handle, affinity))
+        if not ok:
+            logging.debug("Windows screen capture affinity (%s) unavailable", affinity)
+        return ok
 
     def _release_surface(self):
         if self._graphics:

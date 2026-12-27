@@ -166,6 +166,15 @@ class WinOverlayTests(unittest.TestCase):
         self.assertEqual(payload, ("timers", x1 - x0))
         self.assertLessEqual(size, 16)
 
+    def test_timer_marker_top_left_is_larger_and_in_corner(self):
+        _mx, _my, mini_size, _ = overlay.timer_marker(1920, 1080, position="minimap")
+        tx, ty, size, payload = overlay.timer_marker(1920, 1080, position="top_left")
+        self.assertEqual(tx, 0)
+        self.assertEqual(ty, 0)
+        self.assertGreater(size, mini_size)
+        self.assertEqual(payload[0], "timers")
+        self.assertGreater(payload[1], 800)
+
     def test_argb_supports_alpha_and_opaque_hex(self):
         self.assertEqual(win_overlay.argb("#ef76ff"), 0xFFEF76FF)
         self.assertEqual(win_overlay.argb("#D8141010"), 0xD8141010)
