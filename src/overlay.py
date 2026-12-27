@@ -37,6 +37,7 @@ from hotkeys import (
 from hud_readout import HudSmoother, character_sidebar_tab, read_hud, right_sidebar_open
 from minimap import MinimapTracker, minimap_bounds, terrain_patch
 from skill_highlight import SkillTracking, ability_x, skill_tab_active, target_markers
+from page_ocr import PageOcrTracker, has_dark_ui_chrome
 from paragon_highlight import PARAGON_COLOR, ParagonTracking, paragon_tab_active
 from settings import load_settings, save_settings
 from tooltip_box import TooltipBoxTracker
@@ -199,6 +200,7 @@ def work(
     gray_slots = [None, None]
     gray_active = 0
     with (closing(skill_tracking), closing(ParagonTracking()) as paragon_tracking,
+          closing(PageOcrTracker()) as page_ocr,
           ExitStack() as map_trackers, ScreenCapture() as capture):
         while not stopping.is_set():
             started = time.monotonic()
@@ -260,6 +262,7 @@ def work(
                 tooltip_box.reset()
                 hud_smoother.reset()
                 rune_icons.reset()
+                page_ocr.reset()
                 last_sidebar_tab = None
                 sidebar_tab_streak = 0
                 previous_bounds = bounds
@@ -303,6 +306,7 @@ def work(
                 hud_smoother.reset()
                 tooltip_box.reset()
                 rune_icons.reset()
+                page_ocr.reset()
                 last_sidebar_tab = None
                 sidebar_tab_streak = 0
                 paragon_layout = None
@@ -330,13 +334,48 @@ def work(
                 last_build = build
             nodes, ranks, boards, *extra = build if build else ((), {}, (), ())
             board_plan = extra[0] if extra else ()
-            paragon_side = bool((boards or board_plan) and paragon_tab_active(pixels, sidebar=True))
-            paragon_open = paragon_side or bool((boards or board_plan) and paragon_tab_active(pixels))
+            has_paragon_plan = bool(boards or board_plan)
+
+            # Run ultra-fast visual tab/sidebar checks first (~0.4ms, 0 MB); invoke WinRT OCR
+            # lazily only when a dark UI panel is present that visual probes could not classify
+            # (or while an existing OCR lock is active), avoiding a 23 MB OCR model load normally.
+            vis_para_side = paragon_tab_active(pixels, sidebar=True)
+            vis_para_full = False if vis_para_side else paragon_tab_active(pixels)
+            vis_skill_side = False if (vis_para_side or vis_para_full) else skill_tab_active(pixels, sidebar=True)
+            vis_skill_full = False if (vis_para_side or vis_para_full or vis_skill_side) else skill_tab_active(pixels, sidebar=False)
+            vis_sidebar = (
+                vis_para_side or vis_skill_side or right_sidebar_open(pixels)
+            ) if not (vis_para_full or vis_skill_full) else False
+            vis_char_tab = (
+                character_sidebar_tab(pixels, sidebar_open=True)
+                if vis_sidebar and not (vis_para_side or vis_skill_side)
+                else None
+            )
+            raw_hud_probe = None
+            if not (vis_para_full or vis_skill_full or vis_sidebar):
+                raw_hud_probe = read_hud(pixels, sidebar_open=False)
+            allow_fs_ocr = not bool(raw_hud_probe)
+            visual_certain = bool(vis_para_side or vis_para_full or vis_skill_side or vis_skill_full or vis_char_tab)
+            if page_ocr.has_lock or (not visual_certain and has_dark_ui_chrome(pixels, allow_fullscreen=allow_fs_ocr)):
+                ocr_page = page_ocr.update(pixels, started, allow_fullscreen=allow_fs_ocr)
+            else:
+                ocr_page = None
+
+            if ocr_page == "sidebar_paragon":
+                paragon_side, paragon_open = True, has_paragon_plan
+            elif ocr_page == "full_paragon":
+                paragon_side, paragon_open = False, has_paragon_plan
+            elif ocr_page in ("sidebar_skill", "full_skill", "sidebar_equip", "sidebar_talisman"):
+                paragon_side, paragon_open = False, False
+            else:
+                paragon_side = bool(has_paragon_plan and vis_para_side)
+                paragon_open = paragon_side or bool(has_paragon_plan and vis_para_full)
             if paragon_open:
                 last_paragon_tab = started
-            elif (paragon_layout is not None and started - last_paragon_tab < .25
-                  and paragon_tracking.markers and not skill_tab_active(pixels, sidebar=True)
-                  and not skill_tab_active(pixels, sidebar=False)):
+            elif (paragon_layout is not None and started - last_paragon_tab < .35
+                  and paragon_tracking.markers
+                  and ocr_page not in ("sidebar_skill", "full_skill", "sidebar_equip", "sidebar_talisman")
+                  and not vis_skill_side and not vis_skill_full):
                 # Keep the lock through brief tab dropouts. update() still verifies the canvas.
                 paragon_open, paragon_side = True, paragon_layout
             if paragon_open:
@@ -370,11 +409,19 @@ def work(
             if paragon_layout is not None:
                 paragon_tracking.reset()
                 paragon_layout = None
-            sidebar = bool(ranks and skill_tab_active(pixels, sidebar=True))
-            skill_open = bool(ranks and (sidebar or skill_tab_active(pixels, sidebar=False)))
+            if ocr_page == "sidebar_skill":
+                sidebar, skill_open = True, bool(ranks)
+            elif ocr_page == "full_skill":
+                sidebar, skill_open = False, bool(ranks)
+            elif ocr_page in ("sidebar_paragon", "full_paragon", "sidebar_equip", "sidebar_talisman"):
+                sidebar, skill_open = False, False
+            else:
+                sidebar = bool(ranks and vis_skill_side)
+                skill_open = bool(ranks and (sidebar or vis_skill_full))
             if skill_open:
                 last_skill_tab = started
-            elif ranks and started - last_skill_tab < .25 and skill_tracking.transform:
+            elif (ranks and started - last_skill_tab < .35 and skill_tracking.transform
+                  and ocr_page not in ("sidebar_paragon", "full_paragon", "sidebar_equip", "sidebar_talisman")):
                 skill_open, sidebar = True, build_sidebar
             if not skill_open or sidebar != build_sidebar:
                 skill_tracking.reset()
@@ -414,9 +461,19 @@ def work(
                         ))
                 nonlocal last_sidebar_tab, sidebar_tab_streak
                 if sidebar_open and sidebar_build_on and build_info_now:
-                    sidebar_tab = character_sidebar_tab(pixels, sidebar_open=True)
+                    if ocr_page == "sidebar_equip":
+                        sidebar_tab = "equip"
+                    elif ocr_page == "sidebar_talisman":
+                        sidebar_tab = "talisman"
+                    elif ocr_page in ("sidebar_skill", "sidebar_paragon", "full_skill", "full_paragon", "sidebar_other"):
+                        sidebar_tab = None
+                    else:
+                        sidebar_tab = vis_char_tab
                     if sidebar_tab:
-                        sidebar_tab_streak = sidebar_tab_streak + 1 if sidebar_tab == last_sidebar_tab else 1
+                        if ocr_page in ("sidebar_equip", "sidebar_talisman"):
+                            sidebar_tab_streak = max(2, sidebar_tab_streak + 1)
+                        else:
+                            sidebar_tab_streak = sidebar_tab_streak + 1 if sidebar_tab == last_sidebar_tab else 1
                         last_sidebar_tab = sidebar_tab
                     else:
                         sidebar_tab_streak = 0
