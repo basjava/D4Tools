@@ -13,6 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
 import bag_grid
 import minimap
+import paragon_highlight
 import skill_highlight
 import tooltip_box
 import tracker
@@ -289,6 +290,236 @@ class OverlayPerfTests(unittest.TestCase):
         frame = np.zeros((720, 1280, 3), np.uint8)
         self.assertEqual(read_hud(frame, sidebar_open=True), [])
         self.assertIsNone(character_sidebar_tab(frame, sidebar_open=False))
+
+    def test_paragon_tracking_zero_drift_under_fast_pan_zoom_and_offscreen_reveal(self):
+        cells = []
+        for r in range(17):
+            for c in range(17):
+                if (abs(r - 8) + abs(c - 8) <= 8
+                        and not (3 <= r <= 5 and 2 <= c <= 4)
+                        and not (10 <= r <= 13 and 11 <= c <= 14)):
+                    cells.append((r, c))
+                elif r == 0 and 5 <= c <= 11:
+                    cells.append((r, c))
+                elif c == 0 and 6 <= r <= 10:
+                    cells.append((r, c))
+        cells = sorted(set(cells))
+        targets = [(0, 8), (4, 8), (8, 1), (8, 15), (15, 8)]
+        rng = np.random.default_rng(31)
+        canvas = np.full((960, 1400), 22, dtype=np.uint8)
+        base_step = 12.0
+        bx0, by0 = 510.0, 350.0
+        # Draw dim connecting grid lines and varied-tone circular nodes like the in-game Paragon board.
+        cell_set = set(cells)
+        for r, c in cells:
+            cx, cy = round(bx0 + c * base_step), round(by0 + r * base_step)
+            if (r, c + 1) in cell_set:
+                cv2.line(canvas, (cx, cy), (round(bx0 + (c + 1) * base_step), cy), 58, 1)
+            if (r + 1, c) in cell_set:
+                cv2.line(canvas, (cx, cy), (cx, round(by0 + (r + 1) * base_step)), 58, 1)
+        for r, c in cells:
+            cx, cy = round(bx0 + c * base_step), round(by0 + r * base_step)
+            tone = int(rng.integers(155, 235))
+            cv2.circle(canvas, (cx, cy), 5, tone, -1)
+
+        def crop_view(vx, vy, zoom=1.0):
+            # View (640x360) of canvas with world point (x, y) mapped to ((x - vx)*zoom, (y - vy)*zoom).
+            mat = np.float32([[zoom, 0.0, -vx * zoom], [0.0, zoom, -vy * zoom]])
+            return cv2.warpAffine(canvas, mat, (640, 360), borderValue=22)
+
+        pt = paragon_highlight.ParagonTracking()
+        try:
+            # Start with the board partially shifted so target (8, 15) starts off-screen or near edge.
+            vx, vy = 220.0, 260.0
+            f0 = crop_view(vx, vy, 1.0)
+            pt.update(f0, [(cells, targets)], 1.0, False)
+            self.assertIsNotNone(pt.pending)
+            pt.pending[0].result(timeout=3)
+            # Freeze background search to verify live tracking + lattice snap alone maintain zero drift.
+            pt.next_search = 9999.0
+            shown0 = pt.update(f0, [(cells, targets)], 1.02, False)
+            self.assertGreaterEqual(len(shown0), 3)
+
+            # 35 frames of fast panning (+-75px/frame in 360p = +-450px/frame in 4K) + offscreen reveal.
+            path = [(220.0, 260.0), (295.0, 230.0), (365.0, 275.0), (290.0, 325.0), (215.0, 280.0)]
+            for _ in range(30):
+                vx = float(np.clip(vx + int(rng.integers(-72, 73)), 140, 390))
+                vy = float(np.clip(vy + int(rng.integers(-55, 56)), 210, 345))
+                path.append((vx, vy))
+
+            left, top, right, bottom = paragon_highlight.board_bounds((360, 640), False)
+            max_err = 0.0
+            now = 1.05
+            for px, py in path:
+                now += 0.016
+                frame = crop_view(px, py, 1.0)
+                shown = pt.update(frame, [(cells, targets)], now, False)
+                expected = []
+                rad = base_step * 0.41
+                for tr, tc in targets:
+                    ex = bx0 + tc * base_step - px
+                    ey = by0 + tr * base_step - py
+                    if left + rad < ex < right - rad and top + rad < ey < bottom - rad:
+                        expected.append((ex, ey))
+                self.assertEqual(len(shown), len(expected), f"Missing/extra target at pan=({px},{py})")
+                for sx, sy, _sr in shown:
+                    err = min(float(np.hypot(sx - ex, sy - ey)) for ex, ey in expected)
+                    max_err = max(max_err, err)
+            self.assertLess(max_err, 1.2, f"Paragon fast-pan drifted by {max_err:.2f}px")
+
+            # Live zoom sweep from 1.0 -> 1.38 -> 0.85 without background locate_boards.
+            vx, vy = 260.0, 270.0
+            zoom_err = 0.0
+            for z in (1.0, 1.08, 1.16, 1.25, 1.34, 1.22, 1.10, 0.98, 0.88):
+                now += 0.016
+                # Keep board center roughly in viewport center while zooming.
+                cx_w, cy_w = bx0 + 8 * base_step, by0 + 8 * base_step
+                vx_z = cx_w - 375.0 / z
+                vy_z = cy_w - 180.0 / z
+                frame = crop_view(vx_z, vy_z, z)
+                shown = pt.update(frame, [(cells, targets)], now, False)
+                self.assertGreaterEqual(len(shown), 4, f"Lost lock at zoom={z}")
+                step_z = base_step * z
+                for sx, sy, _sr in shown:
+                    err = min(
+                        float(np.hypot(sx - (bx0 + tc * base_step - vx_z) * z,
+                                       sy - (by0 + tr * base_step - vy_z) * z))
+                        for tr, tc in targets
+                    )
+                    zoom_err = max(zoom_err, err)
+            self.assertLess(zoom_err, 1.6, f"Paragon zoom drifted by {zoom_err:.2f}px")
+        finally:
+            pt.close()
+
+    def test_world_map_zero_drift_under_fast_pan_zoom_and_keyframe_shake(self):
+        rng = np.random.default_rng(101)
+        terrain = np.full((1200, 1600), 30, dtype=np.uint8)
+        for _ in range(3200):
+            x, y = int(rng.integers(10, 1590)), int(rng.integers(10, 1190))
+            cv2.circle(terrain, (x, y), int(rng.integers(3, 18)), int(rng.integers(55, 240)), -1)
+        for _ in range(180):
+            p1 = (int(rng.integers(0, 1600)), int(rng.integers(0, 1200)))
+            p2 = (int(rng.integers(0, 1600)), int(rng.integers(0, 1200)))
+            cv2.line(terrain, p1, p2, int(rng.integers(80, 220)), 2)
+
+        marker_world = np.float32([[800.0, 600.0]])
+        mt = tracker.MapTracker([("region", terrain, marker_world, ("worm",))])
+        try:
+            def view(cx, cy, scale=1.0):
+                mat = np.float32([[scale, 0.0, 576.0 - cx * scale], [0.0, scale, 324.0 - cy * scale]])
+                return cv2.warpAffine(terrain, mat, (1152, 648))
+
+            f0 = view(800.0, 600.0, 1.0)
+            locks0 = mt.find(f0, 10.0)
+            self.assertIn("region", locks0)
+            mt.locks = locks0
+            mt.previous = f0
+            mt.prev_thumb = tracker._map_thumb(f0)
+            mt.last_search = 999999.0  # Keep SIFT off to test pure live zero-drift tracking.
+
+            # 45 frames of wild fast shaking (+-150px/frame) with keyframe anchoring.
+            cx, cy = 800.0, 600.0
+            max_err = 0.0
+            t = 10.02
+            for i in range(45):
+                t += 0.016
+                cx = float(np.clip(cx + int(rng.integers(-150, 151)), 620, 980))
+                cy = float(np.clip(cy + int(rng.integers(-110, 111)), 480, 720))
+                frame = view(cx, cy, 1.0)
+                with patch("tracker.time.monotonic", return_value=t):
+                    pts = mt.update(frame)
+                self.assertEqual(len(pts), 1, f"Lost world map lock at step {i}")
+                exp_x, exp_y = 576.0 + (800.0 - cx), 324.0 + (600.0 - cy)
+                err = float(np.hypot(pts[0][0] - exp_x, pts[0][1] - exp_y))
+                max_err = max(max_err, err)
+            self.assertLess(max_err, 1.2, f"World map shake drifted by {max_err:.2f}px")
+
+            # Single-frame 210px fast drag + 1.15x zoom bridge via _advance.
+            f_fast = view(590.0, 540.0, 1.15)
+            bridged = mt._advance(locks0, f0, f_fast, 10.1)
+            self.assertIn("region", bridged)
+            mt.locks = bridged
+            x, y, *_ = mt.project()[0]
+            exp_x = 576.0 + (800.0 - 590.0) * 1.15
+            exp_y = 324.0 + (600.0 - 540.0) * 1.15
+            self.assertLess(float(np.hypot(x - exp_x, y - exp_y)), 1.5)
+        finally:
+            mt.close()
+
+    def test_minimap_velocity_prediction_fast_mount_and_single_width_lock(self):
+        rng = np.random.default_rng(202)
+        terrain = np.full((900, 1200), 35, dtype=np.uint8)
+        for _ in range(2800):
+            x, y = int(rng.integers(5, 1195)), int(rng.integers(5, 895))
+            cv2.circle(terrain, (x, y), int(rng.integers(3, 15)), int(rng.integers(55, 240)), -1)
+        mm = minimap.MinimapTracker([("region", terrain, np.float32([[600.0, 450.0]]), ("worm",))])
+        try:
+            def mini_crop(ax, ay, width_atlas=48):
+                # Render a realistic HUD minimap crop whose terrain_patch corresponds to (ax, ay, width_atlas).
+                scale_inv = 1.0 / minimap.ATLAS_SCALE
+                h_atlas = round(width_atlas * 0.72)
+                x0 = int(round(ax * scale_inv))
+                y0 = int(round(ay * scale_inv))
+                w_src = int(round(width_atlas * scale_inv))
+                h_src = int(round(h_atlas * scale_inv))
+                raw = terrain[y0:y0 + h_src, x0:x0 + w_src]
+                inner = cv2.resize(raw, (180, 130), interpolation=cv2.INTER_AREA)
+                pad_x = round(180 * minimap.TERRAIN_INSET / (1.0 - 2 * minimap.TERRAIN_INSET))
+                pad_y = round(130 * minimap.TERRAIN_INSET / (1.0 - 2 * minimap.TERRAIN_INSET))
+                return cv2.copyMakeBorder(inner, pad_y, pad_y, pad_x, pad_x, cv2.BORDER_REPLICATE)
+
+            t = 10.0
+            first_crop = mini_crop(120.0, 120.0, 48)
+            patch0, _, _ = minimap.terrain_patch(first_crop)
+            found = mm.search(patch0)
+            self.assertIsNotNone(found)
+            mm.match = found
+            mm.last_full_refine = t
+            mm._last_locate_at = t
+            mm._last_match_fp = minimap._patch_fingerprint(patch0)
+
+            # 20 frames of fast horse galloping (~14 atlas px/frame diagonally).
+            ax, ay = 120.0, 120.0
+            max_err = 0.0
+            compare_calls = 0
+            orig_compare = mm.compare
+
+            def counting_compare(*args, **kwargs):
+                nonlocal compare_calls
+                compare_calls += 1
+                return orig_compare(*args, **kwargs)
+
+            with patch.object(mm, "compare", side_effect=counting_compare):
+                for step in range(1, 21):
+                    t += 0.025
+                    ax += 11.5
+                    ay += 7.5
+                    crop = mini_crop(ax, ay, 48)
+                    with patch("minimap.time.monotonic", return_value=t):
+                        m = mm.locate(crop)
+                    self.assertIsNotNone(m, f"Dropped minimap lock during fast gallop at step {step}")
+                    self.assertTrue(mm.moving)
+                    err = float(np.hypot(m.x - ax, m.y - ay))
+                    max_err = max(max_err, err)
+            self.assertLess(max_err, 1.2, f"Minimap fast gallop drifted by {max_err:.2f} atlas px")
+            # Fast 1-width lock should average ~1 compare/frame across the 20 moving frames (< 1.2s).
+            self.assertLessEqual(compare_calls, 24)
+
+            # Stopping sets moving=False via tight STATIC_LOCKED_DIFF.
+            t += 0.025
+            with patch("minimap.time.monotonic", return_value=t):
+                m_still = mm.locate(mini_crop(ax, ay, 48))
+            self.assertIsNotNone(m_still)
+            self.assertFalse(mm.moving)
+
+            # Sudden mount/dismount zoom change (48 -> 55) recovers cleanly in 1 frame.
+            t += 0.025
+            with patch("minimap.time.monotonic", return_value=t):
+                m_zoom = mm.locate(mini_crop(ax, ay, 55))
+            self.assertIsNotNone(m_zoom)
+            self.assertLess(float(np.hypot(m_zoom.x - ax, m_zoom.y - ay)), 1.5)
+        finally:
+            mm.close()
 
 
 class _FakeSift:

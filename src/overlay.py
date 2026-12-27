@@ -54,6 +54,7 @@ from world_legend import WORLD_MAP_HEADER_BOTTOM, world_legend_layout_for
 VERSION = "0.7.14"
 SKILL_INTERVAL = 1 / 60
 ACTIVE_INTERVAL = 1 / 60
+MINIMAP_ACTIVE_INTERVAL = 1 / 40
 GAMEPLAY_INTERVAL = 1 / 15
 STATIC_INTERVAL = 1 / 15
 SIDEBAR_INTERVAL = 1 / 15
@@ -360,6 +361,7 @@ def work(
                 and (
                     (last_mode == "skill" and skill_tracking.transform is not None and skill_tracking.pending is None)
                     or (last_mode == "paragon" and paragon_tracking.markers and paragon_tracking.pending is None)
+                    or (last_mode == "world" and enabled and tracker is not None and tracker.locks and tracker.pending is None)
                 )
             ):
                 stopping.wait(max(0, SKILL_INTERVAL - (time.monotonic() - started)))
@@ -449,9 +451,10 @@ def work(
                     last_skill_tab = float("-inf")
                     paragon_tracking.reset()
                 paragon_layout = paragon_side
+                wgc_live = getattr(capture, "_wgc", None) is not None and capture._wgc._has_frame
                 if boards:
                     full = gray_frame()
-                    board_view = paragon_tracking.board_view(pixels, full)
+                    board_view = paragon_tracking.board_view(pixels, full, skip_pen_mask=wgc_live)
                     sx, sy = width / board_view.shape[1], height / board_view.shape[0]
                     markers = [(x*sx, y*sy, radius*min(sx, sy), "paragon")
                                for x, y, radius in paragon_tracking.update(board_view, boards, started, paragon_side)]
@@ -470,7 +473,6 @@ def work(
                     markers.append((px, py, psize, ("paragon_plan", tuple(board_plan))))
                 publish(window, bounds, markers, "paragon_targets", node_count)
                 last_mode = "paragon"
-                wgc_live = getattr(capture, "_wgc", None) is not None and capture._wgc._has_frame
                 wait_for = ACTIVE_INTERVAL if (wgc_live or paragon_tracking.moving or (boards and not node_count)) else STATIC_INTERVAL
                 stopping.wait(max(0, wait_for - (time.monotonic() - started)))
                 continue
@@ -617,7 +619,8 @@ def work(
                 sidebar_tab_streak = 0
                 last_sidebar_tab = None
                 publish(window, bounds, markers, status, count, map_count)
-                stopping.wait(max(0, GAMEPLAY_INTERVAL - (time.monotonic() - started)))
+                wait_for = MINIMAP_ACTIVE_INTERVAL if (match and minimap.moving) else GAMEPLAY_INTERVAL
+                stopping.wait(max(0, wait_for - (time.monotonic() - started)))
                 continue
 
             # No HUD orbs and no right sidebar: could be World Map, menu, or loading screen.
@@ -662,10 +665,13 @@ def work(
             sidebar_tab_streak = 0
             last_sidebar_tab = None
             publish(window, bounds, markers, status, count, map_count)
+            wgc_live = getattr(capture, "_wgc", None) is not None and capture._wgc._has_frame
             if world_visible:
-                wait_for = STATIC_INTERVAL if tracker.static else ACTIVE_INTERVAL
+                last_mode = "world"
+                wait_for = ACTIVE_INTERVAL if (wgc_live or not tracker.static) else STATIC_INTERVAL
             else:
-                wait_for = GAMEPLAY_INTERVAL
+                last_mode = None
+                wait_for = MINIMAP_ACTIVE_INTERVAL if (match and minimap.moving) else GAMEPLAY_INTERVAL
             stopping.wait(max(0, wait_for - (time.monotonic() - started)))
 
 
@@ -2072,7 +2078,7 @@ def main():
         )
         if not has_new and state_key == poll.last_state_key and not test_deadline and next_render_retry == 0.0:
             if bounds and visible_flag and game == current_window:
-                poll_ms = POLL_INTERACTIVE_MS if key in {"skill_targets", "paragon_targets", "world"} else POLL_ACTIVE_MS
+                poll_ms = POLL_INTERACTIVE_MS if key in {"skill_targets", "paragon_targets", "world", "mini"} else POLL_ACTIVE_MS
             else:
                 poll_ms = POLL_IDLE_MS
             root.after(poll_ms, poll)
@@ -2203,7 +2209,7 @@ def main():
                 if testing:
                     diagnostic_state["test"] = ("shown", None)
         if bounds or testing:
-            poll_ms = POLL_INTERACTIVE_MS if key in {"skill_targets", "paragon_targets", "world"} else POLL_ACTIVE_MS
+            poll_ms = POLL_INTERACTIVE_MS if key in {"skill_targets", "paragon_targets", "world", "mini"} else POLL_ACTIVE_MS
         else:
             poll_ms = POLL_IDLE_MS
         root.after(poll_ms, poll)

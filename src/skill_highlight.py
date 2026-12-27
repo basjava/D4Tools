@@ -75,14 +75,14 @@ def _estimate_motion(prev_view, curr_view, track_rect):
         dst_pts.append((left + (mx + dx_s + pw * 0.5) * sx, top + (my + dy_s + ph * 0.5) * sy))
         scores.append(float(score))
     if not src_pts:
-        return None
+        return _estimate_motion_scaled(prev_view, curr_view, track_rect)
     src = np.asarray(src_pts, dtype=np.float32)
     dst = np.asarray(dst_pts, dtype=np.float32)
     deltas = dst - src
     if len(src) == 1:
         if scores[0] >= 0.72:
             return 1.0, float(deltas[0, 0]), float(deltas[0, 1]), 1
-        return None
+        return _estimate_motion_scaled(prev_view, curr_view, track_rect)
     # Pure-translation consensus (8px radius in 720p space); tie-break by correlation sum.
     diff = deltas[:, None, :] - deltas[None, :, :]
     agree = (diff * diff).sum(axis=2) <= 64.0
@@ -106,7 +106,65 @@ def _estimate_motion(prev_view, curr_view, track_rect):
                 err = float(np.linalg.norm(src * ds + off - dst, axis=1).mean())
                 if err < 8.0:
                     return ds, float(off[0]), float(off[1]), len(src)
-    return None
+    return _estimate_motion_scaled(prev_view, curr_view, track_rect)
+
+
+def _estimate_motion_scaled(prev_view, curr_view, track_rect):
+    """Fallback multi-scale 5-patch search for simultaneous fast zoom (>=10%) + fast pan."""
+    vh, vw = prev_view.shape
+    left, top, right, bottom = track_rect
+    sx = (right - left) / float(vw)
+    sy = (bottom - top) / float(vh)
+    pw = max(20, round(vw * 0.22))
+    ph = max(16, round(vh * 0.22))
+    if pw >= vw - 4 or ph >= vh - 4:
+        return None
+    coords = (
+        (round(vw * 0.14), round(vh * 0.12)),
+        (round(vw * 0.86) - pw, round(vh * 0.12)),
+        (round(vw * 0.14), round(vh * 0.88) - ph),
+        (round(vw * 0.86) - pw, round(vh * 0.88) - ph),
+        ((vw - pw) // 2, (vh - ph) // 2),
+    )
+    best = None
+    for s_try in (1.16, 0.86):
+        pw_s, ph_s = round(pw * s_try), round(ph * s_try)
+        if min(pw_s, ph_s) < 12 or pw_s >= vw - 2 or ph_s >= vh - 2:
+            continue
+        interp = cv2.INTER_LINEAR if s_try > 1.0 else cv2.INTER_AREA
+        src_pts, dst_pts, scores = [], [], []
+        for x0, y0 in coords:
+            tmpl = prev_view[y0:y0 + ph, x0:x0 + pw]
+            if float(tmpl.std()) < 4.0:
+                continue
+            tmpl_s = cv2.resize(tmpl, (pw_s, ph_s), interpolation=interp)
+            res = cv2.matchTemplate(curr_view, tmpl_s, cv2.TM_CCOEFF_NORMED)
+            _, score, _, (mx, my) = cv2.minMaxLoc(res)
+            if score < 0.52:
+                continue
+            dx_s, dy_s = _subpixel_peak(res, mx, my)
+            src_pts.append((left + (x0 + pw * 0.5) * sx, top + (y0 + ph * 0.5) * sy))
+            dst_pts.append((left + (mx + dx_s + pw_s * 0.5) * sx, top + (my + dy_s + ph_s * 0.5) * sy))
+            scores.append(float(score))
+        if len(src_pts) < 2:
+            continue
+        src = np.asarray(src_pts, dtype=np.float32)
+        dst = np.asarray(dst_pts, dtype=np.float32)
+        sc = src - src.mean(axis=0)
+        dc = dst - dst.mean(axis=0)
+        denom = float((sc ** 2).sum())
+        if denom < 100.0:
+            continue
+        ds = float((sc * dc).sum() / denom)
+        if not (0.72 <= ds <= 1.38) or abs(ds - s_try) / s_try > 0.14:
+            continue
+        off = (dst - src * ds).mean(axis=0)
+        err = float(np.linalg.norm(src * ds + off - dst, axis=1).mean())
+        if err < 8.0:
+            rank = (len(src), float(sum(scores)) - err * 0.1)
+            if best is None or rank > best[0]:
+                best = (rank, (ds, float(off[0]), float(off[1]), len(src)))
+    return best[1] if best is not None else None
 
 
 def local_icon_snap(image, anchor_xy, scale, offset, sidebar=False, search_r=22, allow_scale=False, min_coverage=0.0):

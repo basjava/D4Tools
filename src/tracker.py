@@ -6,10 +6,10 @@ import time
 import cv2
 import numpy as np
 
-from skill_highlight import unchanged_fraction
+from skill_highlight import _estimate_motion, unchanged_fraction
 
 
-RELOCK_SECONDS = 0.75
+RELOCK_SECONDS = 0.50
 STATIC_RELOCK_SECONDS = 5.0
 UNLOCKED_SEARCH_SECONDS = 1.0
 UNLOCKED_MAX_BACKOFF = 5.0
@@ -17,6 +17,8 @@ MAX_TRACK_SECONDS = 1.4
 MAX_RELOCK_FRAME_AGE = 0.55
 MAX_FLOW_POINTS = 160
 SIFT_FEATURES = 1400
+_THUMB_SIZE = (200, 128)
+_STATIC_MEAN_DIFF = 0.35
 
 
 @dataclass
@@ -28,6 +30,19 @@ class Lock:
     kinds: tuple[str, ...]
     matrix: np.ndarray
     verified_at: float
+    anchor_frame: np.ndarray | None = None
+    anchor_terrain: np.ndarray | None = None
+    anchor_screen: np.ndarray | None = None
+
+
+def _map_roi(shape):
+    h, w = shape[:2]
+    return int(w * .05), int(h * .14), int(w * .94), int(h * .91)
+
+
+def _map_thumb(image):
+    left, top, right, bottom = _map_roi(image.shape)
+    return cv2.resize(image[top:bottom, left:right], _THUMB_SIZE, interpolation=cv2.INTER_AREA)
 
 
 def fit(terrain, screen, minimum, coverage, tolerance=3.5):
@@ -152,30 +167,112 @@ class MapTracker:
                     # sample so optical flow stays responsive on a dense map.
                     keep = np.linspace(0, len(source) - 1, MAX_FLOW_POINTS, dtype=int)
                     source, target = source[keep], target[keep]
-                locks[name] = Lock(name, source, target, markers, kinds, matrix, now)
+                locks[name] = Lock(
+                    name, source, target, markers, kinds, matrix, now,
+                    anchor_frame=image, anchor_terrain=source, anchor_screen=target,
+                )
         return locks
 
-    def move(self, image, now):
-        return self._advance(self.locks, self.previous, image, now)
+    def move(self, image, now, prev_thumb=None, curr_thumb=None):
+        moved = self._advance(
+            self.locks, self.previous, image, now,
+            prev_thumb=prev_thumb, curr_thumb=curr_thumb,
+        )
+        if not moved:
+            return moved
+        # Snap directly back to each region's SIFT-verified keyframe whenever enough
+        # anchor points remain inside the viewport, eliminating multi-frame chain drift.
+        for name, lock in list(moved.items()):
+            refined = self._refine_from_anchor(lock, image, self.previous)
+            if refined is not None:
+                moved[name] = refined
+        return moved
 
     @staticmethod
-    def _advance(locks, previous, image, now):
-        if previous is None or previous.shape != image.shape:
-            return {}
-        tracked = [lock for lock in locks.values()
-                   if now - lock.verified_at <= MAX_TRACK_SECONDS and len(lock.screen)]
-        if not tracked:
-            return {}
-        # Build the two image pyramids once per frame pair, not once per region.
-        before = np.concatenate([lock.screen for lock in tracked]).reshape(-1, 1, 2)
+    def _refine_from_anchor(lock, image, previous):
+        anchor = lock.anchor_frame
+        if (anchor is None or anchor is previous or anchor.shape != image.shape
+                or lock.anchor_terrain is None or lock.anchor_screen is None
+                or len(lock.anchor_terrain) < 14):
+            return None
+        h, w = image.shape
+        pred = cv2.transform(lock.anchor_terrain[None], lock.matrix)[0]
+        vis = (
+            (pred[:, 0] > .05 * w) & (pred[:, 0] < .91 * w)
+            & (pred[:, 1] > .12 * h) & (pred[:, 1] < .94 * h)
+        )
+        if int(vis.sum()) < 14:
+            return None
+        a0 = lock.anchor_screen[vis]
+        p0 = pred[vis]
+        if min(np.ptp(p0, axis=0)) < h * .075:
+            return None
+        a_norm = float(np.linalg.norm(a0 - a0.mean(axis=0)))
+        p_norm = float(np.linalg.norm(p0 - p0.mean(axis=0)))
+        if a_norm < 1e-3:
+            return None
+        s_ratio = p_norm / a_norm
+        if not (0.72 <= s_ratio <= 1.38):
+            return None
+        before = a0.reshape(-1, 1, 2).astype(np.float32)
+        seed = p0.reshape(-1, 1, 2).astype(np.float32)
         after, success, error = cv2.calcOpticalFlowPyrLK(
-            previous, image, before, None, winSize=(25, 25), maxLevel=4,
+            anchor, image, before, seed.copy(),
+            winSize=(25, 25), maxLevel=3, flags=cv2.OPTFLOW_USE_INITIAL_FLOW,
         )
         if after is None:
-            return {}
+            return None
+        after_xy = after.reshape(-1, 2)
+        inv_seed = (a0 + (after_xy - p0) / s_ratio).reshape(-1, 1, 2).astype(np.float32)
         back, returned, _ = cv2.calcOpticalFlowPyrLK(
-            image, previous, after, None, winSize=(25, 25), maxLevel=4,
+            image, anchor, after, inv_seed,
+            winSize=(25, 25), maxLevel=3, flags=cv2.OPTFLOW_USE_INITIAL_FLOW,
         )
+        if back is None:
+            return None
+        good = (success.ravel() & returned.ravel()).astype(bool)
+        good &= np.linalg.norm((back - before).reshape(-1, 2), axis=1) < 1.6
+        good &= error.ravel() < 20
+        good &= (after_xy[:, 0] > .05 * w) & (after_xy[:, 0] < .91 * w)
+        good &= (after_xy[:, 1] > .12 * h) & (after_xy[:, 1] < .94 * h)
+        tolerance = 5.5 if lock.matrix[0, 0] > 2 else 3.5
+        result = fit(lock.anchor_terrain[vis][good], after_xy[good], 12, h * .075, tolerance)
+        if not result:
+            return None
+        matrix, source, target = result
+        return Lock(
+            lock.region, source, target, lock.markers, lock.kinds, matrix, lock.verified_at,
+            anchor_frame=lock.anchor_frame,
+            anchor_terrain=lock.anchor_terrain,
+            anchor_screen=lock.anchor_screen,
+        )
+
+    @staticmethod
+    def _advance_lk(tracked, previous, image, coarse=None):
+        before = np.concatenate([lock.screen for lock in tracked]).reshape(-1, 1, 2).astype(np.float32)
+        if coarse is not None:
+            ds_c, tx_c, ty_c = coarse
+            seed = (before * ds_c + np.float32([tx_c, ty_c])).astype(np.float32)
+            after, success, error = cv2.calcOpticalFlowPyrLK(
+                previous, image, before, seed.copy(),
+                winSize=(25, 25), maxLevel=4, flags=cv2.OPTFLOW_USE_INITIAL_FLOW,
+            )
+            if after is None:
+                return {}
+            inv_seed = ((after - np.float32([tx_c, ty_c])) / ds_c).astype(np.float32)
+            back, returned, _ = cv2.calcOpticalFlowPyrLK(
+                image, previous, after, inv_seed,
+                winSize=(25, 25), maxLevel=4, flags=cv2.OPTFLOW_USE_INITIAL_FLOW,
+            )
+        else:
+            after, success, error = cv2.calcOpticalFlowPyrLK(
+                previous, image, before, None, winSize=(25, 25), maxLevel=4,
+            )
+            if after is None:
+                return {}
+            back, returned, _ = cv2.calcOpticalFlowPyrLK(
+                image, previous, after, None, winSize=(25, 25), maxLevel=4,
+            )
         if back is None:
             return {}
         good = (success.ravel() & returned.ravel()).astype(bool)
@@ -183,8 +280,8 @@ class MapTracker:
         good &= error.ravel() < 20
         h, w = image.shape
         xy = after.reshape(-1, 2)
-        good &= (xy[:, 0] > .05*w) & (xy[:, 0] < .91*w)
-        good &= (xy[:, 1] > .12*h) & (xy[:, 1] < .94*h)
+        good &= (xy[:, 0] > .05 * w) & (xy[:, 0] < .91 * w)
+        good &= (xy[:, 1] > .12 * h) & (xy[:, 1] < .94 * h)
         moved, start = {}, 0
         for lock in tracked:
             end = start + len(lock.screen)
@@ -195,34 +292,66 @@ class MapTracker:
                 matrix, source, target = result
                 moved[lock.region] = Lock(
                     lock.region, source, target, lock.markers, lock.kinds, matrix, lock.verified_at,
+                    anchor_frame=lock.anchor_frame,
+                    anchor_terrain=lock.anchor_terrain,
+                    anchor_screen=lock.anchor_screen,
                 )
             start = end
         return moved
+
+    @staticmethod
+    def _advance(locks, previous, image, now, prev_thumb=None, curr_thumb=None):
+        if previous is None or previous.shape != image.shape:
+            return {}
+        tracked = [lock for lock in locks.values()
+                   if now - lock.verified_at <= MAX_TRACK_SECONDS and len(lock.screen)]
+        if not tracked:
+            return {}
+        # Estimate coarse pan/zoom via 5-patch correlation so PyrLK tracks >250px/frame drags
+        # and bridges async SIFT relocks cleanly during fast movement.
+        p_thumb = prev_thumb if prev_thumb is not None else _map_thumb(previous)
+        c_thumb = curr_thumb if curr_thumb is not None else _map_thumb(image)
+        coarse = None
+        if float(cv2.absdiff(p_thumb, c_thumb).mean()) >= 0.05:
+            est = _estimate_motion(p_thumb, c_thumb, _map_roi(image.shape))
+            if est is not None:
+                ds_c, tx_c, ty_c, _n_in = est
+                if abs(ds_c - 1.0) >= 0.004 or max(abs(tx_c), abs(ty_c)) >= 4.0:
+                    coarse = (ds_c, tx_c, ty_c)
+        if coarse is not None:
+            moved = MapTracker._advance_lk(tracked, previous, image, coarse=coarse)
+            if len(moved) < len(tracked):
+                missed = [lock for lock in tracked if lock.region not in moved]
+                moved.update(MapTracker._advance_lk(missed, previous, image, coarse=None))
+            return moved
+        return MapTracker._advance_lk(tracked, previous, image, coarse=None)
 
     def update(self, image):
         now = time.monotonic()
         if self.previous is not None and image.shape != self.previous.shape:
             self.reset()
-        h, w = image.shape
-        thumb = cv2.resize(
-            image[int(h * .14):int(h * .91), int(w * .05):int(w * .94)],
-            (192, 160),
-            interpolation=cv2.INTER_AREA,
-        )
-        stability = unchanged_fraction(self.prev_thumb, thumb) if self.prev_thumb is not None else 0.0
+        thumb = _map_thumb(image)
+        prev_thumb = self.prev_thumb
+        stability = unchanged_fraction(prev_thumb, thumb) if prev_thumb is not None else 0.0
+        mean_diff = float(cv2.absdiff(prev_thumb, thumb).mean()) if prev_thumb is not None else 255.0
         self.prev_thumb = thumb
 
         # On a stationary locked World Map, skip optical flow and SIFT relocks completely.
-        is_stationary = self.previous is not None and stability >= 0.96
+        is_stationary = self.previous is not None and stability >= 0.96 and mean_diff < _STATIC_MEAN_DIFF
         if is_stationary and self.locks:
             self.static = True
             moved = {
-                name: Lock(lock.region, lock.terrain, lock.screen, lock.markers, lock.kinds, lock.matrix, now)
+                name: Lock(
+                    lock.region, lock.terrain, lock.screen, lock.markers, lock.kinds, lock.matrix, now,
+                    anchor_frame=lock.anchor_frame,
+                    anchor_terrain=lock.anchor_terrain,
+                    anchor_screen=lock.anchor_screen,
+                )
                 for name, lock in self.locks.items()
             }
         else:
             self.static = False
-            moved = self.move(image, now)
+            moved = self.move(image, now, prev_thumb=prev_thumb, curr_thumb=thumb)
 
         if self.pending is not None and self.pending.done():
             generation, captured_at, relock_frame, locks, *extra = self.pending.result()
@@ -230,10 +359,26 @@ class MapTracker:
             self.pending = None
             if generation == self.generation:
                 if locks and now - captured_at <= MAX_RELOCK_FRAME_AGE:
+                    # Attach the SIFT capture frame as the keyframe anchor for zero-drift tracking.
+                    anchored = {
+                        name: (
+                            lock if lock.anchor_frame is not None else Lock(
+                                lock.region, lock.terrain, lock.screen, lock.markers, lock.kinds,
+                                lock.matrix, lock.verified_at,
+                                anchor_frame=relock_frame,
+                                anchor_terrain=lock.terrain,
+                                anchor_screen=lock.screen,
+                            )
+                        )
+                        for name, lock in locks.items()
+                    }
                     # The asynchronous search describes a past capture. Only use it
                     # after matching that capture to the current frame; a bad bridge
                     # must never replace the latest incremental track.
-                    moved.update(self._advance(locks, relock_frame, image, now))
+                    moved.update(self._advance(
+                        anchored, relock_frame, image, now,
+                        prev_thumb=job_thumb, curr_thumb=thumb,
+                    ))
                     self.last_failed_thumb = None
                     self.fail_backoff = UNLOCKED_SEARCH_SECONDS
                 elif not locks and not moved:

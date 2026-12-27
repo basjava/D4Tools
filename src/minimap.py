@@ -11,16 +11,20 @@ ATLAS_SCALE = .42
 # Coarse cold search first; local refine restores the denser width ladder.
 SEARCH_WIDTHS = (24, 29, 35, 41, 47, 57, 70, 85, 104, 127)
 SEARCH_MARGIN = 21
+SEARCH_MARGIN_MOVING = 26
 TERRAIN_INSET = .035
 MIN_NEEDLE_WIDTH = 22
 ZOOM_REFINE_RATIO = .07
 ZOOM_REFINE_MIN_STEP = 2
 LOCKED_REFINE_RADIUS = 1
-FULL_REFINE_SECONDS = .45
+FAST_LOCK_SCORE = .52
+FAST_LOCK_MARGIN = .065
+FULL_REFINE_SECONDS = 1.20
 RETRY_INITIAL_SECONDS = 1.6
 RETRY_MAX_SECONDS = 12.0
-STATIC_LOCKED_DIFF = 3.5
+STATIC_LOCKED_DIFF = .75
 STATIC_FAILED_DIFF = 5.0
+MAX_PRED_STEP = 18.0
 
 
 def _patch_fingerprint(patch):
@@ -75,22 +79,28 @@ class MinimapTracker:
         self.pending = None
         self.generation = 0
         self.match = None
+        self.moving = False
         self.retry_at = 0.0
         self.retry_delay = RETRY_INITIAL_SECONDS
         self.last_full_refine = float("-inf")
         self._last_match_fp = None
         self._last_failed_fp = None
+        self._vel = (0.0, 0.0)
+        self._last_locate_at = float("-inf")
 
     def close(self):
         self.executor.shutdown(wait=False, cancel_futures=True)
 
     def reset(self):
         self.match = None
+        self.moving = False
         self.retry_at = 0.0
         self.retry_delay = RETRY_INITIAL_SECONDS
         self.last_full_refine = float("-inf")
         self._last_match_fp = None
         self._last_failed_fp = None
+        self._vel = (0.0, 0.0)
+        self._last_locate_at = float("-inf")
         self.generation += 1
         if self.pending and self.pending.cancel():
             self.pending = None
@@ -100,15 +110,18 @@ class MinimapTracker:
         smaller = cv2.resize(patch, (width, height), interpolation=cv2.INTER_AREA)
         return filtered(smaller.astype(np.float32), width)
 
-    def compare(self, region, needle, previous=None, target_atlas=None):
+    def compare(self, region, needle, previous=None, target_atlas=None, center=None, margin=SEARCH_MARGIN):
         height, width = needle.shape
-        if previous:
-            # Use a small neighborhood for frame-to-frame tracking.
+        if previous is not None or center is not None:
+            # Use a small velocity-predicted neighborhood for frame-to-frame tracking.
             image = self.maps[region][0]
-            u, v = round(previous.x), round(previous.y)
-            x = max(0, u - SEARCH_MARGIN)
-            y = max(0, v - SEARCH_MARGIN)
-            crop = image[y:v + height + SEARCH_MARGIN, x:u + width + SEARCH_MARGIN]
+            ih, iw = image.shape
+            cx, cy = center if center is not None else (previous.x, previous.y)
+            u = max(0, min(iw - width, round(cx)))
+            v = max(0, min(ih - height, round(cy)))
+            x = max(0, u - margin)
+            y = max(0, v - margin)
+            crop = image[y:min(ih, v + height + margin), x:min(iw, u + width + margin)]
             target = filtered(crop.astype(np.float32), width)
         else:
             x = y = 0
@@ -129,14 +142,17 @@ class MinimapTracker:
             region, x + p, y + q, width, second
         )
 
-    def refine(self, patch, previous, full=True):
+    def refine(self, patch, previous, full=True, center=None, margin=SEARCH_MARGIN, step_ratio=ZOOM_REFINE_RATIO):
         if full:
-            step = max(ZOOM_REFINE_MIN_STEP, math.ceil(previous.width * ZOOM_REFINE_RATIO))
+            step = max(ZOOM_REFINE_MIN_STEP, math.ceil(previous.width * step_ratio))
         else:
             step = LOCKED_REFINE_RADIUS
         results = []
         for width in range(max(MIN_NEEDLE_WIDTH, previous.width - step), previous.width + step + 1):
-            matches = self.compare(previous.region, self.needle(patch, width), previous)
+            matches = self.compare(
+                previous.region, self.needle(patch, width), previous,
+                center=center, margin=margin,
+            )
             results.extend(matches)
         return self.choose(results, .39, .045)
 
@@ -193,23 +209,71 @@ class MinimapTracker:
                     self.retry_delay = min(RETRY_MAX_SECONDS, self.retry_delay * 2.0)
         if previous:
             # Skip redundant per-frame blur + matchTemplate when the minimap is stationary.
-            if (self.match is not None and self._last_match_fp is not None
-                    and _patch_diff(fp, self._last_match_fp) < STATIC_LOCKED_DIFF):
+            diff = (
+                _patch_diff(fp, self._last_match_fp)
+                if self.match is not None and self._last_match_fp is not None
+                else 255.0
+            )
+            if self.match is not None and diff < STATIC_LOCKED_DIFF:
+                self.moving = False
+                self._vel = (0.0, 0.0)
+                self._last_locate_at = now
                 return self.match
+            dt = now - self._last_locate_at
+            if self.match is not None and 0.0 < dt < 0.25:
+                vx, vy = self._vel
+                px = max(-MAX_PRED_STEP, min(MAX_PRED_STEP, vx))
+                py = max(-MAX_PRED_STEP, min(MAX_PRED_STEP, vy))
+                pred_center = (previous.x + px, previous.y + py)
+                margin = SEARCH_MARGIN_MOVING if math.hypot(px, py) >= 1.5 else SEARCH_MARGIN
+            else:
+                pred_center = (previous.x, previous.y)
+                margin = SEARCH_MARGIN
             full = now - self.last_full_refine >= FULL_REFINE_SECONDS
-            self.match = self.refine(patch, previous, full=full)
-            if self.match is None and not full:
-                self.match = self.refine(patch, previous, full=True)
-                full = True
+            matched = None
+            if not full:
+                # Fast 1-width direct atlas lock (~0.4ms, 0 drift); fall back on zoom changes.
+                fast_matches = self.compare(
+                    previous.region, self.needle(patch, previous.width), previous,
+                    center=pred_center, margin=margin,
+                )
+                matched = self.choose(fast_matches, FAST_LOCK_SCORE, FAST_LOCK_MARGIN)
+            if matched is None:
+                matched = self.refine(patch, previous, full=full, center=pred_center, margin=margin)
+                if not full and (
+                    matched is None
+                    or (matched.score < .50 and abs(matched.width - previous.width) >= LOCKED_REFINE_RADIUS)
+                ):
+                    wider = self.refine(
+                        patch, previous, full=True, center=pred_center,
+                        margin=SEARCH_MARGIN_MOVING, step_ratio=.16,
+                    )
+                    if wider is not None:
+                        matched = wider
+                    full = True
+            self.match = matched
             if self.match is not None:
+                dx = self.match.x - previous.x
+                dy = self.match.y - previous.y
+                dist = math.hypot(dx, dy)
+                self.moving = dist > 0.15 or diff >= STATIC_LOCKED_DIFF
+                if dist > 0.15 and 0.0 < dt < 0.25:
+                    self._vel = (0.55 * dx + 0.45 * self._vel[0], 0.55 * dy + 0.45 * self._vel[1])
+                else:
+                    self._vel = (0.0, 0.0)
+                self._last_locate_at = now
                 self._last_match_fp = fp
                 self.retry_delay = RETRY_INITIAL_SECONDS
                 if full:
                     self.last_full_refine = now
             else:
+                self.moving = False
+                self._vel = (0.0, 0.0)
                 self._last_match_fp = None
         else:
             self.match = None
+            self.moving = False
+            self._vel = (0.0, 0.0)
         if self.match is None and self.pending is None and patch.std() > 8:
             # Reset backoff immediately if the minimap changed drastically (e.g. teleported out of dungeon).
             if self._last_failed_fp is not None and _patch_diff(fp, self._last_failed_fp) > 28.0:
