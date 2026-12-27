@@ -56,6 +56,47 @@ _EQUIP_BAG_KWS = (
     "消耗品", "consumable",
     "地城钥匙", "地城鑰匙", "钥匙", "鑰匙", "dungeonkey",
 )
+_MERCENARY_HDR_KWS = (
+    "雇佣兵", "僱傭兵", "佣兵", "傭兵",
+    "mercenaries", "mercenary",
+)
+_MERCENARY_SKILL_TAB_KWS = (
+    "技能", "skills", "skill",
+)
+_MERCENARY_RAPPORT_KWS = (
+    "默契度", "默契", "rapport",
+)
+_REINFORCEMENT_KWS = (
+    "援兵", "援军", "援軍", "後援", "后援",
+    "reinforcement", "reinforcements",
+    "选择一项技能", "選擇一項技能", "选择时机", "選擇時機", "selectopportunity", "selectaskill",
+)
+_MERCENARY_NAME_KWS = (
+    "拉赫尔", "拉海尔", "raheir",
+    "瓦尔亚纳", "瓦里安娜", "瓦爾亞納", "varyana",
+    "奥德金", "奥尔德金", "奧德金", "aldkin",
+    "苏波", "蘇波", "subo",
+)
+_ACTIVITIES_HDR_KWS = (
+    "活动", "活動", "activities", "activity",
+)
+_WARPLAN_HDR_KWS = (
+    "战争计划", "戰爭計畫", "战争规划",
+    "warplans", "warplan",
+    "战争计划战术", "戰爭計畫戰術", "warplantactics",
+    "泰瑞尔的恩惠", "泰瑞爾的恩惠", "tyraelsboons",
+)
+_WARPLAN_TREE_KWS = (
+    "战争计划战术", "戰爭計畫戰術", "warplantactics",
+    "秘语之树", "秘語之樹", "treeofwhispers",
+    "梦魇地下城", "夢魘地下城", "nightmaredungeons",
+    "地狱狂潮", "地獄狂潮", "helltide",
+    "幽暗之城", "theundercity", "undercity",
+    "巢穴首领", "巢穴首領", "lairbosses",
+    "炼狱魔潮", "煉獄魔潮", "infernalhordes",
+    "魔渊", "魔淵", "thepit",
+    "泰瑞尔的恩惠", "泰瑞爾的恩惠", "tyraelsboons",
+)
 
 _PAGE_WATCH_ROIS = {
     "full_skill": ("fs_top", "fs_left", "fs_bot"),
@@ -65,6 +106,13 @@ _PAGE_WATCH_ROIS = {
     "sidebar_equip": ("sb_hdr", "sb_bag"),
     "sidebar_talisman": ("sb_hdr", "sb_bag"),
     "sidebar_other": ("sb_hdr", "sb_bag", "sb_bot"),
+    "sidebar_mercenary_overview": ("sb_hdr", "sb_sub"),
+    "sidebar_mercenary_skills": ("sb_hdr", "sb_sub"),
+    "sidebar_mercenary_reinforcement": ("sb_hdr", "sb_sub"),
+    "sidebar_warplan": ("sb_hdr", "sb_sub"),
+    "mercenary_skills": ("fs_top", "fs_title"),
+    "mercenary_reinforcement": ("fs_top", "fs_title"),
+    "warplan": ("fs_top", "fs_title", "fs_left"),
 }
 
 _STRIP_RE = re.compile(r"[\s·•:：,，.。/\\|_\-\[\](){}<>《》「」【】'\"`~!?！？@]+")
@@ -92,9 +140,11 @@ def classify_ocr_texts(raw_texts):
     - ``None`` (undecided; defer to fast color/geometry detectors)
     """
     fs_top = normalize_ocr_text(raw_texts.get("fs_top", ""))
+    fs_title = normalize_ocr_text(raw_texts.get("fs_title", ""))
     fs_left = normalize_ocr_text(raw_texts.get("fs_left", ""))
     fs_bot = normalize_ocr_text(raw_texts.get("fs_bot", ""))
     sb_hdr = normalize_ocr_text(raw_texts.get("sb_hdr", ""))
+    sb_sub = normalize_ocr_text(raw_texts.get("sb_sub", ""))
     sb_bag = normalize_ocr_text(raw_texts.get("sb_bag", ""))
     sb_bot = normalize_ocr_text(raw_texts.get("sb_bot", ""))
 
@@ -113,6 +163,34 @@ def classify_ocr_texts(raw_texts):
         return "sidebar_skill"
     if sb_has_para_btn and (sb_abilities or not (_has_any(sb_bag, _EQUIP_BAG_KWS) or _has_any(sb_bag, _TALISMAN_BAG_KWS))):
         return "sidebar_paragon"
+
+    # Right-sidebar War Plans ("活动" / Activities Shift+A) and Mercenaries ("雇佣兵" Shift+M).
+    sb_hdr_sub = sb_hdr + sb_sub
+    if not sb_abilities and not sb_has_skill_btn and not sb_has_para_btn:
+        if (
+            (_has_any(sb_hdr, _ACTIVITIES_HDR_KWS) and (_has_any(sb_sub, _WARPLAN_TREE_KWS) or _has_any(sb_sub, _TAB_ABILITY_KWS)))
+            or _has_any(sb_hdr_sub, _WARPLAN_HDR_KWS)
+        ):
+            return "sidebar_warplan"
+        if _has_any(sb_hdr, _MERCENARY_HDR_KWS) or (
+            _has_any(sb_hdr, _MERCENARY_NAME_KWS) and _has_any(sb_sub, _MERCENARY_RAPPORT_KWS)
+        ):
+            if _has_any(sb_sub + sb_bag, _REINFORCEMENT_KWS):
+                return "sidebar_mercenary_reinforcement"
+            if _has_any(sb_sub, _MERCENARY_SKILL_TAB_KWS) or _has_any(sb_sub, _MERCENARY_RAPPORT_KWS):
+                return "sidebar_mercenary_skills"
+            return "sidebar_mercenary_overview"
+
+    # Fullscreen fallback for Mercenaries & War Plans panels.
+    hdr_all = fs_top + fs_title + fs_left
+    if _has_any(hdr_all, _WARPLAN_HDR_KWS):
+        return "warplan"
+    if _has_any(hdr_all, _MERCENARY_HDR_KWS) or (
+        _has_any(hdr_all, _REINFORCEMENT_KWS) and _has_any(hdr_all, _MERCENARY_NAME_KWS)
+    ):
+        if _has_any(hdr_all + fs_bot, _REINFORCEMENT_KWS):
+            return "mercenary_reinforcement"
+        return "mercenary_skills"
 
     # Bag titles sit on the left of the 3x11 bag header ("装备" / "护身符").
     # Restrict length so hovered item tooltip paragraphs never trigger bag classification.
@@ -139,10 +217,13 @@ def roi_rects(width, height):
     return {
         "fs_top": clamp(ability_x(width, height, .42, False), height * .005,
                         ability_x(width, height, .58, False), height * .075),
+        "fs_title": clamp(ability_x(width, height, .20, False), height * .010,
+                          ability_x(width, height, .80, False), height * .115),
         "fs_left": clamp(0, height * .060, height * .35, height * .220),
         "fs_bot": clamp(ability_x(width, height, .38, False), height * .890,
                         ability_x(width, height, .62, False), height * .995),
         "sb_hdr": clamp(width - height * .64, 0, width, height * .140),
+        "sb_sub": clamp(width - height * .60, height * .115, width - height * .04, height * .240),
         "sb_bag": clamp(width - height * .63, height * .600, width - height * .32, height * .670),
         "sb_bot": clamp(width - height * .54, height * .930, width - height * .10, height * .998),
     }
@@ -197,9 +278,11 @@ def prep_ocr_crop(bgr_or_bgra, min_height=64):
 
 _ROI_MIN_H = {
     "fs_top": 64,
+    "fs_title": 72,
     "fs_left": 96,
     "fs_bot": 80,
     "sb_hdr": 96,
+    "sb_sub": 80,
     "sb_bag": 64,
     "sb_bot": 64,
 }
@@ -443,9 +526,14 @@ class PageOcrTracker:
     def has_lock(self):
         return self._page is not None or self._pending is not None
 
+    @property
+    def last_texts(self):
+        return dict(self._texts)
+
     def reset(self):
         self._generation = object()
         self._page = None
+        self._texts = {}
         self._page_fps = None
         self._neg_fps = None
         self._neg_keys = ()
@@ -475,18 +563,18 @@ class PageOcrTracker:
     def _run_job(self, fs_crops, sb_crops):
         engine = self._ensure_engine()
         if engine is None or not engine.available:
-            return False, None
+            return False, None, {}
         texts = {}
         if fs_crops:
             for name, crop in fs_crops.items():
                 texts[name] = engine.recognize_bgra(prep_ocr_crop(crop, _ROI_MIN_H[name]))
             page = classify_ocr_texts(texts)
-            if page in ("full_skill", "full_paragon"):
-                return True, page
+            if page in ("full_skill", "full_paragon", "mercenary_skills", "mercenary_reinforcement", "warplan"):
+                return True, page, texts
         if sb_crops:
             for name, crop in sb_crops.items():
                 texts[name] = engine.recognize_bgra(prep_ocr_crop(crop, _ROI_MIN_H[name]))
-        return True, classify_ocr_texts(texts)
+        return True, classify_ocr_texts(texts), texts
 
     def _extract_state(self, frame):
         h, w = frame.shape[:2]
@@ -508,9 +596,9 @@ class PageOcrTracker:
         sb_dark = _is_dark_chrome(patches["sb_hdr"]) or _is_dark_chrome(patches["sb_bag"])
         if not fs_dark and not sb_dark:
             return None
-        fs_crops = {k: patches[k].copy() for k in ("fs_top", "fs_left", "fs_bot")} if fs_dark else {}
-        sb_crops = {k: patches[k].copy() for k in ("sb_hdr", "sb_bag", "sb_bot")} if sb_dark else {}
-        ok, page = self._executor.submit(self._run_job, fs_crops, sb_crops).result(timeout=2.0)
+        fs_crops = {k: patches[k].copy() for k in ("fs_top", "fs_title", "fs_left", "fs_bot")} if fs_dark else {}
+        sb_crops = {k: patches[k].copy() for k in ("sb_hdr", "sb_sub", "sb_bag", "sb_bot")} if sb_dark else {}
+        ok, page, _texts = self._executor.submit(self._run_job, fs_crops, sb_crops).result(timeout=2.0)
         return page if ok else None
 
     def update(self, frame, now, allow_fullscreen=True):
@@ -525,12 +613,13 @@ class PageOcrTracker:
             future, generation, job_fps, job_keys = self._pending
             self._pending = None
             try:
-                ok, page = future.result()
+                ok, page, texts = future.result()
             except Exception:
-                ok, page = True, None
+                ok, page, texts = True, None, {}
             if not ok:
                 self._disabled = True
                 self._page = None
+                self._texts = {}
                 self._page_fps = None
                 self._neg_fps = None
                 self._neg_keys = ()
@@ -541,14 +630,17 @@ class PageOcrTracker:
                     still_matches = all(_fp_diff(job_fps.get(k), fps.get(k)) <= _FP_KEEP_MEAN for k in watch)
                     if still_matches:
                         self._page = page
+                        self._texts = texts
                         self._page_fps = job_fps
                         self._neg_fps = None
                         self._neg_keys = ()
                     else:
                         self._page = None
+                        self._texts = {}
                         self._page_fps = None
                 else:
                     self._page = None
+                    self._texts = {}
                     self._page_fps = None
                     self._neg_fps = job_fps
                     self._neg_keys = job_keys
@@ -559,6 +651,7 @@ class PageOcrTracker:
         if not fs_dark and not sb_dark:
             # Bright gameplay / world map: clear any stale page lock and do zero OCR work.
             self._page = None
+            self._texts = {}
             self._page_fps = None
             self._neg_fps = None
             self._neg_keys = ()
@@ -567,8 +660,9 @@ class PageOcrTracker:
 
         # Verify whether our existing page lock's anchor chrome is still intact.
         if self._page is not None and self._page_fps is not None:
-            if not allow_fullscreen and self._page in ("full_skill", "full_paragon"):
+            if not allow_fullscreen and self._page in ("full_skill", "full_paragon", "mercenary_skills", "mercenary_reinforcement", "warplan"):
                 self._page = None
+                self._texts = {}
                 self._page_fps = None
             else:
                 watch = _PAGE_WATCH_ROIS.get(self._page, tuple(fps))
@@ -577,6 +671,7 @@ class PageOcrTracker:
                     return self._page
                 # Relevant UI chrome changed (panel closed or tab switched): drop stale lock immediately.
                 self._page = None
+                self._texts = {}
                 self._page_fps = None
 
         # Only require static chrome on non-scrolling anchor strips (sb_bag overlaps the
@@ -588,10 +683,10 @@ class PageOcrTracker:
             candidate_keys.extend(("fs_top", "fs_left", "fs_bot"))
         if sb_dark:
             if _is_dark_chrome(patches["sb_hdr"]):
-                stable_keys.extend(("sb_hdr", "sb_bot"))
+                stable_keys.extend(("sb_hdr", "sb_sub", "sb_bot"))
             else:
                 stable_keys.append("sb_bag")
-            candidate_keys.extend(("sb_hdr", "sb_bag", "sb_bot"))
+            candidate_keys.extend(("sb_hdr", "sb_sub", "sb_bag", "sb_bot"))
 
         prev_fps = self._last_fps
         self._last_fps = fps
@@ -603,8 +698,8 @@ class PageOcrTracker:
                 and all(_fp_diff(self._neg_fps.get(k), fps.get(k)) <= _FP_KEEP_MEAN for k in self._neg_keys)
             )
             if stable and not already_checked:
-                fs_crops = {k: patches[k].copy() for k in ("fs_top", "fs_left", "fs_bot")} if fs_dark else {}
-                sb_crops = {k: patches[k].copy() for k in ("sb_hdr", "sb_bag", "sb_bot")} if sb_dark else {}
+                fs_crops = {k: patches[k].copy() for k in ("fs_top", "fs_title", "fs_left", "fs_bot")} if fs_dark else {}
+                sb_crops = {k: patches[k].copy() for k in ("sb_hdr", "sb_sub", "sb_bag", "sb_bot")} if sb_dark else {}
                 future = self._executor.submit(self._run_job, fs_crops, sb_crops)
                 self._pending = (future, self._generation, fps, tuple(stable_keys))
                 self._next_submit = now + _OCR_COOLDOWN_SECONDS

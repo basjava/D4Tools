@@ -25,6 +25,7 @@ from builds import (
     gear_targets,
     steps,
 )
+from mercenary_warplan_data import format_mercenary_lines, format_warplan_lines
 from res_scale import ui_dpi_scale
 
 SLOT_LABELS = {
@@ -335,6 +336,18 @@ def build_overview_segments(profile, items, *, english, skill_data, paragon_data
                     f"{idx}. {humanize_build_label(name)} · "
                     + (f"Rotate {rot}x" if english else f"旋转{rot}次")
                 )
+
+    merc_lines = format_mercenary_lines(profile.get("mercenary"), english=english)
+    if merc_lines:
+        section(tr("雇佣兵", "Mercenary"))
+        for line in merc_lines:
+            item(line)
+
+    wp_lines = format_warplan_lines(profile.get("war_plans"), english=english)
+    if wp_lines:
+        section(tr("战争计划", "War Plans"))
+        for line in wp_lines:
+            item(line)
 
     section(tr("关注的威能与暗金", "Tracked aspects & uniques"))
     gear_rows = list(gear_targets(profile, items))
@@ -741,14 +754,20 @@ def create_build_panel(root, language, select_highlight, history_path,
             pass
 
     label(ttk.Checkbutton(options, variable=pinned, command=sync_topmost),
-          "置顶", "Keep on top").pack(anchor="w")
+          "置顶", "Keep on top").grid(row=0, column=0, columnspan=2, sticky="w")
     frame.sync_topmost = sync_topmost
     highlight = tk.BooleanVar(value=True)
     label(ttk.Checkbutton(options, variable=highlight, command=lambda: render()),
-          "高亮技能", "Highlight skills").pack(anchor="w", pady=(4, 0))
+          "高亮技能", "Highlight skills").grid(row=1, column=0, sticky="w", pady=(4, 0), padx=(0, 6))
     highlight_paragon = tk.BooleanVar(value=True)
     label(ttk.Checkbutton(options, variable=highlight_paragon, command=lambda: render()),
-          "高亮巅峰盘", "Highlight Paragon").pack(anchor="w", pady=(4, 0))
+          "高亮巅峰盘", "Highlight Paragon").grid(row=1, column=1, sticky="w", pady=(4, 0))
+    highlight_mercenary = tk.BooleanVar(value=True)
+    label(ttk.Checkbutton(options, variable=highlight_mercenary, command=lambda: render()),
+          "高亮雇佣兵", "Highlight Mercenary").grid(row=2, column=0, sticky="w", pady=(4, 0), padx=(0, 6))
+    highlight_warplan = tk.BooleanVar(value=True)
+    label(ttk.Checkbutton(options, variable=highlight_warplan, command=lambda: render()),
+          "高亮战争计划", "Highlight War Plans").grid(row=2, column=1, sticky="w", pady=(4, 0))
     choices = []
     for row, (zh, en) in enumerate((("构筑变体", "Variant"), ("技能树阶段", "Skill tree step"),
                                     ("巅峰盘阶段", "Paragon step")), 2):
@@ -974,6 +993,7 @@ def create_build_panel(root, language, select_highlight, history_path,
         row_meta.clear()
 
         if variant.current() < 0:
+            select_highlight(None)
             if on_build_aspects is not None:
                 on_build_aspects(None)
             refresh_gear_controls()
@@ -995,7 +1015,13 @@ def create_build_panel(root, language, select_highlight, history_path,
         if highlight_paragon.get() and isinstance(board_data, list):
             boards = [b["screenBoard"] for b in board_data if isinstance(b, dict) and "screenBoard" in b]
             board_plan = format_paragon_plan(board_data, english=english)
-        select_highlight((nodes, skill_targets, boards, board_plan) if skill_targets or boards or board_plan else None)
+        mercenary_target = profile.get("mercenary") if highlight_mercenary.get() else None
+        warplan_targets = tuple(profile.get("war_plans") or ()) if highlight_warplan.get() else ()
+        has_any_highlight = bool(skill_targets or boards or board_plan or mercenary_target or warplan_targets)
+        select_highlight(
+            (nodes, skill_targets, boards, board_plan, mercenary_target, warplan_targets)
+            if has_any_highlight else None
+        )
 
         entries, duplicates = gear_audit(profile, items)
         keys, nids, names = build_aspect_targets(profile, items)
