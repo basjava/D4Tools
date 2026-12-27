@@ -114,6 +114,105 @@ class OverlayPerfTests(unittest.TestCase):
         self.assertIsNotNone(match)
         self.assertAlmostEqual(match[1], scale, places=2)
 
+    def test_skill_register_matches_sparse_lower_tree_and_rejects_noise(self):
+        # Necromancer-like layout with dense top clusters and only 4 Ultimate anchors at the bottom.
+        scale = 0.387
+        tx, ty = 640.0, -350.0
+        top_anchors = [
+            (f"top{i}", float(-300 + (i % 4) * 180), float(-1600 + (i // 4) * 220), True)
+            for i in range(16)
+        ]
+        bottom_anchors = [
+            ("u1", -247.5, 1450.2, True),
+            ("u2", 223.7, 1450.7, True),
+            ("u3", -204.4, 1643.9, True),
+            ("u4", 180.6, 1644.0, True),
+        ]
+        # Companion passive/upgrade nodes around the bottom Ultimate skills.
+        bottom_passives = [
+            (f"p{i}_{k}", ax + dx, ay + dy, False)
+            for i, (_nid, ax, ay, _a) in enumerate(bottom_anchors)
+            for k, (dx, dy) in enumerate(((-90, -55), (90, -55), (0, 95)))
+        ]
+        nodes = top_anchors + bottom_anchors + bottom_passives
+
+        frame = np.full((720, 1280), 22, dtype=np.uint8)
+        half = round(scale * 34)
+        for _nid, nx, ny, anc in bottom_anchors + bottom_passives:
+            px, py = round(nx * scale + tx), round(ny * scale + ty)
+            if anc:
+                cv2.rectangle(frame, (px - half, py - half), (px + half, py + half), 190, 2)
+                cv2.rectangle(frame, (px - half + 3, py - half + 3), (px + half - 3, py + half - 3), 85, -1)
+            else:
+                cv2.circle(frame, (px, py), max(4, round(scale * 16)), 155, 2)
+
+        match = skill_highlight.register(frame, nodes, previous=None, sidebar=False)
+        self.assertIsNotNone(match)
+        self.assertGreaterEqual(match[0][0], 4)
+        self.assertAlmostEqual(match[1], scale, delta=0.015)
+        self.assertLess(float(np.linalg.norm(match[2] - np.array([tx, ty]))), 3.0)
+
+        rng = np.random.default_rng(123)
+        noise = rng.integers(0, 255, (720, 1280), dtype=np.uint8)
+        self.assertIsNone(skill_highlight.register(noise, nodes, previous=None, sidebar=False))
+
+    def test_skill_tracking_continuous_scroll_from_top_to_bottom(self):
+        scale = 0.387
+        tx0, ty0 = 640.0, 950.0
+        nodes = [
+            ("b1", -108.0, -1670.0, True), ("b2", 84.0, -1670.0, True),
+            ("b3", -183.0, -1478.0, True), ("b4", 159.0, -1478.0, True),
+            ("c1", -483.0, -1158.0, True), ("c2", -76.0, -1051.0, True),
+            ("c3", -503.0, -943.0, True), ("c4", -76.0, -901.0, True),
+            ("m1", 351.0, -687.0, True), ("m2", 500.0, -431.0, True),
+            ("m3", 351.0, -174.0, True), ("m4", -354.0, -153.0, True),
+            ("k1", -353.0, 318.0, True), ("k2", -204.0, 702.0, True), ("k3", 180.0, 703.0, True),
+            ("u1", -247.5, 1450.2, True), ("u2", 223.7, 1450.7, True),
+            ("u3", -204.4, 1643.9, True), ("u4", 180.6, 1644.0, True),
+        ]
+        # Add companion passive nodes so background gradient checks pass everywhere.
+        passives = [
+            (f"p_{nid}_{k}", nx + dx, ny + dy, False)
+            for nid, nx, ny, _ in nodes
+            for k, (dx, dy) in enumerate(((-80, -45), (80, 45)))
+        ]
+        all_nodes = nodes + passives
+
+        canvas = np.full((2200, 1280), 24, dtype=np.uint8)
+        half = round(scale * 34)
+        for _nid, nx, ny, anc in all_nodes:
+            px, py = round(nx * scale + tx0), round(ny * scale + ty0)
+            if anc:
+                cv2.rectangle(canvas, (px - half, py - half), (px + half, py + half), 190, 2)
+                cv2.rectangle(canvas, (px - half + 3, py - half + 3), (px + half - 3, py + half - 3), 85, -1)
+            else:
+                cv2.circle(canvas, (px, py), max(4, round(scale * 16)), 155, 2)
+
+        st = skill_highlight.SkillTracking()
+        try:
+            now = 1.0
+            st.update(canvas[0:720], all_nodes, False, now)
+            if st.pending:
+                st.pending[0].result(timeout=2)
+            first = st.update(canvas[0:720], all_nodes, False, now + 0.03)
+            self.assertIsNotNone(first)
+            for sy in range(40, 1320, 40):
+                now += 0.025
+                tracked = st.update(canvas[sy:sy + 720], all_nodes, False, now)
+                self.assertIsNotNone(tracked, f"Lost skill highlight at scroll={sy}")
+            # Pause at bottom: drain any in-flight scroll job, then snap on the bottom view.
+            if st.pending:
+                st.pending[0].result(timeout=2)
+            now += 0.30
+            st.update(canvas[1300:2020], all_nodes, False, now)
+            if st.pending:
+                st.pending[0].result(timeout=2)
+            snapped = st.update(canvas[1300:2020], all_nodes, False, now + 0.03)
+            self.assertIsNotNone(snapped)
+            self.assertLess(float(np.linalg.norm(snapped[2] - np.array([tx0, ty0 - 1300]))), 4.0)
+        finally:
+            st.close()
+
     def test_minimap_search_widths_are_coarse(self):
         self.assertLessEqual(len(minimap.SEARCH_WIDTHS), 12)
         self.assertIn(41, minimap.SEARCH_WIDTHS)
