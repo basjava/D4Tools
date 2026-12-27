@@ -52,8 +52,13 @@ from world_data import REGION_SCALE
 from world_legend import WORLD_MAP_HEADER_BOTTOM, world_legend_layout_for
 
 VERSION = "0.7.14"
-FRAME_INTERVAL = 1 / 60
-HELPERS_INTERVAL = 1 / 45
+ACTIVE_INTERVAL = 1 / 45
+GAMEPLAY_INTERVAL = 1 / 15
+STATIC_INTERVAL = 1 / 15
+SIDEBAR_INTERVAL = 1 / 15
+IDLE_WAIT_SECONDS = 0.30
+POLL_ACTIVE_MS = 16
+POLL_IDLE_MS = 200
 OPENCV_THREAD_LIMIT = 2
 NORMAL_PRIORITY_CLASS = 0x00000020
 BELOW_NORMAL_PRIORITY_CLASS = 0x00004000
@@ -319,26 +324,26 @@ def work(
             ):
                 publish(None, None, [], "worms_disabled", count)
                 enter_idle()
-                stopping.wait(.15)
+                stopping.wait(IDLE_WAIT_SECONDS)
                 continue
             if not diagnose and overlay_visible is not None and not overlay_visible.is_set():
                 publish(window, None, [], "waiting", count)
                 enter_idle()
-                stopping.wait(.15)
+                stopping.wait(IDLE_WAIT_SECONDS)
                 continue
             if not bounds:
                 publish(None, None, [], "waiting", count)
                 enter_idle()
-                stopping.wait(.15)
+                stopping.wait(IDLE_WAIT_SECONDS)
                 continue
             was_idle = False
             left, top, width, height = bounds
-            pixels = capture.grab(left, top, width, height)
+            pixels = capture.grab(left, top, width, height, hwnd=window)
             if sample:
                 sample_diagnostics(diagnostic_state, pixels, capture.last_error)
             if pixels is None:
                 publish(window, None, [], "waiting", count)
-                stopping.wait(.15)
+                stopping.wait(IDLE_WAIT_SECONDS)
                 continue
 
             pixels, bounds = game_viewport(pixels, bounds)
@@ -445,7 +450,8 @@ def work(
                         psize = overlay_px(height, 11.5, floor=11)
                     markers.append((px, py, psize, ("paragon_plan", tuple(board_plan))))
                 publish(window, bounds, markers, "paragon_targets", node_count)
-                stopping.wait(max(0, FRAME_INTERVAL - (time.monotonic() - started)))
+                wait_for = ACTIVE_INTERVAL if (paragon_tracking.moving or (boards and not node_count)) else STATIC_INTERVAL
+                stopping.wait(max(0, wait_for - (time.monotonic() - started)))
                 continue
             if paragon_layout is not None:
                 paragon_tracking.reset()
@@ -477,7 +483,8 @@ def work(
                     publish(window, bounds, markers, "skill_targets", len(markers))
                 else:
                     publish(window, bounds, [], "skill_targets", 0)
-                stopping.wait(max(0, FRAME_INTERVAL - (time.monotonic() - started)))
+                wait_for = ACTIVE_INTERVAL if (skill_tracking.moving or not build_transform) else STATIC_INTERVAL
+                stopping.wait(max(0, wait_for - (time.monotonic() - started)))
                 continue
 
             def collect_screen_helpers(sidebar_open=False, gray=None):
@@ -550,7 +557,7 @@ def work(
                 markers = collect_screen_helpers(sidebar_open=True)
                 status = "searching" if enabled else "worms_disabled"
                 publish(window, bounds, markers, status, count, 0)
-                stopping.wait(max(0, HELPERS_INTERVAL - (time.monotonic() - started)))
+                stopping.wait(max(0, SIDEBAR_INTERVAL - (time.monotonic() - started)))
                 continue
 
             raw_hud = raw_hud_probe if raw_hud_probe is not None else read_hud(pixels, sidebar_open=False)
@@ -561,7 +568,7 @@ def work(
                 if timers_enabled.is_set() and hud_marks:
                     markers.append(timer_marker(width, height))
                 publish(window, bounds, markers, "worms_disabled", count)
-                stopping.wait(max(0, HELPERS_INTERVAL - (time.monotonic() - started)))
+                stopping.wait(max(0, GAMEPLAY_INTERVAL - (time.monotonic() - started)))
                 continue
 
             # Live gameplay HUD orbs prove the World Map is closed: bypass full-screen
@@ -586,7 +593,7 @@ def work(
                 sidebar_tab_streak = 0
                 last_sidebar_tab = None
                 publish(window, bounds, markers, status, count, map_count)
-                stopping.wait(max(0, FRAME_INTERVAL - (time.monotonic() - started)))
+                stopping.wait(max(0, GAMEPLAY_INTERVAL - (time.monotonic() - started)))
                 continue
 
             # No HUD orbs and no right sidebar: could be World Map, menu, or loading screen.
@@ -631,7 +638,11 @@ def work(
             sidebar_tab_streak = 0
             last_sidebar_tab = None
             publish(window, bounds, markers, status, count, map_count)
-            stopping.wait(max(0, FRAME_INTERVAL - (time.monotonic() - started)))
+            if world_visible:
+                wait_for = STATIC_INTERVAL if tracker.static else ACTIVE_INTERVAL
+            else:
+                wait_for = GAMEPLAY_INTERVAL
+            stopping.wait(max(0, wait_for - (time.monotonic() - started)))
 
 
 class Overlay:
@@ -1997,21 +2008,52 @@ def main():
             logging.exception("Overlay stopped")
             publish(None, None, [], "failed", CACHE / "overlay.log")
 
-    next_frame = time.monotonic()
     next_render_retry = 0.0
 
     def poll():
-        nonlocal message, next_frame, next_render_retry, test_deadline, test_until, test_window, test_game
+        nonlocal message, next_render_retry, test_deadline, test_until, test_window, test_game
+        has_new = False
         try:
             message = updates.get_nowait()
+            has_new = True
         except queue.Empty:
             pass
         game, bounds, markers, key, *values = message
         build_info = active_build_aspects
+        current_window = foreground()
+        visible_flag = overlay_visible.is_set()
+        timer_sec = int(time.time()) if timers_enabled.is_set() else 0
+        state_key = (
+            current_window,
+            visible_flag,
+            language.get(),
+            worms_checked.get(),
+            chest_mystery_checked.get(),
+            chest_steel_checked.get(),
+            events_checked.get(),
+            rituals_checked.get(),
+            world_events_checked.get(),
+            cellars_checked.get(),
+            active_zone_checked.get(),
+            map_labels_enabled.is_set(),
+            hud_enabled.is_set(),
+            timers_enabled.is_set(),
+            timer_position.get(),
+            timer_helltide.get(),
+            timer_boss.get(),
+            timer_legion.get(),
+            timer_sec,
+            id(build_info),
+            bool(test_deadline),
+        )
+        if not has_new and state_key == poll.last_state_key and not test_deadline and next_render_retry == 0.0:
+            poll_ms = POLL_ACTIVE_MS if (bounds and visible_flag and game == current_window) else POLL_IDLE_MS
+            root.after(poll_ms, poll)
+            return
+        poll.last_state_key = state_key
         english = language.get() == "English"
         world_legend_added = False
-        current_window = foreground()
-        if not overlay_visible.is_set():
+        if not visible_flag:
             bounds, markers = None, []
         elif game != current_window:
             bounds, markers = None, []
@@ -2127,18 +2169,17 @@ def main():
                 logging.exception("Overlay render failed")
                 next_render_retry = now + 1
             else:
+                next_render_retry = 0.0
                 poll.markers = markers
                 if markers:
                     diagnostic_state["render"] = ("ok", None)
                 if testing:
                     diagnostic_state["test"] = ("shown", None)
-        next_frame += FRAME_INTERVAL
-        now = time.monotonic()
-        if next_frame <= now:
-            next_frame = now + FRAME_INTERVAL
-        root.after(max(1, round((next_frame - now) * 1000)), poll)
+        poll_ms = POLL_ACTIVE_MS if (bounds or testing) else POLL_IDLE_MS
+        root.after(poll_ms, poll)
 
     poll.markers = []
+    poll.last_state_key = None
     high_resolution_timer = begin_timer_period(1) == 0
     timer_store.start()
     threading.Thread(target=run, daemon=True).start()

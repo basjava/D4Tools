@@ -137,6 +137,24 @@ class WinOverlayTests(unittest.TestCase):
             self.assertIsNone(cap.grab(0, 0, 0, 0))
             self.assertIsNone(cap.grab(0, 0, -10, 100))
 
+    def test_layered_canvas_dirty_clear_leaves_no_ghost_pixels(self):
+        canvas = win_overlay.LayeredCanvas()
+        try:
+            canvas.ensure_surface(640, 360)
+            canvas.clear()
+            canvas.present(0, 0, 640, 360)
+            canvas.clear()
+            canvas.draw_rect(40, 50, 120, 130, outline="#85d6a5", width=3)
+            canvas.draw_text(130, 50, "15", "#85d6a5", 18, anchor="w")
+            canvas.present(0, 0, 640, 360)
+            self.assertGreater(int(canvas._dib_view.max()), 0)
+            # Dirty clear must wipe every previously painted pixel without full-buffer memset.
+            canvas.clear()
+            self.assertEqual(int(canvas._dib_view.max()), 0)
+            canvas.present(0, 0, 640, 360)
+        finally:
+            canvas.close()
+
     def test_legend_icons_and_translations(self):
         import tkinter as tk
         root = tk.Tk()
