@@ -26,6 +26,8 @@ class ParagonTracking:
         self.markers = []
         self.next_search = 0
         self.previous_view = None
+        self.moving = False
+        _visible_counts.cache_clear()
 
     def close(self):
         self.executor.shutdown(wait=False, cancel_futures=True)
@@ -72,6 +74,7 @@ class ParagonTracking:
                 else:
                     # Don't display the old positions on an unverified canvas.
                     changed = True
+        self.moving = changed
         if self.pending is None and (not self.markers or changed) and now >= self.next_search:
             self.pending = self.executor.submit(locate_boards, image, boards, sidebar), self.generation, image
             # Hold longer between searches once a board lock is stable.
@@ -184,14 +187,16 @@ def prepare_board(board, rows):
 
 def board_bounds(shape, sidebar):
     h, w = shape[:2]
-    x, y, right, bottom = (.65, .22, .986, .785) if sidebar else (.205, .07, .98, .94)
     if sidebar:
-        return (max(0, ability_x(w, h, x, True)), round(h*y),
-                ability_x(w, h, right, True), round(h*bottom))
-    return round(w*x), round(h*y), round(w*right), round(h*bottom)
+        return (max(0, ability_x(w, h, .65, True)), round(h * .22),
+                ability_x(w, h, .986, True), round(h * .785))
+    # Left Glyph panel scales with viewport height (~0.33*h), not width.
+    left = min(round(w * .30), round(h * .345))
+    right = max(left + 40, w - round(h * .035))
+    return left, round(h * .07), min(w, right), round(h * .94)
 
 
-@lru_cache(maxsize=256)
+@lru_cache(maxsize=64)
 def _board_template(cells, step):
     ys, xs = zip(*cells)
     y0, y1 = min(ys), max(ys)
@@ -211,7 +216,7 @@ def _board_template(cells, step):
     return x0, y0, occupied, empty
 
 
-@lru_cache(maxsize=256)
+@lru_cache(maxsize=24)
 def _visible_counts(ch, cw, pad, cells, step):
     _x0, _y0, occupied, _empty = _board_template(cells, step)
     if occupied.shape[0] > ch + 2 * pad or occupied.shape[1] > cw + 2 * pad:

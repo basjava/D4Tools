@@ -39,6 +39,8 @@ def _region_stats(frame, x0, y0, x1, y1):
     patch = frame[max(0, y0):max(1, y1), max(0, x0):max(1, x1)]
     if not patch.size:
         return 0.0, 255.0, 255.0
+    if patch.shape[0] * patch.shape[1] > 2400:
+        patch = patch[::2, ::2]
     b, g, r = (patch[:, :, i].astype(np.int16) for i in range(3))
     red = float(np.mean((r > 55) & (r > g * 1.65) & (r > b * 1.65)))
     lum = r * 0.299 + g * 0.587 + b * 0.114
@@ -187,10 +189,17 @@ def _mouse_character_tab(frame, width, height):
     if top_slot2 > .05:
         # Early characters have three navigation icons and no Talisman bag tab.
         # Equipment occupies the normal Talisman position in this layout.
-        # Confirm the neighboring inactive icon to exclude other selected menus.
+        # Confirm the neighboring inactive icon to exclude other selected menus,
+        # and verify top_slot1 has no inactive Character helm icon (which would mean
+        # a 4/5-icon nav bar where top_slot2 is the Abilities panel).
+        _, _, left_slot_p90 = _region_stats(
+            frame, width - round(.212 * height), round(.010 * height),
+            width - round(.168 * height), round(.044 * height),
+        )
         _, _, icon_luma = _region_stats(frame, width - round(.100 * height), round(.010 * height),
                                         width - round(.070 * height), round(.044 * height))
-        if (icon_luma >= 55 and top_slot1 < .05 and _box_red(frame, width, height, .150, .010, .115, .044) >= .20
+        if (left_slot_p90 < 65 and icon_luma >= 55 and top_slot1 < .05
+                and _box_red(frame, width, height, .150, .010, .115, .044) >= .20
                 and _box_red(frame, width, height, .096, .010, .012, .044) < .05):
             tabs = [_box_red(frame, width, height, x + .017, .625, x - .017, .654)
                     for x in (.195, .149, .103, .057)]

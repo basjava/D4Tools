@@ -360,7 +360,7 @@ def work(
                         py = round(height * .012)
                         psize = overlay_px(height, 9.5, floor=9)
                     else:
-                        px = round(width * .988)
+                        px = width - round(height * .021)
                         py = round(height * .145)
                         psize = overlay_px(height, 11.5, floor=11)
                     markers.append((px, py, psize, ("paragon_plan", tuple(board_plan))))

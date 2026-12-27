@@ -147,6 +147,25 @@ def _luma_stats(patch):
     return float(lum.mean()), float(np.percentile(lum, 90))
 
 
+def _has_tab_gap(patch, min_cols):
+    """Return True if a dark non-red vertical separator exists inside the tab gap band."""
+    if patch.size == 0 or patch.shape[1] < min_cols:
+        return False
+    blue, green, red = (patch[:, :, i].astype(np.int16) for i in range(3))
+    col_red = np.mean((red > 55) & (red > green * 1.65) & (red > blue * 1.65), axis=0)
+    col_lum = np.mean(red * 0.299 + green * 0.587 + blue * 0.114, axis=0)
+    ok = (col_red < .08) & (col_lum < 55)
+    run = 0
+    for valid in ok:
+        if valid:
+            run += 1
+            if run >= min_cols:
+                return True
+        else:
+            run = 0
+    return False
+
+
 def abilities_tab_active(frame, target, sidebar=False):
     """Return True only when the Abilities panel's Skill/Paragon tab pair is visible."""
     if frame is None or getattr(frame, "ndim", 0) < 3 or frame.shape[0] < 40 or frame.shape[1] < 40:
@@ -157,7 +176,7 @@ def abilities_tab_active(frame, target, sidebar=False):
         boxes = {
             "skill": (.776, y0, .815, y1),
             "paragon": (.829, y0, .860, y1),
-            "gap": (.821, y0, .826, y1),
+            "gap": (.812, y0, .833, y1),
             "left": (.670, y0, .745, y1),
             "right": (.875, y0, .950, y1),
         }
@@ -166,7 +185,7 @@ def abilities_tab_active(frame, target, sidebar=False):
         boxes = {
             "skill": (.460, y0, .496, y1),
             "paragon": (.511, y0, .540, y1),
-            "gap": (.499, y0, .506, y1),
+            "gap": (.493, y0, .513, y1),
             "left": (.350, y0, .425, y1),
             "right": (.565, y0, .640, y1),
         }
@@ -203,8 +222,8 @@ def abilities_tab_active(frame, target, sidebar=False):
         return False
     if _red_fraction(sibling) >= .08:
         return False
-    g_lum, _ = _luma_stats(gap)
-    if _red_fraction(gap) >= .08 or g_lum >= 55:
+    min_gap_cols = max(2, round(height * .004))
+    if not _has_tab_gap(gap, min_gap_cols):
         return False
     for flank in (left, right):
         f_lum, f_p90 = _luma_stats(flank)
