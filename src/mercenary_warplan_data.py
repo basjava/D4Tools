@@ -1,5 +1,9 @@
 """Canonical data models, localization tables, and normalizers for Mercenaries & War Plans."""
+from functools import lru_cache
+import json
+from pathlib import Path
 import re
+import sys
 import unicodedata
 
 # Blizzard editor -> normalized screen-space scale (shared by Skill Tree, Mercenaries, and War Plans).
@@ -384,6 +388,47 @@ def normalize_mercenary_profile(
     }
 
 
+def _has_non_ascii(text):
+    return any(ord(ch) > 127 for ch in str(text or ""))
+
+
+@lru_cache(maxsize=1)
+def load_warplan_node_names():
+    """Load bundled permanent War Plan node names (8 non-seasonal trees) from assets/warplan-nodes.json."""
+    candidates = []
+    meipass = getattr(sys, "_MEIPASS", None)
+    if meipass:
+        candidates.append(Path(meipass) / "assets" / "warplan-nodes.json")
+    candidates.append(Path(__file__).resolve().parent.parent / "assets" / "warplan-nodes.json")
+    for path in candidates:
+        try:
+            raw = json.loads(path.read_text(encoding="utf-8"))
+            if isinstance(raw, dict):
+                return raw
+        except (OSError, ValueError, TypeError):
+            continue
+    return {}
+
+
+def resolve_warplan_node_names(tree_key, node_id, raw_zh="", raw_en=""):
+    """Resolve localized (zh, en) names for a War Plan node, filling missing zh from bundled permanent table."""
+    zh = str(raw_zh or "").strip()
+    en = str(raw_en or "").strip()
+    nid = str(node_id or "").strip()
+    tree_cfg = load_warplan_node_names().get(str(tree_key or ""))
+    bundled = (tree_cfg.get("nodes") or {}).get(nid) if isinstance(tree_cfg, dict) else None
+    if isinstance(bundled, dict):
+        if not zh or (not _has_non_ascii(zh) and _has_non_ascii(bundled.get("zh"))):
+            zh = str(bundled.get("zh") or zh).strip()
+        if not en:
+            en = str(bundled.get("en") or "").strip()
+    if not zh:
+        zh = en or nid
+    if not en:
+        en = zh or nid
+    return zh, en
+
+
 def normalize_warplan_tree(
     *,
     key,
@@ -397,19 +442,26 @@ def normalize_warplan_tree(
     """Build one normalized War Plan tree entry."""
     canon_key = canonical_warplan_key(key) or str(key or "").strip()
     def_zh, def_en, def_max = warplan_tree_names(canon_key)
+    bundled_tree = load_warplan_node_names().get(canon_key)
+    if isinstance(bundled_tree, dict):
+        if not name_zh or not _has_non_ascii(name_zh):
+            name_zh = str(bundled_tree.get("name_zh") or name_zh or def_zh)
+        if not name_en:
+            name_en = str(bundled_tree.get("name_en") or name_en or def_en)
     norm_nodes = []
     node_meta = {}
     for entry in nodes or ():
         if isinstance(entry, (list, tuple)) and len(entry) >= 7:
             nid = str(entry[0])
+            n_zh, n_en = resolve_warplan_node_names(canon_key, nid, entry[5], entry[6])
             tup = (
                 nid,
                 float(entry[1]),
                 float(entry[2]),
                 bool(entry[3]),
                 int(entry[4] or 1),
-                str(entry[5] or ""),
-                str(entry[6] or ""),
+                n_zh,
+                n_en,
             )
             norm_nodes.append(tup)
             node_meta[nid] = tup
@@ -431,18 +483,26 @@ def normalize_warplan_tree(
             rank = int(item.get("rank") or 0)
             if rank <= 0:
                 continue
+            nid = str(item.get("id") or "")
+            raw_zh = str(item.get("zh") or "")
+            raw_en = str(item.get("en") or "")
+            zh, en = resolve_warplan_node_names(canon_key, nid, raw_zh, raw_en)
             norm_selected.append({
-                "id": str(item.get("id") or ""),
-                "zh": str(item.get("zh") or item.get("en") or item.get("id") or ""),
-                "en": str(item.get("en") or item.get("zh") or item.get("id") or ""),
+                "id": nid,
+                "zh": zh,
+                "en": en,
                 "rank": rank,
                 "max_rank": int(item.get("max_rank") or max(1, rank)),
             })
     elif norm_targets:
         for nid, rank in norm_targets.items():
             meta = node_meta.get(nid)
-            zh = meta[5] if meta and meta[5] else nid
-            en = meta[6] if meta and meta[6] else zh
+            zh, en = resolve_warplan_node_names(
+                canon_key,
+                nid,
+                meta[5] if meta else "",
+                meta[6] if meta else "",
+            )
             mrank = meta[4] if meta else max(1, rank)
             norm_selected.append({
                 "id": nid,

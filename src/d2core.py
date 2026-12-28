@@ -137,12 +137,71 @@ def _load_mercenary_static(version):
     return {"zh": zh if isinstance(zh, dict) else {}, "en": en if isinstance(en, dict) else {}}
 
 
+def _merge_warplan_zh_fallback(primary_zh, fallback_zh):
+    """Fill missing or ASCII-only Chinese tree/node names from a secondary D2Core data version."""
+    if not isinstance(primary_zh, list) or not isinstance(fallback_zh, list):
+        return primary_zh if isinstance(primary_zh, list) else (fallback_zh if isinstance(fallback_zh, list) else [])
+    fb_groups = {
+        str(g.get("key") or ""): g
+        for g in fallback_zh
+        if isinstance(g, dict) and g.get("key")
+    }
+    merged = []
+    for g in primary_zh:
+        if not isinstance(g, dict):
+            merged.append(g)
+            continue
+        key = str(g.get("key") or "")
+        fb_g = fb_groups.get(key)
+        if not fb_g:
+            merged.append(g)
+            continue
+        g_copy = dict(g)
+        g_name = str(g_copy.get("name") or "")
+        fb_name = str(fb_g.get("name") or "")
+        if fb_name and (not g_name or (g_name.isascii() and not fb_name.isascii())):
+            g_copy["name"] = fb_name
+        fb_nodes = {
+            str(n.get("id")): n
+            for n in (fb_g.get("nodes") or ())
+            if isinstance(n, dict) and n.get("id") is not None
+        }
+        new_nodes = []
+        for n in (g_copy.get("nodes") or ()):
+            if not isinstance(n, dict) or n.get("id") is None:
+                new_nodes.append(n)
+                continue
+            n_copy = dict(n)
+            fb_n = fb_nodes.get(str(n_copy["id"]))
+            if fb_n:
+                cur_n = str(n_copy.get("name") or "")
+                fb_nn = str(fb_n.get("name") or "")
+                if fb_nn and (not cur_n or (cur_n.isascii() and not fb_nn.isascii())):
+                    n_copy["name"] = fb_nn
+            new_nodes.append(n_copy)
+        g_copy["nodes"] = new_nodes
+        merged.append(g_copy)
+    return merged
+
+
 @lru_cache(maxsize=4)
-def _load_warplan_static(version):
+def _load_warplan_static(version, fallback_version=None):
     if not version:
         return {}
     zh = _load_d2core_json(version, "warplan_zhCN.json")
     en = _load_d2core_json(version, "warplan_enUS.json")
+    if fallback_version and fallback_version != version:
+        needs_zh_fill = isinstance(zh, list) and any(
+            str(n.get("name") or "").isascii()
+            for g in zh if isinstance(g, dict)
+            for n in (g.get("nodes") or ()) if isinstance(n, dict) and n.get("name")
+            and str(n.get("type") or "").lower() != "root" and not n.get("root")
+        )
+        if needs_zh_fill or not isinstance(zh, list):
+            fb_zh = _load_d2core_json(fallback_version, "warplan_zhCN.json")
+            zh = _merge_warplan_zh_fallback(zh, fb_zh)
+        if not isinstance(en, list):
+            en = _load_d2core_json(fallback_version, "warplan_enUS.json")
     if not isinstance(zh, list) and not isinstance(en, list):
         return {}
     return {"zh": zh if isinstance(zh, list) else [], "en": en if isinstance(en, list) else []}
@@ -485,7 +544,10 @@ def fetch_d2core(url):
     talisman_zh_map = _load_talisman_names(version, "zhCN")
     talisman_en_map = _load_talisman_names(version, "enUS")
     merc_static = _load_mercenary_static(version)
-    wp_static = _load_warplan_static(version)
+    fallback_version = None
+    if versions and len(versions) > 1:
+        fallback_version = versions[1] if version == versions[0] else versions[0]
+    wp_static = _load_warplan_static(version, fallback_version=fallback_version)
     player_skills_zh = {}
     player_skills_en = {}
     if version:

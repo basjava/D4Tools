@@ -406,6 +406,14 @@ class MercenaryWarplanDataTests(unittest.TestCase):
         self.assertEqual(warplan_highlight.detect_warplan_tab_visual(m_frame), "")
         paint_r(m_frame, 0.370, 0.860, 0.275, 0.885)
         self.assertTrue(mercenary_highlight.mercenary_subpanel_open_visual(m_frame))
+        self.assertFalse(mercenary_highlight.mercenary_rapport_tab_active_visual(m_frame))
+        # Right '默契度' (Rapport) tab active (no left '技能'/'援兵' active tab)
+        paint_r(m_frame, 0.328, 0.155, 0.252, 0.196)
+        self.assertTrue(mercenary_highlight.mercenary_rapport_tab_active_visual(m_frame))
+        # Left '技能'/'援兵' tab active (not Rapport)
+        paint_r(m_frame, 0.328, 0.155, 0.252, 0.196, color=(20, 20, 20))
+        paint_r(m_frame, 0.396, 0.158, 0.335, 0.197)
+        self.assertFalse(mercenary_highlight.mercenary_rapport_tab_active_visual(m_frame))
 
         # War Plans sidebar (4th nav icon active + each of 9 tabs!)
         for idx, spec in enumerate(mwd.WARPLAN_TREE_SPECS):
@@ -460,6 +468,19 @@ class MercenaryWarplanDataTests(unittest.TestCase):
         self.assertTrue(any(m[3][0] == "mercenary_node" for m in m_marks))
         self.assertTrue(any(m[3][0] == "mercenary_slot" for m in r_marks))
         self.assertTrue(any(m[3][0] == "mercenary_slot" for m in o_marks))
+        ov_slots = [m for m in o_marks if m[3][0] == "mercenary_slot"]
+        self.assertEqual(len(ov_slots), 2)
+        for _sx, _sy, _sz, (_kind, rw, rh, _mode, lbl) in ov_slots:
+            self.assertEqual((rw, rh), (0, 0))
+            self.assertTrue(lbl)
+        # Hovering cards must NOT hide the fixed-position Overview labels.
+        ov_hovered = mercenary_highlight.mercenary_markers(
+            1920, 1080, merc, subtab="overview", tooltip_box=(1000, 200, 600, 700),
+        )
+        self.assertEqual(
+            [m[3][4] for m in ov_hovered if m[3][0] == "mercenary_slot"],
+            [m[3][4] for m in ov_slots],
+        )
         self.assertTrue(any(m[3][0] == "warplan_node" for m in w_marks))
         self.assertTrue(any(m[3][0] == "warplan_activity" for m in w_marks))
 
@@ -481,6 +502,124 @@ class MercenaryWarplanDataTests(unittest.TestCase):
                 ov.render((0, 0, 1920, 1080), batch)
         finally:
             ov.close()
+
+    def test_warplan_style_badge_above_and_bevel_ring_snap(self):
+        import cv2
+        import paragon_highlight
+
+        # Color matches Paragon pale green.
+        self.assertEqual(warplan_highlight.WARPLAN_COLOR, paragon_highlight.PARAGON_COLOR)
+
+        # Rank badge and single-rank label are placed above y - radius (never covering '0/3' below).
+        rects = []
+        fake_surface = type("S", (), {
+            "draw_oval": lambda *a, **kw: None,
+            "draw_rect": lambda _self, x0, y0, x1, y1, **kw: rects.append((x0, y0, x1, y1)),
+            "draw_text": lambda *a, **kw: None,
+            "measure_text": lambda _self, text, size: (len(text) * 8, size + 2),
+        })()
+        fake_ov = overlay.Overlay.__new__(overlay.Overlay)
+        fake_ov.surface = fake_surface
+        cy, rad = 400.0, 28.0
+        fake_ov._draw_warplan_node(600.0, cy, rad, 3, 3, "地狱狂潮", 1080)
+        self.assertEqual(len(rects), 1)
+        self.assertLess(rects[0][3], cy - rad)
+        rects.clear()
+        fake_ov._draw_warplan_node(600.0, cy, rad, 1, 1, "余烬潮涌", 1080)
+        self.assertEqual(len(rects), 1)
+        self.assertLess(rects[0][3], cy - rad)
+
+        # Synthetic 1080p War Plan bevel rings with bright '0/3' text below each node.
+        h, w = 1080, 1920
+        gray = np.full((h, w), 32, dtype=np.uint8)
+        true_nodes = [
+            (1420.0, 320.0), (1600.0, 320.0),
+            (1510.0, 440.0), (1690.0, 440.0),
+            (1450.0, 620.0), (1640.0, 620.0),
+        ]
+        r_ring = int(round(h * 0.0225))
+        for cx, cy in true_nodes:
+            cv2.circle(gray, (int(cx), int(cy)), r_ring, 155, thickness=4)
+            # Bright bottom label mimics in-game '0/3' text that biased the old DoG snap.
+            cv2.rectangle(gray, (int(cx) - 18, int(cy) + r_ring + 2), (int(cx) + 18, int(cy) + r_ring + 16), 235, -1)
+        vp = warplan_highlight.viewport_rect_px(w, h)
+        drifted = {
+            str(i): (cx + 5.0, cy - 4.0, r_ring, False, 3, "", "")
+            for i, (cx, cy) in enumerate(true_nodes)
+        }
+        dx, dy, ok = warplan_highlight._snap_warplan_nodes(gray, drifted, vp, 10, full_h=h)
+        self.assertTrue(ok)
+        self.assertAlmostEqual(dx, -5.0, delta=1.5)
+        self.assertAlmostEqual(dy, 4.0, delta=1.5)
+
+        # Holding the active sub-panel lock preserves last_active_merc across transient OCR dropouts.
+        merc = mwd.normalize_mercenary_profile(
+            primary="Mercenary_BountyHunter",
+            selected=(
+                {"key": "Subo_Molotov", "zh": "燃烧弹", "en": "Molotov", "tier": 1, "slot": 1, "large": True, "x": 162.45, "y": -163.31},
+            ),
+        )
+        mt = mercenary_highlight.MercenaryTracking()
+        first = mt.update(1920, 1080, merc, "sidebar_mercenary_skills", ocr_texts={"sb_hdr": "雇佣兵 苏波", "sb_sub": "技能"})
+        held = mt.update(1920, 1080, merc, "sidebar_mercenary_skills", ocr_texts={})
+        self.assertEqual(mt.last_subtab, "skills")
+        self.assertEqual(mt.last_active_merc, "Mercenary_BountyHunter")
+        self.assertEqual(sum(1 for m in held if m[3][0] == "mercenary_node"), sum(1 for m in first if m[3][0] == "mercenary_node"))
+
+        # Fixed mercenary & reinforcement panels must ignore per-frame image changes (0px jitter).
+        rng = np.random.default_rng(11)
+        g_a = rng.integers(0, 255, size=(1080, 1920), dtype=np.uint8)
+        g_b = rng.integers(0, 255, size=(1080, 1920), dtype=np.uint8)
+        self.assertEqual(
+            mercenary_highlight.mercenary_markers(1920, 1080, merc, subtab="skills", active_mercenary="Mercenary_BountyHunter", gray=g_a),
+            mercenary_highlight.mercenary_markers(1920, 1080, merc, subtab="skills", active_mercenary="Mercenary_BountyHunter", gray=g_b),
+        )
+        merc_reinf = mwd.normalize_mercenary_profile(
+            primary="Mercenary_BountyHunter",
+            reinforcement="Mercenary_ShieldBearer",
+            reinforcement_skill="SB_Bastion",
+            reinforcement_skill_zh="堡垒",
+            reinforcement_skill_en="Bastion",
+            reinforcement_skill_index=4,
+            opportunity="Opportunity_Cast_When_Health_Low",
+        )
+        self.assertEqual(
+            mercenary_highlight.mercenary_markers(1920, 1080, merc_reinf, subtab="reinforcement", active_mercenary="Mercenary_ShieldBearer", gray=g_a),
+            mercenary_highlight.mercenary_markers(1920, 1080, merc_reinf, subtab="reinforcement", active_mercenary="Mercenary_ShieldBearer", gray=g_b),
+        )
+
+        # Flat/noisy frame must NOT snap toward a search corner.
+        rng = np.random.default_rng(7)
+        noise = rng.integers(20, 60, size=(h, w), dtype=np.uint8)
+        dx_n, dy_n, ok_n = warplan_highlight._snap_warplan_nodes(noise, drifted, vp, 10, full_h=h)
+        self.assertFalse(ok_n)
+        self.assertEqual((dx_n, dy_n), (0.0, 0.0))
+
+    def test_warplan_bundled_permanent_names_and_seasonal_fallback(self):
+        # Bundled config stores exactly the 8 permanent trees and excludes seasonal Tyrael's Boons.
+        bundled = mwd.load_warplan_node_names()
+        self.assertEqual(len(bundled), 8)
+        self.assertNotIn("Warplans_Seasonal_General", bundled)
+        self.assertIn("Warplans_General", bundled)
+        for tkey, tree in bundled.items():
+            for nid, names in tree["nodes"].items():
+                self.assertFalse(names["zh"].isascii(), f"{tkey}:{nid} missing zh: {names}")
+
+        # normalize_warplan_tree upgrades English-only cached names on permanent trees automatically.
+        gen = mwd.normalize_warplan_tree(
+            key="Warplans_General",
+            nodes=(("754", 0.0, 0.0, False, 3, "Talisman Rewards", "Talisman Rewards"),),
+            targets={"754": 3},
+        )
+        self.assertEqual(gen["selected"][0]["zh"], "护身符奖励")
+        self.assertEqual(gen["selected"][0]["en"], "Talisman Rewards")
+
+        # Seasonal nodes are NOT stored in bundled config and get Chinese from D2Core version fallback.
+        merged = d2core._merge_warplan_zh_fallback(
+            [{"key": "Warplans_Seasonal_General", "name": "泰瑞尔的赠礼", "nodes": [{"id": 100, "name": "Scent of Gold"}]}],
+            [{"key": "Warplans_Seasonal_General", "name": "泰瑞尔的恩惠", "nodes": [{"id": 100, "name": "黄金之嗅"}]}],
+        )
+        self.assertEqual(merged[0]["nodes"][0]["name"], "黄金之嗅")
 
 
 if __name__ == "__main__":

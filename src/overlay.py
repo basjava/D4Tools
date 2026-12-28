@@ -42,6 +42,7 @@ from mercenary_highlight import (
     MERCENARY_SWITCH_COLOR,
     MercenaryTracking,
     detect_mercenary_sidebar_visual,
+    mercenary_rapport_tab_active_visual,
     mercenary_subpanel_open_visual,
 )
 from minimap import MinimapTracker, minimap_bounds, terrain_patch
@@ -65,7 +66,7 @@ from win_overlay import LayeredCanvas, ScreenCapture
 from world_data import REGION_SCALE
 from world_legend import WORLD_MAP_HEADER_BOTTOM, world_legend_layout_for
 
-VERSION = "0.7.15"
+VERSION = "0.7.16"
 SKILL_INTERVAL = 1 / 60
 ACTIVE_INTERVAL = 1 / 60
 MINIMAP_ACTIVE_INTERVAL = 1 / 40
@@ -469,29 +470,49 @@ def work(
             else:
                 ocr_page = None
 
-            _merc_pages = (
-                "sidebar_mercenary_overview",
+            _merc_subpanel_pages = (
                 "sidebar_mercenary_skills",
                 "sidebar_mercenary_reinforcement",
                 "mercenary_skills",
                 "mercenary_reinforcement",
             )
+            _merc_pages = ("sidebar_mercenary_overview", *_merc_subpanel_pages)
             _wp_pages = ("sidebar_warplan", "warplan")
             if (ocr_page in _merc_pages or vis_merc_side) and mercenary_on and mercenary_target:
                 skill_tracking.reset()
                 paragon_tracking.reset()
                 paragon_layout = None
                 warplan_tracking.reset()
-                if ocr_page in _merc_pages:
+                if vis_merc_side and mercenary_rapport_tab_active_visual(pixels):
+                    # On the '默契度' (Rapport) tab, hide all skill & reinforcement highlights.
+                    mercenary_tracking.reset()
+                    publish(window, bounds, [], "mercenary_targets", 0)
+                    last_mode = "mercenary"
+                    stopping.wait(max(0, STATIC_INTERVAL - (time.monotonic() - started)))
+                    continue
+                subpanel_open = mercenary_subpanel_open_visual(pixels)
+                if vis_merc_side and not subpanel_open:
+                    # Visually confirmed Overview page: stay locked on Overview so OCR hitting
+                    # "默契度" or "援兵" inside the overview cards never flickers to sub-panel mode.
+                    effective_merc_page = "sidebar_mercenary_overview"
+                elif ocr_page in _merc_subpanel_pages:
                     effective_merc_page = ocr_page
-                elif mercenary_subpanel_open_visual(pixels):
-                    # Sub-panel (Skills / Reinforcement) is transitioning while OCR locks the tab & name:
-                    # avoid flashing Overview cards during the ~60ms OCR lock.
+                elif subpanel_open and mercenary_tracking.last_subtab in ("skills", "reinforcement"):
+                    # Keep the active sub-panel lock while OCR re-scans (e.g. hover tooltip,
+                    # tab highlight, or spending points changing sb_sub) so highlights never blink off.
+                    effective_merc_page = (
+                        "sidebar_mercenary_reinforcement"
+                        if mercenary_tracking.last_subtab == "reinforcement"
+                        else "sidebar_mercenary_skills"
+                    )
+                elif ocr_page == "sidebar_mercenary_overview" and not subpanel_open:
+                    effective_merc_page = ocr_page
+                elif subpanel_open:
+                    # Initial sub-panel entry before OCR has locked Skills vs Reinforcement.
                     effective_merc_page = None
                 else:
                     effective_merc_page = "sidebar_mercenary_overview"
                 if effective_merc_page:
-                    full = gray_frame()
                     active_box = tooltip_box.update(
                         pixels, cursor_client_pos(left, top, width, height), started,
                     )
@@ -501,7 +522,7 @@ def work(
                         mercenary_target,
                         effective_merc_page,
                         ocr_texts=page_ocr.last_texts if ocr_page in _merc_pages else {},
-                        gray=full,
+                        gray=None,
                         english=english_enabled(),
                         tooltip_box=active_box,
                     )
@@ -515,6 +536,8 @@ def work(
                 last_mode = "mercenary"
                 stopping.wait(max(0, STATIC_INTERVAL - (time.monotonic() - started)))
                 continue
+            if mercenary_tracking.last_subtab is not None:
+                mercenary_tracking.reset()
 
             if (vis_warplan_key or ocr_page in _wp_pages) and warplan_on and warplan_targets:
                 skill_tracking.reset()
@@ -1036,6 +1059,17 @@ class Overlay:
             "skill": MERCENARY_REINF_COLOR,
             "opportunity": MERCENARY_SWITCH_COLOR,
         }.get(mode, MERCENARY_COLOR)
+        if rw <= 0 or rh <= 0:
+            if label:
+                fsize = max(10, round(size * 1.0))
+                tw, th = self.surface.measure_text(label, fsize)
+                pad_x, pad_y = 6, 2
+                bx0 = round(x)
+                by0 = max(2, round(y - (th + pad_y * 2) * 0.5))
+                self.surface.draw_rect(bx0, by0, bx0 + tw + pad_x * 2, by0 + th + pad_y * 2, fill="#DC141010", outline=color, width=1)
+                self.surface.draw_text(bx0 + pad_x + 1, by0 + pad_y + 1, label, "#0f0b0a", fsize, anchor="nw")
+                self.surface.draw_text(bx0 + pad_x, by0 + pad_y, label, color, fsize, anchor="nw")
+            return
         self.surface.draw_rect(x - 1, y - 1, x + rw + 1, y + rh + 1, outline="#120d0b", width=5)
         self.surface.draw_rect(x, y, x + rw, y + rh, outline=color, width=3)
         if label:
@@ -1049,7 +1083,7 @@ class Overlay:
             self.surface.draw_text(bx0 + pad_x, by0 + pad_y, label, color, fsize, anchor="nw")
 
     def _draw_warplan_node(self, x, y, radius, rank, max_rank, label, height):
-        self.surface.draw_oval(x - radius - 1, y - radius - 1, x + radius + 1, y + radius + 1, outline="#261904", width=5)
+        self.surface.draw_oval(x - radius - 1, y - radius - 1, x + radius + 1, y + radius + 1, outline="#0b241d", width=5)
         self.surface.draw_oval(x - radius, y - radius, x + radius, y + radius, outline=WARPLAN_COLOR, width=3)
         if max_rank > 1 or rank > 1:
             badge_size = max(8, min(overlay_px(height, 11.5, floor=10), round(radius * 0.56)))
@@ -1057,7 +1091,7 @@ class Overlay:
             tw, th = self.surface.measure_text(rtxt, badge_size)
             pad_x, pad_y = 4, 1
             bx0 = round(x - tw * 0.5 - pad_x)
-            by0 = round(y + radius - th * 0.5 - pad_y)
+            by0 = max(2, round(y - radius - th - pad_y * 2 - 4))
             self.surface.draw_rect(bx0, by0, bx0 + tw + pad_x * 2, by0 + th + pad_y * 2, fill="#E0141010", outline=WARPLAN_COLOR, width=1)
             self.surface.draw_text(bx0 + pad_x + 1, by0 + pad_y + 1, rtxt, "#0d0a09", badge_size, anchor="nw")
             self.surface.draw_text(bx0 + pad_x, by0 + pad_y, rtxt, WARPLAN_COLOR, badge_size, anchor="nw")
@@ -1066,14 +1100,14 @@ class Overlay:
             tw, th = self.surface.measure_text(label, fsize)
             pad_x, pad_y = 4, 2
             bx0 = round(x - tw * 0.5 - pad_x)
-            by0 = round(y + radius + 3)
+            by0 = max(2, round(y - radius - th - pad_y * 2 - 4))
             self.surface.draw_rect(bx0, by0, bx0 + tw + pad_x * 2, by0 + th + pad_y * 2, fill="#D8121010", outline=WARPLAN_COLOR, width=1)
             self.surface.draw_text(bx0 + pad_x + 1, by0 + pad_y + 1, label, "#0f0b0a", fsize, anchor="nw")
             self.surface.draw_text(bx0 + pad_x, by0 + pad_y, label, WARPLAN_COLOR, fsize, anchor="nw")
 
     def _draw_warplan_activity(self, x, y, size, rw, rh, is_active, badge):
         color = WARPLAN_ACTIVE_COLOR if is_active else WARPLAN_COLOR
-        self.surface.draw_rect(x - 1, y - 1, x + rw + 1, y + rh + 1, outline="#1c1408", width=4)
+        self.surface.draw_rect(x - 1, y - 1, x + rw + 1, y + rh + 1, outline="#0b241d", width=4)
         self.surface.draw_rect(x, y, x + rw, y + rh, outline=color, width=2)
         if badge:
             fsize = max(7, round(size * 0.90))

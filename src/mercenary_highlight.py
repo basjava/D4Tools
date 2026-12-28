@@ -69,10 +69,11 @@ DEFAULT_MERCENARY_LAYOUT = {
     },
     # Optional per-node calibration overrides (same format as node_anchors).
     "node_overrides": {},
-    # Mercenary Overview page: 2 stacked cards (Hired Mercenary top, Reinforcement bottom).
-    "overview_cards": {
-        "primary": (0.3235, 0.382, 0.515, 0.215),
-        "reinforcement": (0.3235, 0.725, 0.515, 0.215),
+    # Mercenary Overview page: compact fixed-position labels in the empty margin above
+    # the top-left corner of each card (left rx_h from right edge, vertical center y_h).
+    "overview_labels": {
+        "primary": (0.615, 0.144),
+        "reinforcement": (0.615, 0.489),
     },
     # Reinforcement sub-panel: top skill square, bottom trigger opportunity square,
     # and bottom 6-icon skill selector tray ([Tier1_0, Tier1_1, Tier3_0..3]).
@@ -171,14 +172,24 @@ def detect_mercenary_sidebar_visual(frame):
 
 
 def mercenary_subpanel_open_visual(frame):
-    """True when an inner Mercenary sub-panel (Skills or Reinforcement) is open over Overview."""
+    """True when an inner Mercenary sub-panel (Skills, Reinforcement, or Rapport) is open over Overview."""
     if frame is None or getattr(frame, "ndim", 0) < 3 or frame.shape[0] < 120 or frame.shape[1] < 160:
         return False
     # Inner sub-panels show a centered crimson '关闭' / 'Close' button at y/H = 0.857..0.890
-    # and an active crimson '技能' / '援兵' tab at y/H = 0.156..0.199.
+    # and an active crimson left ('技能'/'援兵') or right ('默契度') tab at y/H = 0.153..0.201.
     close_btn = _red_fraction_box(frame, 0.375, 0.858, 0.270, 0.888)
-    sub_tab = _red_fraction_box(frame, 0.398, 0.158, 0.338, 0.196)
-    return close_btn >= 0.35 or sub_tab >= 0.35
+    left_tab = _red_fraction_box(frame, 0.396, 0.158, 0.335, 0.197)
+    right_tab = _red_fraction_box(frame, 0.328, 0.155, 0.252, 0.196)
+    return close_btn >= 0.35 or left_tab >= 0.35 or right_tab >= 0.35
+
+
+def mercenary_rapport_tab_active_visual(frame):
+    """True when the Mercenary sub-panel's right '默契度' / Rapport tab is active red."""
+    if frame is None or getattr(frame, "ndim", 0) < 3 or frame.shape[0] < 120 or frame.shape[1] < 160:
+        return False
+    left_tab = _red_fraction_box(frame, 0.396, 0.158, 0.335, 0.197)
+    right_tab = _red_fraction_box(frame, 0.328, 0.155, 0.252, 0.196)
+    return right_tab >= 0.35 and left_tab < 0.20
 
 
 def _right_rect_px(width, height, rect_rh):
@@ -274,7 +285,7 @@ def _snap_single_node(gray, cx, cy, radius, is_large, search_r):
     if gray is None or search_r < 2:
         return cx, cy, False
     h, w = gray.shape[:2]
-    half = max(6, min(40, round(radius)))
+    half = max(6, min(80, round(radius)))
     pad = half + search_r + 3
     ix, iy = round(cx), round(cy)
     x0, x1 = max(0, ix - pad), min(w, ix + pad + 1)
@@ -354,19 +365,19 @@ def mercenary_markers(
     search_r = max(3, round(float(cfg.get("snap_radius_h", 0.008)) * height))
 
     if subtab == "overview":
-        ov_cards = cfg.get("overview_cards") or {}
-        if primary_name and "primary" in ov_cards:
-            rx, ry, rw, rh = _right_rect_px(width, height, ov_cards["primary"])
-            if not _overlaps_box(rx, ry, rx + rw, ry + rh, tooltip_box):
-                lbl = f"Primary: {primary_name}" if english else f"推荐主雇佣兵：{primary_name}"
-                markers.append((rx, ry, card_font, ("mercenary_slot", rw, rh, "active", lbl)))
-        if reinf_name and "reinforcement" in ov_cards:
-            rx, ry, rw, rh = _right_rect_px(width, height, ov_cards["reinforcement"])
-            if not _overlaps_box(rx, ry, rx + rw, ry + rh, tooltip_box):
-                skill_lbl = (mercenary.get("reinforcement_skill_en") if english else mercenary.get("reinforcement_skill_zh")) or ""
-                detail = f"{reinf_name} · {skill_lbl}" if skill_lbl else reinf_name
-                lbl = f"Reinforcement: {detail}" if english else f"推荐援兵：{detail}"
-                markers.append((rx, ry, card_font, ("mercenary_slot", rw, rh, "reinforce", lbl)))
+        ov_labels = cfg.get("overview_labels") or DEFAULT_MERCENARY_LAYOUT["overview_labels"]
+        if primary_name and "primary" in ov_labels:
+            rx_h, y_h = ov_labels["primary"][:2]
+            lx = width - float(rx_h) * height
+            ly = float(y_h) * height
+            lbl = f"Primary: {primary_name}" if english else f"主雇佣兵：{primary_name}"
+            markers.append((lx, ly, card_font, ("mercenary_slot", 0, 0, "active", lbl)))
+        if reinf_name and "reinforcement" in ov_labels:
+            rx_h, y_h = ov_labels["reinforcement"][:2]
+            lx = width - float(rx_h) * height
+            ly = float(y_h) * height
+            lbl = f"Reinforcement: {reinf_name}" if english else f"援兵：{reinf_name}"
+            markers.append((lx, ly, card_font, ("mercenary_slot", 0, 0, "reinforce", lbl)))
         lines = format_mercenary_lines(mercenary, english=english)
         if lines:
             title = "Mercenary Build" if english else "构筑雇佣兵目标"
@@ -392,10 +403,6 @@ def mercenary_markers(
             s_idx = int(mercenary.get("reinforcement_skill_index") if mercenary.get("reinforcement_skill_index") is not None else -1)
             if 0 <= s_idx < len(tray_slots):
                 rx, ry, rw, rh = _right_rect_px(width, height, tray_slots[s_idx])
-                cx, cy, rad = rx + rw * 0.5, ry + rh * 0.5, rw * 0.5
-                sx, sy, ok = _snap_single_node(gray, cx, cy, rad, True, search_r)
-                if ok:
-                    rx, ry = sx - rw * 0.5, sy - rh * 0.5
                 if not _overlaps_box(rx, ry, rx + rw, ry + rh, tooltip_box):
                     markers.append((rx, ry, card_font, ("mercenary_slot", rw, rh, "skill", skill_label)))
 
@@ -408,38 +415,19 @@ def mercenary_markers(
             markers.append((card_x, card_y, card_font, ("mercenary_card", title, tuple(lines))))
         return markers
 
-    # Primary mercenary skill tree view (fixed 19-node right-sidebar tree).
+    # Primary mercenary skill tree view (fixed 19-node right-sidebar tree; no per-frame snapping).
     mismatch = bool(active_mercenary and primary_key and active_mercenary != primary_key)
     if not mismatch:
         selected = mercenary.get("selected") or ()
-        projected = []
         for entry in selected:
             if not isinstance(entry, dict):
                 continue
             tier = int(entry.get("tier") or 0)
             if tier <= 0 and float(entry.get("x") or 0.0) == 0.0 and float(entry.get("y") or 0.0) == 0.0:
                 continue
-            cx, cy, rad = project_mercenary_node(width, height, entry, cfg)
+            fx, fy, rad = project_mercenary_node(width, height, entry, cfg)
             is_large = bool(entry.get("large", tier in (0, 1, 3)))
             label = (entry.get("en") if english else entry.get("zh")) or entry.get("key") or ""
-            projected.append((cx, cy, rad, tier, is_large, label))
-
-        snapped_deltas = []
-        snapped_pts = []
-        for cx, cy, rad, tier, is_large, label in projected:
-            sx, sy, ok = _snap_single_node(gray, cx, cy, rad, is_large, search_r)
-            if ok:
-                snapped_deltas.append((sx - cx, sy - cy))
-            snapped_pts.append((sx, sy, ok, cx, cy, rad, tier, is_large, label))
-
-        med_dx = med_dy = 0.0
-        if len(snapped_deltas) >= 2:
-            arr = np.asarray(snapped_deltas, dtype=np.float32)
-            med_dx, med_dy = float(np.median(arr[:, 0])), float(np.median(arr[:, 1]))
-
-        for sx, sy, ok, cx, cy, rad, tier, is_large, label in snapped_pts:
-            fx = sx if ok else (cx + med_dx)
-            fy = sy if ok else (cy + med_dy)
             if not (rad < fx < width - rad and rad < fy < height - rad):
                 continue
             if _overlaps_box(fx - rad, fy - rad, fx + rad, fy + rad, tooltip_box):

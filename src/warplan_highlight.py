@@ -17,7 +17,7 @@ from mercenary_warplan_data import (
 from res_scale import overlay_px
 from skill_highlight import _subpixel_peak
 
-WARPLAN_COLOR = "#ffd266"
+WARPLAN_COLOR = "#85d6a5"  # Matches paragon_highlight.PARAGON_COLOR
 WARPLAN_ACTIVE_COLOR = "#6ef0c8"
 
 # Calibrated aspect-ratio-invariant right-sidebar layout table for Diablo IV's War Plans / Activities
@@ -226,8 +226,50 @@ def project_warplan_nodes(width, height, tree, layout=None):
     return out
 
 
-def _snap_warplan_nodes(gray, projected_map, viewport, search_r):
-    """Consensus multi-node contrast snap over visible nodes in a War Plan tree."""
+_rim_kernel_cache = {}
+
+
+def _warplan_rim_kernels(full_h):
+    """Cached oriented radial bevel kernels matching War Plan circular metallic rims."""
+    r_in = full_h * 0.0209
+    r_out = full_h * 0.0241
+    sigma = max(0.85, full_h * 0.0012)
+    k_half = int(np.ceil(r_out + 2.5 * sigma))
+    key = (k_half, round(r_in, 2), round(r_out, 2), round(sigma, 2))
+    cached = _rim_kernel_cache.get(key)
+    if cached is not None:
+        return cached
+    k_sz = 2 * k_half + 1
+    yy, xx = np.mgrid[0:k_sz, 0:k_sz] - k_half
+    rr = np.hypot(xx, yy)
+    inv_r = np.where(rr > 1e-3, 1.0 / np.maximum(rr, 1e-3), 0.0)
+    ux, uy = xx * inv_r, yy * inv_r
+    # Metallic circular bevel: dark interior -> bright rim (+dI/dr at r_in) -> dark outer (-dI/dr at r_out).
+    dr = (
+        np.exp(-0.5 * ((rr - r_in) / sigma) ** 2)
+        - np.exp(-0.5 * ((rr - r_out) / sigma) ** 2)
+    )
+    # Exclude bottom arc (50..130 deg) so the game's bright '0/3' rank text never pulls the lock vertically.
+    ang = np.arctan2(yy, xx)
+    dr *= ~((ang > np.radians(50)) & (ang < np.radians(130)))
+    kx = (dr * ux).astype(np.float32)
+    ky = (dr * uy).astype(np.float32)
+    knorm = float(np.sqrt((kx * kx + ky * ky).sum())) + 1e-6
+    kx /= knorm
+    ky /= knorm
+    if len(_rim_kernel_cache) > 16:
+        _rim_kernel_cache.clear()
+    _rim_kernel_cache[key] = (kx, ky, k_half)
+    return kx, ky, k_half
+
+
+def _snap_warplan_nodes(gray, projected_map, viewport, search_r, full_h=None):
+    """Consensus multi-node oriented bevel-ring snap over visible War Plan nodes.
+
+    Uses the circular metallic rim radial gradient instead of a bright-blob DoG filter,
+    preventing bright inner glyphs, connector lines, or '0/3' rank labels from dragging
+    highlights toward search-box corners.
+    """
     if gray is None or not projected_map or search_r < 2:
         return 0.0, 0.0, False
     left, top, right, bottom = viewport
@@ -236,38 +278,59 @@ def _snap_warplan_nodes(gray, projected_map, viewport, search_r):
     if min(ch, cw) < 32:
         return 0.0, 0.0, False
 
-    sample_r = next(iter(projected_map.values()))[2]
-    sigma_bg = max(3.0, sample_r * 0.95)
-    sigma_fg = max(1.5, sample_r * 0.42)
-    crop_f = crop.astype(np.float32)
-    pos = np.maximum(0.0, crop_f - cv2.GaussianBlur(crop_f, (0, 0), sigma_bg))
-    resp = cv2.GaussianBlur(pos, (0, 0), sigma_fg)
+    base_h = float(full_h if full_h is not None else gray.shape[0])
+    ds = 2 if base_h > 1200 else 1
+    if ds > 1:
+        work = cv2.resize(crop, (max(1, cw // ds), max(1, ch // ds)), interpolation=cv2.INTER_AREA)
+    else:
+        work = crop
+    wh, ww = work.shape[:2]
+    sr = max(2, int(round(search_r / ds)))
+    kx, ky, k_half = _warplan_rim_kernels(base_h / ds)
 
-    shifts = []
-    for px, py, rad, _root, _mr, _zh, _en in projected_map.values():
-        lx, ly = px - left, py - top
-        x0, x1 = max(0, round(lx - search_r)), min(cw, round(lx + search_r) + 1)
-        y0, y1 = max(0, round(ly - search_r)), min(ch, round(ly + search_r) + 1)
-        if x1 - x0 < 5 or y1 - y0 < 5:
-            continue
-        sub = resp[y0:y1, x0:x1]
-        _, peak, _, (mx, my) = cv2.minMaxLoc(sub)
-        med = float(np.median(sub))
-        if peak < max(10.0, med + 5.5):
-            continue
-        dx_s, dy_s = _subpixel_peak(sub, mx, my)
-        shifts.append(((x0 + mx + dx_s) - lx, (y0 + my + dy_s) - ly))
+    sm = cv2.GaussianBlur(work.astype(np.float32), (3, 3), 0.7)
+    gx = cv2.Sobel(sm, cv2.CV_32F, 1, 0, ksize=3)
+    gy = cv2.Sobel(sm, cv2.CV_32F, 0, 1, ksize=3)
 
-    if len(shifts) < 3:
+    grid_n = 2 * sr + 1
+    acc = np.zeros((grid_n, grid_n), dtype=np.float32)
+    res_xs = []
+    res_ys = []
+    used = 0
+    pad = k_half + sr
+    for px, py, _rad, is_root, _mr, _zh, _en in projected_map.values():
+        if is_root:
+            continue
+        lx, ly = (px - left) / ds, (py - top) / ds
+        cx_i, cy_i = int(round(lx)), int(round(ly))
+        x0, x1 = cx_i - pad, cx_i + pad + 1
+        y0, y1 = cy_i - pad, cy_i + pad + 1
+        if x0 < 0 or y0 < 0 or x1 > ww or y1 > wh:
+            continue
+        score = (
+            cv2.matchTemplate(gx[y0:y1, x0:x1], kx, cv2.TM_CCORR)
+            + cv2.matchTemplate(gy[y0:y1, x0:x1], ky, cv2.TM_CCORR)
+        )
+        s_std = float(np.std(score))
+        if s_std < 1e-3:
+            continue
+        # Per-node z-normalization ensures dim unallocated nodes vote equally with bright ones.
+        acc += (score - float(np.mean(score))) / s_std
+        res_xs.append(cx_i - lx)
+        res_ys.append(cy_i - ly)
+        used += 1
+
+    if used < 3:
         return 0.0, 0.0, False
-    arr = np.asarray(shifts, dtype=np.float32)
-    diff = arr[:, None, :] - arr[None, :, :]
-    agree = (diff * diff).sum(axis=2) <= 25.0  # 5px consensus radius
-    inliers = agree[int(agree.sum(axis=1).argmax())]
-    if int(inliers.sum()) < max(3, len(shifts) // 3):
+    mean_acc = acc / used
+    _, peak, _, (mx, my) = cv2.minMaxLoc(mean_acc)
+    # Reject weak matches and boundary-clipped peaks so highlights never jump to +/-search_r.
+    if peak < 1.8 or mx <= 0 or mx >= grid_n - 1 or my <= 0 or my >= grid_n - 1:
         return 0.0, 0.0, False
-    med = np.median(arr[inliers], axis=0)
-    return float(med[0]), float(med[1]), True
+    dx_s, dy_s = _subpixel_peak(mean_acc, mx, my)
+    dx = ((mx + dx_s) - sr + float(np.mean(res_xs))) * ds
+    dy = ((my + dy_s) - sr + float(np.mean(res_ys))) * ds
+    return float(dx), float(dy), True
 
 
 def _overlaps_box(x0, y0, x1, y1, box):
@@ -323,7 +386,7 @@ def warplan_markers(
     active_tree = trees_by_key.get(canon_active) if canon_active else None
     if active_tree is not None and active_tree.get("nodes") and active_tree.get("targets"):
         projected = project_warplan_nodes(width, height, active_tree, cfg)
-        snap_dx, snap_dy, _snapped = _snap_warplan_nodes(gray, projected, viewport, search_r)
+        snap_dx, snap_dy, _snapped = _snap_warplan_nodes(gray, projected, viewport, search_r, full_h=height)
         left, top, right, bottom = viewport
         targets = active_tree.get("targets") or {}
         for nid, rank in targets.items():
