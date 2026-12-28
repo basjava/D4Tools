@@ -68,7 +68,6 @@ jobs:
         shell: bash
         run: |
           mkdir -p dist_upload
-          cp dist/D4Tools.exe "dist_upload/D4Tools-${{ steps.version.outputs.version }}-${{ steps.version.outputs.sha }}.exe"
           cp dist/D4Tools.exe dist_upload/D4Tools.exe
 
       - name: Upload EXE artifact
@@ -77,7 +76,6 @@ jobs:
           name: ${{ steps.version.outputs.artifact_name }}
           path: |
             dist_upload/D4Tools.exe
-            dist_upload/D4Tools-${{ steps.version.outputs.version }}-${{ steps.version.outputs.sha }}.exe
           if-no-files-found: error
           retention-days: 30
 
@@ -117,6 +115,5 @@ jobs:
         with:
           files: |
             dist_upload/D4Tools.exe
-            dist_upload/D4Tools-${{ needs.build.outputs.version }}-${{ needs.build.outputs.sha }}.exe
           generate_release_notes: true
           body_path: release-notes.md
