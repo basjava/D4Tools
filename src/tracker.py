@@ -1,6 +1,7 @@
 """Register the game map to Helltides terrain and follow it between searches."""
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
+import logging
 import time
 
 import cv2
@@ -14,7 +15,10 @@ STATIC_RELOCK_SECONDS = 5.0
 UNLOCKED_SEARCH_SECONDS = 1.0
 UNLOCKED_MAX_BACKOFF = 5.0
 MAX_TRACK_SECONDS = 1.4
-MAX_RELOCK_FRAME_AGE = 0.55
+MAX_RELOCK_FRAME_AGE = 1.0
+MAX_STATIC_RELOCK_AGE = 2.0
+_STATIC_RELOCK_UNCHANGED = 0.90
+_STALE_LOG_INTERVAL = 5.0
 MAX_FLOW_POINTS = 160
 SIFT_FEATURES = 1400
 _THUMB_SIZE = (200, 128)
@@ -70,11 +74,10 @@ def fit(terrain, screen, minimum, coverage, tolerance=3.5):
 class MapTracker:
     def __init__(self, maps):
         self.sift = cv2.SIFT_create(nfeatures=SIFT_FEATURES, contrastThreshold=0.027)
-        self.matcher = cv2.BFMatcher(cv2.NORM_L2)
         self.regions = []
         for name, image, markers, *extra in maps:
             kinds = extra[0] if extra else ("worm",) * len(markers)
-            # Store compact uint8 descriptors (~2.5 MB total vs ~57 MB for 7 FLANN KD-trees).
+            # Keep every octave in original map pixels with FLANN KD-trees (trees=4) for fast matching.
             points, features = [], []
             for ratio in (1., .28):
                 layer = image if ratio == 1 else cv2.resize(
@@ -84,10 +87,13 @@ class MapTracker:
                     continue
                 points.extend(((k.pt[0] + .5) / ratio - .5, (k.pt[1] + .5) / ratio - .5,
                                k.angle, k.size / ratio) for k in keys)
-                features.append(np.clip(np.rint(desc), 0, 255).astype(np.uint8))
+                features.append(desc)
             if len(points) < 2:
                 continue
-            self.regions.append((name, np.float32(points), np.vstack(features), markers, kinds))
+            index = cv2.FlannBasedMatcher(dict(algorithm=1, trees=4), dict(checks=32))
+            index.add([np.vstack(features)])
+            index.train()
+            self.regions.append((name, np.float32(points), index, markers, kinds))
         self.executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="world-map")
         self.pending = None
         self.generation = 0
@@ -107,6 +113,7 @@ class MapTracker:
         self.locks = {}
         self.last_search = float("-inf")
         self.fail_backoff = UNLOCKED_SEARCH_SECONDS
+        self._last_stale_log = float("-inf")
         self.generation += 1
         if self.pending and self.pending.cancel():
             self.pending = None
@@ -132,9 +139,9 @@ class MapTracker:
             descriptors = np.vstack((descriptors, desc))
         screen = np.float32([point.pt for point in keypoints])
         locks = {}
-        for name, terrain, train_u8, markers, kinds in self.regions:
+        for name, terrain, index, markers, kinds in self.regions:
             matched = {}
-            for pair in self.matcher.knnMatch(descriptors, train_u8.astype(np.float32), k=2):
+            for pair in index.knnMatch(descriptors, k=2):
                 if len(pair) != 2:
                     continue
                 first, second = pair
@@ -300,11 +307,12 @@ class MapTracker:
         return moved
 
     @staticmethod
-    def _advance(locks, previous, image, now, prev_thumb=None, curr_thumb=None):
+    def _advance(locks, previous, image, now, prev_thumb=None, curr_thumb=None,
+                 max_age=MAX_TRACK_SECONDS):
         if previous is None or previous.shape != image.shape:
             return {}
         tracked = [lock for lock in locks.values()
-                   if now - lock.verified_at <= MAX_TRACK_SECONDS and len(lock.screen)]
+                   if now - lock.verified_at <= max_age and len(lock.screen)]
         if not tracked:
             return {}
         # Estimate coarse pan/zoom via 5-patch correlation so PyrLK tracks >250px/frame drags
@@ -358,7 +366,13 @@ class MapTracker:
             job_thumb = extra[0] if extra else None
             self.pending = None
             if generation == self.generation:
-                if locks and now - captured_at <= MAX_RELOCK_FRAME_AGE:
+                age = now - captured_at
+                same_scene = (
+                    job_thumb is not None
+                    and unchanged_fraction(job_thumb, thumb) >= _STATIC_RELOCK_UNCHANGED
+                )
+                age_limit = MAX_STATIC_RELOCK_AGE if same_scene else MAX_RELOCK_FRAME_AGE
+                if locks and age <= age_limit:
                     # Attach the SIFT capture frame as the keyframe anchor for zero-drift tracking.
                     anchored = {
                         name: (
@@ -375,13 +389,33 @@ class MapTracker:
                     # The asynchronous search describes a past capture. Only use it
                     # after matching that capture to the current frame; a bad bridge
                     # must never replace the latest incremental track.
-                    moved.update(self._advance(
+                    bridged = self._advance(
                         anchored, relock_frame, image, now,
                         prev_thumb=job_thumb, curr_thumb=thumb,
-                    ))
+                        max_age=max(MAX_TRACK_SECONDS, age_limit),
+                    )
+                    if age > MAX_RELOCK_FRAME_AGE:
+                        bridged = {
+                            name: Lock(
+                                lock.region, lock.terrain, lock.screen, lock.markers, lock.kinds,
+                                lock.matrix, now,
+                                anchor_frame=lock.anchor_frame,
+                                anchor_terrain=lock.anchor_terrain,
+                                anchor_screen=lock.anchor_screen,
+                            )
+                            for name, lock in bridged.items()
+                        }
+                    moved.update(bridged)
                     self.last_failed_thumb = None
                     self.fail_backoff = UNLOCKED_SEARCH_SECONDS
-                elif not locks and not moved:
+                elif locks:
+                    if now - self._last_stale_log >= _STALE_LOG_INTERVAL:
+                        self._last_stale_log = now
+                        logging.info(
+                            "Discarded stale world map relock (age=%.2fs, limit=%.2fs, same_scene=%s, regions=%d)",
+                            age, age_limit, same_scene, len(locks),
+                        )
+                elif not moved:
                     self.last_failed_thumb = job_thumb
                     self.fail_backoff = min(UNLOCKED_MAX_BACKOFF, self.fail_backoff * 2.0)
 
