@@ -17,7 +17,7 @@ jobs:
         env:
           GITEE_TOKEN: ${{ secrets.GITEE_TOKEN }}
         run: |
-          git remote add gitee "https://zhendou:${GITEE_TOKEN}@gitee.com/zhendou/D4Tools.git"
+          git remote add gitee "https://basjava:${GITEE_TOKEN}@gitee.com/basjava/D4Tools.git"
           git push gitee main --force
           git push gitee --tags --force
   sync-release:
