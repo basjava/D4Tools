@@ -18,7 +18,7 @@ import uuid
 
 GH_REPO = os.environ.get("GITHUB_REPOSITORY", "basjava/D4Tools")
 GH_TOKEN = os.environ.get("GITHUB_TOKEN", "")
-GITEE_OWNER = "zhendou"
+GITEE_OWNER = "basjava"
 GITEE_REPO = "D4Tools"
 GITEE_TOKEN = os.environ["GITEE_TOKEN"]
 GITEE_API = f"https://gitee.com/api/v5/repos/{GITEE_OWNER}/{GITEE_REPO}"
