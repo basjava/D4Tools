@@ -11,6 +11,17 @@ from urllib.request import Request, urlopen
 from aspects_data import lookup_aspect
 from build_guide import extract_d4builds_guide
 import maxroll
+from mercenary_warplan_data import (
+    canonical_mercenary_key,
+    canonical_opportunity,
+    canonical_warplan_key,
+    editor_to_screen,
+    infer_mercenary_tier_slot_from_pos,
+    norm_token,
+    normalize_mercenary_profile,
+    normalize_warplan_tree,
+    sort_warplan_trees,
+)
 from paragon_highlight import prepare_board
 
 D4BUILDS_SITE = "https://d4builds.gg"
@@ -392,6 +403,246 @@ def _clean_d4b_stat(text):
     return text
 
 
+def _convert_d4b_mercenary(raw_merc, static_data):
+    if not isinstance(raw_merc, dict) or not raw_merc:
+        return None
+    mr = (static_data or {}).get("maxroll") or {}
+    min_data = mr.get("min") or {}
+    zh_skills = (mr.get("zh") or {}).get("skills") or {}
+    en_skills = (mr.get("en") or {}).get("skills") or {}
+    trees = min_data.get("skillTrees") or {}
+    rewards = min_data.get("skillTreeRewards") or {}
+
+    primary_src = raw_merc.get("primary") or raw_merc.get("hired") or raw_merc.get("mercenary") or raw_merc.get("id") or ""
+    if isinstance(primary_src, dict):
+        primary_raw = primary_src.get("name") or primary_src.get("id") or primary_src.get("key") or ""
+        raw_skills = primary_src.get("selectedSkills") or primary_src.get("skills") or primary_src.get("tree") or ()
+    else:
+        primary_raw = primary_src
+        raw_skills = (
+            raw_merc.get("selectedSkills")
+            or raw_merc.get("skills")
+            or raw_merc.get("spentMap")
+            or raw_merc.get("tree")
+            or ()
+        )
+    reinf_src = raw_merc.get("reinforcement") or raw_merc.get("support") or ""
+    reinf_skill_raw = raw_merc.get("reinforcementSkill") or raw_merc.get("skill") or ""
+    opp_raw = raw_merc.get("opportunity") or raw_merc.get("trigger") or ""
+    if isinstance(reinf_src, dict):
+        reinf_raw = reinf_src.get("name") or reinf_src.get("mercenary") or reinf_src.get("id") or ""
+        reinf_skill_raw = reinf_skill_raw or reinf_src.get("skill") or reinf_src.get("ability") or ""
+        opp_raw = opp_raw or reinf_src.get("opportunity") or reinf_src.get("trigger") or ""
+    else:
+        reinf_raw = reinf_src
+    if not any((primary_raw, reinf_raw, raw_skills, reinf_skill_raw, opp_raw)):
+        return None
+
+    primary_key = canonical_mercenary_key(primary_raw) or str(primary_raw).strip()
+    reinforce_key = canonical_mercenary_key(reinf_raw) or str(reinf_raw).strip()
+
+    # Build canonical nodes & name lookup from Maxroll's Mercenary_* skill tree if available.
+    nodes = []
+    by_token = {}
+    raw_tree_nodes = (trees.get(primary_key) or {}).get("nodes") or ()
+    for n in raw_tree_nodes:
+        if not isinstance(n, dict) or n.get("id") is None or not isinstance(n.get("pos"), dict):
+            continue
+        pos = n["pos"]
+        rid = str(n.get("rewardId") or "")
+        tier, slot = infer_mercenary_tier_slot_from_pos(pos.get("x", 0.0), pos.get("y", 0.0))
+        if not rid and tier != 0:
+            continue
+        rew = rewards.get(rid) or {}
+        power = str(rew.get("power") or rid or n["id"])
+        sx, sy = editor_to_screen(pos.get("x", 0.0), pos.get("y", 0.0))
+        is_large = (rew.get("type") == 0) if rid else (tier == 0)
+        n_zh = str((zh_skills.get(power) or {}).get("name") or "")
+        n_en = str((en_skills.get(power) or {}).get("name") or n_zh or power)
+        n_zh = n_zh or n_en
+        nodes.append((power, sx, sy, is_large, tier, slot, n_zh, n_en))
+        entry = (power, tier, slot, is_large, sx, sy, n_zh, n_en)
+        for tok in (str(n["id"]), power, n_en, n_zh):
+            nt = norm_token(tok)
+            if nt:
+                by_token[nt] = entry
+
+    sel_items = list(raw_skills.keys()) if isinstance(raw_skills, dict) else list(raw_skills or ())
+    selected = []
+    for item in sel_items:
+        if isinstance(raw_skills, dict) and not raw_skills.get(item):
+            continue
+        raw_s = str(item or "").strip()
+        if not raw_s:
+            continue
+        hit = by_token.get(norm_token(raw_s))
+        if hit:
+            power, tier, slot, is_large, sx, sy, n_zh, n_en = hit
+            if tier == 0:
+                continue
+            selected.append({
+                "key": power, "zh": n_zh, "en": n_en,
+                "tier": tier, "slot": slot, "large": is_large, "x": sx, "y": sy,
+            })
+        else:
+            selected.append({
+                "key": raw_s, "zh": raw_s, "en": raw_s,
+                "tier": 0, "slot": 0, "large": False, "x": 0.0, "y": 0.0,
+            })
+
+    reinf_skill_str = str(reinf_skill_raw or "").strip()
+    reinf_zh = reinf_skill_str
+    reinf_en = reinf_skill_str
+    if reinf_skill_str:
+        nt = norm_token(reinf_skill_str)
+        for sk_key, sk_en in en_skills.items():
+            if isinstance(sk_en, dict) and norm_token(sk_en.get("name")) == nt:
+                reinf_en = str(sk_en.get("name") or reinf_skill_str)
+                reinf_zh = str((zh_skills.get(sk_key) or {}).get("name") or reinf_en)
+                break
+
+    opp_key, opp_zh, opp_en, opp_kind, opp_idx = canonical_opportunity(opp_raw)
+    return normalize_mercenary_profile(
+        primary=primary_key,
+        nodes=nodes,
+        selected=selected,
+        reinforcement=reinforce_key,
+        reinforcement_skill=reinf_skill_str,
+        reinforcement_skill_zh=reinf_zh,
+        reinforcement_skill_en=reinf_en,
+        opportunity=opp_key,
+        opportunity_zh=opp_zh,
+        opportunity_en=opp_en,
+        opportunity_kind=opp_kind,
+        opportunity_index=opp_idx,
+    )
+
+
+def _convert_d4b_warplans(raw_warplans, raw_leveling, static_data):
+    if not raw_warplans and not raw_leveling:
+        return ()
+    mr = (static_data or {}).get("maxroll") or {}
+    min_data = mr.get("min") or {}
+    trees_meta = min_data.get("skillTrees") or {}
+    rewards = min_data.get("skillTreeRewards") or {}
+    zh_skills = (mr.get("zh") or {}).get("skills") or {}
+    en_skills = (mr.get("en") or {}).get("skills") or {}
+    d2_wp_zh = {
+        str(g.get("key") or ""): g
+        for g in (mr.get("warplan_zh") or ())
+        if isinstance(g, dict) and g.get("key")
+    }
+    d2_wp_en = {
+        str(g.get("key") or ""): g
+        for g in (mr.get("warplan_en") or ())
+        if isinstance(g, dict) and g.get("key")
+    }
+
+    source_map = {}
+    if isinstance(raw_warplans, dict):
+        source_map.update(raw_warplans)
+    if isinstance(raw_leveling, dict):
+        for k, v in raw_leveling.items():
+            if k not in source_map or not source_map[k]:
+                source_map[k] = v
+
+    out = []
+    for raw_key, raw_val in source_map.items():
+        if not raw_val:
+            continue
+        canon_key = canonical_warplan_key(raw_key) or str(raw_key)
+        nodes = []
+        by_token = {}
+        d2_zh = d2_wp_zh.get(canon_key) or {}
+        d2_en = d2_wp_en.get(canon_key) or {}
+        if d2_zh.get("nodes") or d2_en.get("nodes"):
+            en_by_id = {
+                str(n.get("id")): n for n in (d2_en.get("nodes") or ()) if isinstance(n, dict) and n.get("id") is not None
+            }
+            for n in (d2_zh.get("nodes") or d2_en.get("nodes") or ()):
+                if not isinstance(n, dict) or n.get("id") is None:
+                    continue
+                nid = str(n["id"])
+                pos = n.get("pos") if isinstance(n.get("pos"), dict) else {}
+                sx, sy = editor_to_screen(pos.get("x", 0.0), pos.get("y", 0.0))
+                is_root = str(n.get("type") or "").lower() == "root" or bool(n.get("root"))
+                mrank = int(n.get("ranks") or 1)
+                n_zh = str(n.get("name") or "")
+                n_en = str((en_by_id.get(nid) or {}).get("name") or n.get("engName") or n_zh)
+                nodes.append((nid, sx, sy, is_root, mrank, n_zh, n_en))
+                for tok in (nid, n.get("power"), n_en, n_zh):
+                    nt = norm_token(tok)
+                    if nt:
+                        by_token[nt] = nid
+        elif canon_key in trees_meta:
+            for n in (trees_meta[canon_key].get("nodes") or ()):
+                if not isinstance(n, dict) or n.get("id") is None:
+                    continue
+                nid = str(n["id"])
+                pos = n.get("pos") if isinstance(n.get("pos"), dict) else {}
+                sx, sy = editor_to_screen(pos.get("x", 0.0), pos.get("y", 0.0))
+                rid = str(n.get("rewardId") or "")
+                is_root = not rid
+                rew = rewards.get(rid) or {}
+                power = str(rew.get("power") or rid)
+                mrank = int(rew.get("ranks") or 1)
+                n_zh = str((zh_skills.get(power) or {}).get("name") or "")
+                n_en = str((en_skills.get(power) or {}).get("name") or n_zh or power)
+                nodes.append((nid, sx, sy, is_root, mrank, n_zh or n_en, n_en))
+                for tok in (nid, rid, power, n_en, n_zh):
+                    nt = norm_token(tok)
+                    if nt:
+                        by_token[nt] = nid
+
+        targets = {}
+        if isinstance(raw_val, dict):
+            for nk, nv in raw_val.items():
+                try:
+                    rank = int(nv)
+                except (TypeError, ValueError):
+                    continue
+                if rank > 0:
+                    mapped = by_token.get(norm_token(nk), str(nk))
+                    targets[mapped] = rank
+        elif isinstance(raw_val, list):
+            for entry in raw_val:
+                if isinstance(entry, dict):
+                    nk = str(entry.get("id") or entry.get("name") or "").strip()
+                    rank = int(entry.get("rank") or entry.get("points") or 1)
+                    if nk and rank > 0:
+                        mapped = by_token.get(norm_token(nk), nk)
+                        targets[mapped] = targets.get(mapped, 0) + rank
+                else:
+                    nk = str(entry or "").strip()
+                    if nk:
+                        mapped = by_token.get(norm_token(nk), nk)
+                        targets[mapped] = targets.get(mapped, 0) + 1
+        elif isinstance(raw_val, str) and nodes:
+            # Radix-36 rank string indexed by non-root node order (matching D4Builds skillTree encoding).
+            non_root = [n for n in nodes if not n[3]]
+            for idx_ch, ch in enumerate(raw_val):
+                if idx_ch >= len(non_root):
+                    break
+                try:
+                    rank = int(ch, _RADIX36)
+                except ValueError:
+                    rank = 0
+                if rank > 0:
+                    targets[non_root[idx_ch][0]] = rank
+
+        if not targets:
+            continue
+        out.append(normalize_warplan_tree(
+            key=canon_key,
+            name_zh=str(d2_zh.get("name") or ""),
+            name_en=str(d2_en.get("name") or d2_zh.get("engName") or ""),
+            max_points=d2_zh.get("maxPoints") or d2_en.get("maxPoints"),
+            nodes=nodes,
+            targets=targets,
+        ))
+    return sort_warplan_trees(out)
+
+
 def parse_d4builds_profile(build_doc, var_index=0, static_data=None):
     """Parse decoded D4Builds Firestore build document into (title, profiles, items)."""
     if not isinstance(build_doc, dict) or not build_doc.get("class"):
@@ -531,6 +782,14 @@ def parse_d4builds_profile(build_doc, var_index=0, static_data=None):
             class_name, _field("skillTree") or "", static_data,
         )
         paragon_data = _convert_d4b_paragon(class_name, _field("paragon"), static_data)
+        mercenary_data = _convert_d4b_mercenary(
+            _field("mercenary") or _field("mercenaries"), static_data,
+        )
+        war_plans_data = _convert_d4b_warplans(
+            _field("warplans") or _field("warPlans"),
+            _field("warplanLevelingOrder"),
+            static_data,
+        )
 
         profiles.append({
             "name": v_name,
@@ -541,6 +800,8 @@ def parse_d4builds_profile(build_doc, var_index=0, static_data=None):
             "specialization": _field("expertise") or _field("specialization"),
             "talismans": [entry["key"] for entry in talismans_data if entry.get("key")],
             "talismans_data": talismans_data,
+            "mercenary": mercenary_data,
+            "war_plans": war_plans_data,
             "screenNodes": screen_nodes,
             "guide": extract_d4builds_guide(build_doc, variant),
             "_default": v_idx == default_idx,

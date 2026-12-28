@@ -110,6 +110,29 @@ def _draw_sidebar_build(img, s, k):
     cv2.circle(img, (c, 10 * k), max(1, round(1.1 * k)), _hex_bgra("#ff9438"), -1)
 
 
+def _draw_mercenary(img, s, k):
+    c = s // 2
+    shield = np.array(
+        [[3 * k, 3 * k], [13 * k, 3 * k], [13 * k, 9 * k], [c, 14 * k], [3 * k, 9 * k]],
+        dtype=np.int32,
+    )
+    cv2.fillPoly(img, [shield], _hex_bgra("#132b26"))
+    cv2.polylines(img, [shield], True, _hex_bgra("#6ef0c8"), round(1.3 * k), cv2.LINE_AA)
+    cv2.line(img, (c, 5 * k), (c, 11 * k), _hex_bgra("#78d8ff"), round(1.2 * k), cv2.LINE_AA)
+    cv2.line(img, (5 * k, 7 * k), (11 * k, 7 * k), _hex_bgra("#78d8ff"), round(1.1 * k), cv2.LINE_AA)
+
+
+def _draw_warplan(img, s, k):
+    c = s // 2
+    pts = ((4 * k, 12 * k), (8 * k, 4 * k), (12 * k, 10 * k))
+    cv2.line(img, pts[0], pts[1], _hex_bgra("#b88a32"), round(1.1 * k), cv2.LINE_AA)
+    cv2.line(img, pts[1], pts[2], _hex_bgra("#b88a32"), round(1.1 * k), cv2.LINE_AA)
+    for px, py in pts:
+        cv2.circle(img, (px, py), round(2.2 * k), _hex_bgra("#2b1e07"), -1, cv2.LINE_AA)
+        cv2.circle(img, (px, py), round(1.6 * k), _hex_bgra("#ffd266"), -1, cv2.LINE_AA)
+    cv2.circle(img, (c, 4 * k), round(1.0 * k), _hex_bgra("#6ef0c8"), -1, cv2.LINE_AA)
+
+
 ICON_SPECS = {
     "worm": lambda i, s, k: _draw_ring(i, s, k, "#220b26", "#ef76ff", "#fff4ff"),
     "chest_mystery": lambda i, s, k: _draw_diamond(i, s, k, "#332005", "#ffd24d", "#fff7cc"),
@@ -127,6 +150,8 @@ ICON_SPECS = {
     "runes": _draw_runes,
     "bag_grid": _draw_bag_grid,
     "sidebar_build": _draw_sidebar_build,
+    "mercenary_highlight": _draw_mercenary,
+    "warplan_highlight": _draw_warplan,
 }
 
 

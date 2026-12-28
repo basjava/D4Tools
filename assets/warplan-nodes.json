@@ -1,0 +1,522 @@
+{
+  "Warplans_General": {
+    "name_zh": "战争计划战术",
+    "name_en": "War Plan Tactics",
+    "nodes": {
+      "562": {
+        "zh": "地狱狂潮",
+        "en": "Helltide"
+      },
+      "748": {
+        "zh": "炼狱魔潮",
+        "en": "Infernal Hordes"
+      },
+      "749": {
+        "zh": "梦魇地下城",
+        "en": "Nightmare Dungeons"
+      },
+      "750": {
+        "zh": "巢穴首领",
+        "en": "Lair Bosses"
+      },
+      "751": {
+        "zh": "魔渊",
+        "en": "The Pit"
+      },
+      "752": {
+        "zh": "幽暗之城",
+        "en": "Undercity"
+      },
+      "754": {
+        "zh": "护身符奖励",
+        "en": "Talisman Rewards"
+      },
+      "755": {
+        "zh": "赫拉迪姆魔盒奖励",
+        "en": "Horadric Cube Rewards"
+      },
+      "756": {
+        "zh": "活动钥匙奖励",
+        "en": "Activity Key Rewards"
+      },
+      "757": {
+        "zh": "符文奖励",
+        "en": "Rune Rewards"
+      },
+      "758": {
+        "zh": "分解材料奖励",
+        "en": "Salvage Rewards"
+      },
+      "759": {
+        "zh": "宝石奖励",
+        "en": "Gem Rewards"
+      },
+      "760": {
+        "zh": "金币奖励",
+        "en": "Gold Rewards"
+      },
+      "761": {
+        "zh": "首饰奖励",
+        "en": "Jewelry Rewards"
+      },
+      "762": {
+        "zh": "武器奖励",
+        "en": "Weapon Rewards"
+      },
+      "763": {
+        "zh": "护甲奖励",
+        "en": "Armor Rewards"
+      },
+      "770": {
+        "zh": "升级地下城",
+        "en": "Escalation Dungeons"
+      },
+      "771": {
+        "zh": "大型地狱狂潮",
+        "en": "Greater Helltide"
+      }
+    }
+  },
+  "Warplans_Whispers": {
+    "name_zh": "秘语之树",
+    "name_en": "Tree of Whispers",
+    "nodes": {
+      "549": {
+        "zh": "丰饶之树",
+        "en": "Tree of Plenty"
+      },
+      "550": {
+        "zh": "腐颅盛宴",
+        "en": "Headrotten Feast"
+      },
+      "551": {
+        "zh": "辉煌垂青",
+        "en": "Resplendent Favor"
+      },
+      "560": {
+        "zh": "恶疫入侵",
+        "en": "Malignant Invasion"
+      },
+      "562": {
+        "zh": "残酷报偿",
+        "en": "Grim Retribution"
+      },
+      "690": {
+        "zh": "力量之根",
+        "en": "Roots of Power"
+      },
+      "692": {
+        "zh": "巍峨之敌",
+        "en": "Colossal Foe"
+      },
+      "712": {
+        "zh": "朴素赠礼",
+        "en": "Simple Gifts"
+      },
+      "563": {
+        "zh": "腐化根藤",
+        "en": "Corrupted Roots"
+      },
+      "728": {
+        "zh": "古树智慧",
+        "en": "Wisdom of Whispers"
+      },
+      "705": {
+        "zh": "幸运或饥荒",
+        "en": "Fortune or Famine"
+      },
+      "734": {
+        "zh": "材料财富",
+        "en": "Material Wealth"
+      },
+      "735": {
+        "zh": "冷酷秘辛",
+        "en": "Grim Mysteries"
+      },
+      "736": {
+        "zh": "混沌垂青",
+        "en": "Chaotic Favor"
+      }
+    }
+  },
+  "Warplans_NightmareDungeons": {
+    "name_zh": "梦魇地下城",
+    "name_en": "Nightmare Dungeons",
+    "nodes": {
+      "549": {
+        "zh": "分岔之路",
+        "en": "Branching Pathways"
+      },
+      "550": {
+        "zh": "无畏信念",
+        "en": "Fearless Conviction"
+      },
+      "551": {
+        "zh": "地精掉宝",
+        "en": "Goblinfall"
+      },
+      "560": {
+        "zh": "夙敌",
+        "en": "Nemesis"
+      },
+      "562": {
+        "zh": "挑战场",
+        "en": "Gauntlet"
+      },
+      "563": {
+        "zh": "赫拉迪姆猎手",
+        "en": "Horadric Hunter"
+      },
+      "688": {
+        "zh": "贪魔祭坛",
+        "en": "Altar of Avarice"
+      },
+      "690": {
+        "zh": "密文地图",
+        "en": "Cipher Maps"
+      },
+      "692": {
+        "zh": "信仰回馈",
+        "en": "Rewarded Faith"
+      },
+      "705": {
+        "zh": "贪心是福",
+        "en": "Greed is Good"
+      },
+      "712": {
+        "zh": "觉醒战利品",
+        "en": "Waking Spoils"
+      },
+      "728": {
+        "zh": "魔怪恶徒",
+        "en": "Recurring Nightmare"
+      },
+      "727": {
+        "zh": "噩梦复生",
+        "en": "Dread Revival"
+      }
+    }
+  },
+  "Warplans_Helltide": {
+    "name_zh": "地狱狂潮",
+    "name_en": "Helltide",
+    "nodes": {
+      "549": {
+        "zh": "夜幕惊骇",
+        "en": "Night Terrors"
+      },
+      "550": {
+        "zh": "地狱奖赏",
+        "en": "Hell's Prize"
+      },
+      "551": {
+        "zh": "堕落之陨",
+        "en": "Fall of the Fell"
+      },
+      "560": {
+        "zh": "血肉同胞",
+        "en": "Meat Brothers"
+      },
+      "562": {
+        "zh": "地狱之口",
+        "en": "Hellmouth"
+      },
+      "563": {
+        "zh": "可憎鼠害",
+        "en": "Wretched Vermin"
+      },
+      "688": {
+        "zh": "尘归尘",
+        "en": "Ashes to Ashes"
+      },
+      "690": {
+        "zh": "不灭余烬",
+        "en": "Undying Embers"
+      },
+      "692": {
+        "zh": "炼狱仪式",
+        "en": "Infernal Rite"
+      },
+      "705": {
+        "zh": "位面震颤",
+        "en": "Planar Tremors"
+      },
+      "712": {
+        "zh": "威吓圣坛",
+        "en": "Tainted Shrines"
+      },
+      "726": {
+        "zh": "憎恨之敌",
+        "en": "Hated Foe"
+      },
+      "727": {
+        "zh": "混沌回响",
+        "en": "Chaotic Echoes"
+      },
+      "736": {
+        "zh": "爆裂幼虫",
+        "en": "Bursting Brood"
+      },
+      "737": {
+        "zh": "扭动与腐烂",
+        "en": "Writhe and Rot"
+      },
+      "738": {
+        "zh": "血脉相连",
+        "en": "Bound by Blood"
+      },
+      "739": {
+        "zh": "鲜血气味",
+        "en": "Crimson Scent"
+      }
+    }
+  },
+  "Warplans_Undercity": {
+    "name_zh": "幽暗之城",
+    "name_en": "The Undercity",
+    "nodes": {
+      "549": {
+        "zh": "战争神像",
+        "en": "Idols of War"
+      },
+      "550": {
+        "zh": "试炼与贡品",
+        "en": "Trials and Tributes"
+      },
+      "560": {
+        "zh": "沟渠污物",
+        "en": "Gutter Filth"
+      },
+      "562": {
+        "zh": "无尽虫群",
+        "en": "Endless Swarm"
+      },
+      "563": {
+        "zh": "翡翠启示",
+        "en": "Jade Epiphany"
+      },
+      "688": {
+        "zh": "最后一搏",
+        "en": "Last Gasp"
+      },
+      "690": {
+        "zh": "先手",
+        "en": "Initiative"
+      },
+      "692": {
+        "zh": "不幸灵魂",
+        "en": "Unfortunate Souls"
+      },
+      "705": {
+        "zh": "巧手险招",
+        "en": "Thief's Gambit"
+      },
+      "712": {
+        "zh": "精细调谐",
+        "en": "Finely Tuned"
+      },
+      "551": {
+        "zh": "饰品日",
+        "en": "Bauble Day"
+      }
+    }
+  },
+  "Warplans_BossLair": {
+    "name_zh": "巢穴首领",
+    "name_en": "Lair Bosses",
+    "nodes": {
+      "549": {
+        "zh": "丰饶巢穴",
+        "en": "Lair of Plenty"
+      },
+      "550": {
+        "zh": "炼狱欺诈",
+        "en": "Infernal Deception"
+      },
+      "562": {
+        "zh": "接二连双",
+        "en": "Two by Two"
+      },
+      "563": {
+        "zh": "夙敌狂潮",
+        "en": "Nemesis Tides"
+      },
+      "688": {
+        "zh": "异域军械",
+        "en": "Exotic Armory"
+      },
+      "692": {
+        "zh": "强力夙敌",
+        "en": "Greater Nemesis"
+      },
+      "726": {
+        "zh": "符文巢穴",
+        "en": "Lair of Runes"
+      },
+      "731": {
+        "zh": "终极夙敌",
+        "en": "Ultimate Nemesis"
+      },
+      "732": {
+        "zh": "金色秘藏",
+        "en": "Golden Hoard"
+      },
+      "750": {
+        "zh": "格里戈利的博弈",
+        "en": "Grigoire's Gambit"
+      },
+      "751": {
+        "zh": "督瑞尔的入侵",
+        "en": "Duriel's Invasion"
+      },
+      "752": {
+        "zh": "破冰而出",
+        "en": "Out of the Cold"
+      },
+      "753": {
+        "zh": "齐尔之子",
+        "en": "Children of Zir"
+      },
+      "754": {
+        "zh": "阿斯塔洛斯之犬",
+        "en": "Dog of Astaroth"
+      },
+      "755": {
+        "zh": "苦痛余烬",
+        "en": "Embers of Anguish"
+      },
+      "756": {
+        "zh": "巴图克的鲜血",
+        "en": "Blood of Bartuc"
+      },
+      "757": {
+        "zh": "瓦尔申的清算",
+        "en": "Varshan's Vengeance"
+      }
+    }
+  },
+  "Warplans_InfernalHordes": {
+    "name_zh": "炼狱魔潮",
+    "name_en": "Infernal Hordes",
+    "nodes": {
+      "714": {
+        "zh": "高贵理事会",
+        "en": "Exalted Council"
+      },
+      "715": {
+        "zh": "理事会金库",
+        "en": "Council Coffers"
+      },
+      "716": {
+        "zh": "炼狱秘宝",
+        "en": "Infernal Hoard"
+      },
+      "717": {
+        "zh": "烈焰铸就",
+        "en": "Forged in Flame"
+      },
+      "718": {
+        "zh": "完美发现",
+        "en": "Flawless Find"
+      },
+      "719": {
+        "zh": "条理与疯狂",
+        "en": "Method and Madness"
+      },
+      "720": {
+        "zh": "厄运将至",
+        "en": "Impending Doom"
+      },
+      "721": {
+        "zh": "漆黑契约",
+        "en": "The Black Pact"
+      },
+      "722": {
+        "zh": "统治地狱",
+        "en": "Reign in Hell"
+      },
+      "723": {
+        "zh": "彻底混乱",
+        "en": "Total Chaos"
+      },
+      "724": {
+        "zh": "喧扰",
+        "en": "Bedlam"
+      },
+      "725": {
+        "zh": "以太脉冲",
+        "en": "Pulse of Aether"
+      },
+      "726": {
+        "zh": "湮灭教派",
+        "en": "Cult of Annihilation"
+      },
+      "727": {
+        "zh": "塔萨迈特的鳞片",
+        "en": "Scale of Tathamet"
+      },
+      "728": {
+        "zh": "魔鬼交易",
+        "en": "Devil's Deal"
+      }
+    }
+  },
+  "Warplans_Pit": {
+    "name_zh": "魔渊",
+    "name_en": "The Pit",
+    "nodes": {
+      "729": {
+        "zh": "克罗恩的迅捷",
+        "en": "Choron's Haste"
+      },
+      "730": {
+        "zh": "该死的窃贼",
+        "en": "Damned Thieves"
+      },
+      "731": {
+        "zh": "岩石之心",
+        "en": "Heart of Stone"
+      },
+      "732": {
+        "zh": "克罗恩的恩赐",
+        "en": "Choron's Blessing"
+      },
+      "733": {
+        "zh": "克罗恩的恩惠",
+        "en": "Choron's Favor"
+      },
+      "734": {
+        "zh": "克罗恩的灵魂",
+        "en": "Choron's Soul"
+      },
+      "735": {
+        "zh": "克罗恩的肉体",
+        "en": "Choron's Flesh"
+      },
+      "737": {
+        "zh": "克罗恩的捷径",
+        "en": "Choron's Shortcut"
+      },
+      "738": {
+        "zh": "被诅咒的仪式",
+        "en": "Cursed Rituals"
+      },
+      "739": {
+        "zh": "魔渊屠夫",
+        "en": "Pit Butcher"
+      },
+      "741": {
+        "zh": "被诅咒的商人",
+        "en": "Cursed Merchant"
+      },
+      "742": {
+        "zh": "诅咒祭品",
+        "en": "Cursed Offerings"
+      },
+      "743": {
+        "zh": "克罗恩的赌注",
+        "en": "Choron's Wager"
+      }
+    }
+  }
+}

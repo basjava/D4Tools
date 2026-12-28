@@ -36,6 +36,15 @@ from hotkeys import (
     resolve_hotkey_conflicts,
 )
 from hud_readout import HudSmoother, character_sidebar_tab, read_hud, right_sidebar_open
+from mercenary_highlight import (
+    MERCENARY_COLOR,
+    MERCENARY_REINF_COLOR,
+    MERCENARY_SWITCH_COLOR,
+    MercenaryTracking,
+    detect_mercenary_sidebar_visual,
+    mercenary_rapport_tab_active_visual,
+    mercenary_subpanel_open_visual,
+)
 from minimap import MinimapTracker, minimap_bounds, terrain_patch
 from skill_highlight import SkillTracking, ability_x, skill_tab_active, target_markers
 from page_ocr import PageOcrTracker, has_dark_ui_chrome
@@ -47,11 +56,17 @@ from translations import COPYRIGHT, REPOSITORY, TEXT
 from res_scale import control_scale, game_viewport, overlay_px, ui_dpi_scale
 from ui_icons import build_legend_icons
 from updates import check_latest_release
+from warplan_highlight import (
+    WARPLAN_ACTIVE_COLOR,
+    WARPLAN_COLOR,
+    WarPlanTracking,
+    detect_warplan_tab_visual,
+)
 from win_overlay import LayeredCanvas, ScreenCapture
 from world_data import REGION_SCALE
 from world_legend import WORLD_MAP_HEADER_BOTTOM, world_legend_layout_for
 
-VERSION = "0.7.15"
+VERSION = "0.7.16"
 SKILL_INTERVAL = 1 / 60
 ACTIVE_INTERVAL = 1 / 60
 MINIMAP_ACTIVE_INTERVAL = 1 / 40
@@ -187,6 +202,8 @@ def work(
     english_enabled=lambda: False,
     bag_grid_enabled=None,
     sidebar_build_enabled=None,
+    mercenary_highlight_enabled=None,
+    warplan_highlight_enabled=None,
     diagnostic_state=None,
     overlay_visible=None,
 ):
@@ -209,6 +226,8 @@ def work(
     last_paragon_tab = float("-inf")
     last_build = None
     skill_tracking = SkillTracking()
+    mercenary_tracking = MercenaryTracking()
+    warplan_tracking = WarPlanTracking()
     build_sidebar = False
     last_skill_tab = float("-inf")
     paragon_layout = None
@@ -303,6 +322,8 @@ def work(
                 last_skill_tab = float("-inf")
                 paragon_tracking.reset()
                 paragon_layout = None
+                mercenary_tracking.reset()
+                warplan_tracking.reset()
                 tooltip_box.reset()
                 hud_smoother.reset()
                 rune_icons.reset()
@@ -315,6 +336,8 @@ def work(
             enabled = map_enabled.is_set() and tracker is not None
             bag_on = bool(bag_grid_enabled and bag_grid_enabled.is_set())
             sidebar_build_on = bool(sidebar_build_enabled is None or sidebar_build_enabled.is_set())
+            mercenary_on = bool(mercenary_highlight_enabled is None or mercenary_highlight_enabled.is_set())
+            warplan_on = bool(warplan_highlight_enabled is None or warplan_highlight_enabled.is_set())
             if enabled != tracking_maps:
                 if tracker is not None:
                     tracker.reset()
@@ -372,6 +395,8 @@ def work(
             if previous_view is not None and bounds != previous_view:
                 skill_tracking.reset()
                 paragon_tracking.reset()
+                mercenary_tracking.reset()
+                warplan_tracking.reset()
                 hud_smoother.reset()
                 tooltip_box.reset()
                 rune_icons.reset()
@@ -398,9 +423,13 @@ def work(
                 last_skill_tab = float("-inf")
                 paragon_tracking.reset()
                 paragon_layout = None
+                mercenary_tracking.reset()
+                warplan_tracking.reset()
                 last_build = build
             nodes, ranks, boards, *extra = build if build else ((), {}, (), ())
-            board_plan = extra[0] if extra else ()
+            board_plan = extra[0] if len(extra) > 0 else ()
+            mercenary_target = extra[1] if len(extra) > 1 else None
+            warplan_targets = extra[2] if len(extra) > 2 else ()
             has_paragon_plan = bool(boards or board_plan)
 
             # Run ultra-fast visual tab/sidebar checks first (~0.4ms, 0 MB); invoke WinRT OCR
@@ -410,29 +439,145 @@ def work(
             vis_para_full = False if vis_para_side else paragon_tab_active(pixels)
             vis_skill_side = False if (vis_para_side or vis_para_full) else skill_tab_active(pixels, sidebar=True)
             vis_skill_full = False if (vis_para_side or vis_para_full or vis_skill_side) else skill_tab_active(pixels, sidebar=False)
+            vis_warplan_key = (
+                detect_warplan_tab_visual(pixels)
+                if not (vis_para_side or vis_para_full or vis_skill_side or vis_skill_full)
+                else ""
+            )
+            vis_merc_side = (
+                detect_mercenary_sidebar_visual(pixels)
+                if not (vis_para_side or vis_para_full or vis_skill_side or vis_skill_full or vis_warplan_key)
+                else False
+            )
             vis_sidebar = (
-                vis_para_side or vis_skill_side or right_sidebar_open(pixels)
+                vis_para_side or vis_skill_side or bool(vis_warplan_key) or vis_merc_side or right_sidebar_open(pixels)
             ) if not (vis_para_full or vis_skill_full) else False
             vis_char_tab = (
                 character_sidebar_tab(pixels, sidebar_open=True)
-                if vis_sidebar and not (vis_para_side or vis_skill_side)
+                if vis_sidebar and not (vis_para_side or vis_skill_side or vis_warplan_key or vis_merc_side)
                 else None
             )
             raw_hud_probe = None
             if not (vis_para_full or vis_skill_full or vis_sidebar):
                 raw_hud_probe = read_hud(pixels, sidebar_open=False)
             allow_fs_ocr = not bool(raw_hud_probe)
-            visual_certain = bool(vis_para_side or vis_para_full or vis_skill_side or vis_skill_full or vis_char_tab)
-            if page_ocr.has_lock or (not visual_certain and has_dark_ui_chrome(pixels, allow_fullscreen=allow_fs_ocr)):
+            visual_certain = bool(
+                vis_para_side or vis_para_full or vis_skill_side or vis_skill_full
+                or vis_char_tab or vis_warplan_key
+            )
+            if page_ocr.has_lock or (not visual_certain and (vis_merc_side or has_dark_ui_chrome(pixels, allow_fullscreen=allow_fs_ocr))):
                 ocr_page = page_ocr.update(pixels, started, allow_fullscreen=allow_fs_ocr)
             else:
                 ocr_page = None
+
+            _merc_subpanel_pages = (
+                "sidebar_mercenary_skills",
+                "sidebar_mercenary_reinforcement",
+                "mercenary_skills",
+                "mercenary_reinforcement",
+            )
+            _merc_pages = ("sidebar_mercenary_overview", *_merc_subpanel_pages)
+            _wp_pages = ("sidebar_warplan", "warplan")
+            if (ocr_page in _merc_pages or vis_merc_side) and mercenary_on and mercenary_target:
+                skill_tracking.reset()
+                paragon_tracking.reset()
+                paragon_layout = None
+                warplan_tracking.reset()
+                if vis_merc_side and mercenary_rapport_tab_active_visual(pixels):
+                    # On the '默契度' (Rapport) tab, hide all skill & reinforcement highlights.
+                    mercenary_tracking.reset()
+                    publish(window, bounds, [], "mercenary_targets", 0)
+                    last_mode = "mercenary"
+                    stopping.wait(max(0, STATIC_INTERVAL - (time.monotonic() - started)))
+                    continue
+                subpanel_open = mercenary_subpanel_open_visual(pixels)
+                if vis_merc_side and not subpanel_open:
+                    # Visually confirmed Overview page: stay locked on Overview so OCR hitting
+                    # "默契度" or "援兵" inside the overview cards never flickers to sub-panel mode.
+                    effective_merc_page = "sidebar_mercenary_overview"
+                elif ocr_page in _merc_subpanel_pages:
+                    effective_merc_page = ocr_page
+                elif subpanel_open and mercenary_tracking.last_subtab in ("skills", "reinforcement"):
+                    # Keep the active sub-panel lock while OCR re-scans (e.g. hover tooltip,
+                    # tab highlight, or spending points changing sb_sub) so highlights never blink off.
+                    effective_merc_page = (
+                        "sidebar_mercenary_reinforcement"
+                        if mercenary_tracking.last_subtab == "reinforcement"
+                        else "sidebar_mercenary_skills"
+                    )
+                elif ocr_page == "sidebar_mercenary_overview" and not subpanel_open:
+                    effective_merc_page = ocr_page
+                elif subpanel_open:
+                    # Initial sub-panel entry before OCR has locked Skills vs Reinforcement.
+                    effective_merc_page = None
+                else:
+                    effective_merc_page = "sidebar_mercenary_overview"
+                if effective_merc_page:
+                    active_box = tooltip_box.update(
+                        pixels, cursor_client_pos(left, top, width, height), started,
+                    )
+                    markers = mercenary_tracking.update(
+                        width,
+                        height,
+                        mercenary_target,
+                        effective_merc_page,
+                        ocr_texts=page_ocr.last_texts if ocr_page in _merc_pages else {},
+                        gray=None,
+                        english=english_enabled(),
+                        tooltip_box=active_box,
+                    )
+                else:
+                    markers = []
+                target_count = sum(
+                    1 for m in markers
+                    if len(m) >= 4 and isinstance(m[3], tuple) and m[3][0] in {"mercenary_node", "mercenary_slot"}
+                )
+                publish(window, bounds, markers, "mercenary_targets", target_count)
+                last_mode = "mercenary"
+                stopping.wait(max(0, STATIC_INTERVAL - (time.monotonic() - started)))
+                continue
+            if mercenary_tracking.last_subtab is not None:
+                mercenary_tracking.reset()
+
+            if (vis_warplan_key or ocr_page in _wp_pages) and warplan_on and warplan_targets:
+                skill_tracking.reset()
+                paragon_tracking.reset()
+                paragon_layout = None
+                mercenary_tracking.reset()
+                full = gray_frame()
+                active_box = tooltip_box.update(
+                    pixels, cursor_client_pos(left, top, width, height), started,
+                )
+                markers = warplan_tracking.update(
+                    width,
+                    height,
+                    warplan_targets,
+                    ocr_page=ocr_page,
+                    ocr_texts=page_ocr.last_texts if ocr_page in _wp_pages else {},
+                    gray=full,
+                    english=english_enabled(),
+                    tooltip_box=active_box,
+                    visual_key=vis_warplan_key,
+                )
+                node_count = sum(
+                    1 for m in markers
+                    if len(m) >= 4 and isinstance(m[3], tuple) and m[3][0] == "warplan_node"
+                )
+                if not node_count:
+                    node_count = sum(
+                        1 for m in markers
+                        if len(m) >= 4 and isinstance(m[3], tuple) and m[3][0] == "warplan_activity"
+                    )
+                publish(window, bounds, markers, "warplan_targets", node_count)
+                last_mode = "warplan"
+                stopping.wait(max(0, STATIC_INTERVAL - (time.monotonic() - started)))
+                continue
 
             if ocr_page == "sidebar_paragon":
                 paragon_side, paragon_open = True, has_paragon_plan
             elif ocr_page == "full_paragon":
                 paragon_side, paragon_open = False, has_paragon_plan
-            elif ocr_page in ("sidebar_skill", "full_skill", "sidebar_equip", "sidebar_talisman"):
+            elif ocr_page in ("sidebar_skill", "full_skill", "sidebar_equip", "sidebar_talisman", *_merc_pages, *_wp_pages):
                 paragon_side, paragon_open = False, False
             else:
                 paragon_side = bool(has_paragon_plan and vis_para_side)
@@ -483,7 +628,7 @@ def work(
                 sidebar, skill_open = True, bool(ranks)
             elif ocr_page == "full_skill":
                 sidebar, skill_open = False, bool(ranks)
-            elif ocr_page in ("sidebar_paragon", "full_paragon", "sidebar_equip", "sidebar_talisman"):
+            elif ocr_page in ("sidebar_paragon", "full_paragon", "sidebar_equip", "sidebar_talisman", *_merc_pages, *_wp_pages):
                 sidebar, skill_open = False, False
             else:
                 sidebar = bool(ranks and vis_skill_side)
@@ -566,7 +711,7 @@ def work(
                     last_sidebar_tab = None
                 return extra_marks
 
-            if ocr_page in ("sidebar_equip", "sidebar_talisman", "sidebar_skill", "sidebar_paragon", "sidebar_other"):
+            if ocr_page in ("sidebar_equip", "sidebar_talisman", "sidebar_skill", "sidebar_paragon", "sidebar_other", *_merc_pages, *_wp_pages):
                 sidebar_open = True
             elif ocr_page in ("full_skill", "full_paragon"):
                 sidebar_open = False
@@ -856,6 +1001,124 @@ class Overlay:
                 self.surface.draw_text(gx + 1, by + 1, right_glyph, "#0f0b0a", size, anchor="nw")
                 self.surface.draw_text(gx, by, right_glyph, glyph_color, size, anchor="nw")
 
+    def _draw_summary_card(self, x_right, y_top, size, title, lines, accent_color):
+        if not lines and not title:
+            return
+        pad_x = max(8, round(size * .7))
+        pad_y = max(6, round(size * .5))
+        row_gap = max(4, round(size * .32))
+        title_size = max(size, round(size * 1.06))
+        line_h = round(size * 1.25)
+        title_h = round(title_size * 1.28) if title else 0
+        widths = [self.surface.measure_text(line, size)[0] for line in lines]
+        if title:
+            widths.append(self.surface.measure_text(title, title_size)[0])
+        box_w = pad_x * 2 + max(widths, default=60)
+        sec_gap = max(6, round(size * .55)) if (title and lines) else 0
+        lines_h = len(lines) * line_h + max(0, len(lines) - 1) * row_gap
+        box_h = pad_y * 2 + title_h + sec_gap + lines_h
+        left = max(4, x_right - box_w)
+        self.surface.draw_rect(left, y_top, left + box_w, y_top + box_h, fill="#D8141010", outline=accent_color, width=1)
+        tx = left + pad_x
+        cursor_y = y_top + pad_y
+        if title:
+            self.surface.draw_text(tx + 1, cursor_y + 1, title, "#0f0b0a", title_size, anchor="nw")
+            self.surface.draw_text(tx, cursor_y, title, accent_color, title_size, anchor="nw")
+            cursor_y += title_h
+            if lines:
+                div_y = cursor_y + sec_gap * 0.45
+                self.surface.draw_rect(tx, div_y, left + box_w - pad_x, div_y + 1, fill="#5c432d")
+                cursor_y += sec_gap
+        for idx, line in enumerate(lines):
+            ty = cursor_y + idx * (line_h + row_gap)
+            self.surface.draw_text(tx + 1, ty + 1, line, "#0f0b0a", size, anchor="nw")
+            self.surface.draw_text(tx, ty, line, "#efe5d5", size, anchor="nw")
+
+    def _draw_mercenary_node(self, x, y, radius, is_large, label):
+        if is_large:
+            self.surface.draw_rect(x - radius - 1, y - radius - 1, x + radius + 1, y + radius + 1, outline="#0b241d", width=5)
+            self.surface.draw_rect(x - radius, y - radius, x + radius, y + radius, outline=MERCENARY_COLOR, width=3)
+        else:
+            self.surface.draw_oval(x - radius - 1, y - radius - 1, x + radius + 1, y + radius + 1, outline="#0b241d", width=5)
+            self.surface.draw_oval(x - radius, y - radius, x + radius, y + radius, outline=MERCENARY_COLOR, width=3)
+        if label:
+            fsize = max(8, min(13, round(radius * 0.48)))
+            tw, th = self.surface.measure_text(label, fsize)
+            pad_x, pad_y = 4, 2
+            bx0 = round(x - tw * 0.5 - pad_x)
+            by0 = round(y + radius + 3)
+            self.surface.draw_rect(bx0, by0, bx0 + tw + pad_x * 2, by0 + th + pad_y * 2, fill="#D8121010", outline=MERCENARY_COLOR, width=1)
+            self.surface.draw_text(bx0 + pad_x + 1, by0 + pad_y + 1, label, "#0f0b0a", fsize, anchor="nw")
+            self.surface.draw_text(bx0 + pad_x, by0 + pad_y, label, MERCENARY_COLOR, fsize, anchor="nw")
+
+    def _draw_mercenary_slot(self, x, y, size, rw, rh, mode, label):
+        color = {
+            "switch": MERCENARY_SWITCH_COLOR,
+            "active": MERCENARY_COLOR,
+            "reinforce": MERCENARY_REINF_COLOR,
+            "skill": MERCENARY_REINF_COLOR,
+            "opportunity": MERCENARY_SWITCH_COLOR,
+        }.get(mode, MERCENARY_COLOR)
+        if rw <= 0 or rh <= 0:
+            if label:
+                fsize = max(10, round(size * 1.0))
+                tw, th = self.surface.measure_text(label, fsize)
+                pad_x, pad_y = 6, 2
+                bx0 = round(x)
+                by0 = max(2, round(y - (th + pad_y * 2) * 0.5))
+                self.surface.draw_rect(bx0, by0, bx0 + tw + pad_x * 2, by0 + th + pad_y * 2, fill="#DC141010", outline=color, width=1)
+                self.surface.draw_text(bx0 + pad_x + 1, by0 + pad_y + 1, label, "#0f0b0a", fsize, anchor="nw")
+                self.surface.draw_text(bx0 + pad_x, by0 + pad_y, label, color, fsize, anchor="nw")
+            return
+        self.surface.draw_rect(x - 1, y - 1, x + rw + 1, y + rh + 1, outline="#120d0b", width=5)
+        self.surface.draw_rect(x, y, x + rw, y + rh, outline=color, width=3)
+        if label:
+            fsize = max(8, round(size * 0.85))
+            tw, th = self.surface.measure_text(label, fsize)
+            pad_x, pad_y = 4, 1
+            bx0 = round(x)
+            by0 = max(2, round(y - th - pad_y * 2 - 2))
+            self.surface.draw_rect(bx0, by0, bx0 + tw + pad_x * 2, by0 + th + pad_y * 2, fill="#DC141010", outline=color, width=1)
+            self.surface.draw_text(bx0 + pad_x + 1, by0 + pad_y + 1, label, "#0f0b0a", fsize, anchor="nw")
+            self.surface.draw_text(bx0 + pad_x, by0 + pad_y, label, color, fsize, anchor="nw")
+
+    def _draw_warplan_node(self, x, y, radius, rank, max_rank, label, height):
+        self.surface.draw_oval(x - radius - 1, y - radius - 1, x + radius + 1, y + radius + 1, outline="#0b241d", width=5)
+        self.surface.draw_oval(x - radius, y - radius, x + radius, y + radius, outline=WARPLAN_COLOR, width=3)
+        if max_rank > 1 or rank > 1:
+            badge_size = max(8, min(overlay_px(height, 11.5, floor=10), round(radius * 0.56)))
+            rtxt = f"{rank}/{max_rank}" if max_rank > 1 else str(rank)
+            tw, th = self.surface.measure_text(rtxt, badge_size)
+            pad_x, pad_y = 4, 1
+            bx0 = round(x - tw * 0.5 - pad_x)
+            by0 = max(2, round(y - radius - th - pad_y * 2 - 4))
+            self.surface.draw_rect(bx0, by0, bx0 + tw + pad_x * 2, by0 + th + pad_y * 2, fill="#E0141010", outline=WARPLAN_COLOR, width=1)
+            self.surface.draw_text(bx0 + pad_x + 1, by0 + pad_y + 1, rtxt, "#0d0a09", badge_size, anchor="nw")
+            self.surface.draw_text(bx0 + pad_x, by0 + pad_y, rtxt, WARPLAN_COLOR, badge_size, anchor="nw")
+        elif label:
+            fsize = max(8, min(12, round(radius * 0.45)))
+            tw, th = self.surface.measure_text(label, fsize)
+            pad_x, pad_y = 4, 2
+            bx0 = round(x - tw * 0.5 - pad_x)
+            by0 = max(2, round(y - radius - th - pad_y * 2 - 4))
+            self.surface.draw_rect(bx0, by0, bx0 + tw + pad_x * 2, by0 + th + pad_y * 2, fill="#D8121010", outline=WARPLAN_COLOR, width=1)
+            self.surface.draw_text(bx0 + pad_x + 1, by0 + pad_y + 1, label, "#0f0b0a", fsize, anchor="nw")
+            self.surface.draw_text(bx0 + pad_x, by0 + pad_y, label, WARPLAN_COLOR, fsize, anchor="nw")
+
+    def _draw_warplan_activity(self, x, y, size, rw, rh, is_active, badge):
+        color = WARPLAN_ACTIVE_COLOR if is_active else WARPLAN_COLOR
+        self.surface.draw_rect(x - 1, y - 1, x + rw + 1, y + rh + 1, outline="#0b241d", width=4)
+        self.surface.draw_rect(x, y, x + rw, y + rh, outline=color, width=2)
+        if badge:
+            fsize = max(7, round(size * 0.90))
+            tw, th = self.surface.measure_text(badge, fsize)
+            pad_x, pad_y = 3, 1
+            bx0 = round(x + rw - tw - pad_x * 2 + 2)
+            by0 = round(y + rh - th - pad_y * 2 + 2)
+            self.surface.draw_rect(bx0, by0, bx0 + tw + pad_x * 2, by0 + th + pad_y * 2, fill="#E0141010", outline=color, width=1)
+            self.surface.draw_text(bx0 + pad_x + 1, by0 + pad_y + 1, badge, "#0f0b0a", fsize, anchor="nw")
+            self.surface.draw_text(bx0 + pad_x, by0 + pad_y, badge, color, fsize, anchor="nw")
+
     def _draw_world_legend(self, width, height, entries):
         size, items = self._world_legend_layout(width, height, entries)
         for kind, label, cx, cy, radius, tx, ty in items:
@@ -1058,6 +1321,30 @@ class Overlay:
                         lines = rank[0][1]
                         if lines:
                             self._draw_paragon_plan(x, y, radius, lines)
+                        continue
+                    if rank[0][0] == "mercenary_node":
+                        _, _tier, is_large, label = rank[0]
+                        self._draw_mercenary_node(x, y, radius, is_large, label)
+                        continue
+                    if rank[0][0] == "mercenary_slot":
+                        _, rw, rh, mode, label = rank[0]
+                        self._draw_mercenary_slot(x, y, radius, rw, rh, mode, label)
+                        continue
+                    if rank[0][0] == "mercenary_card":
+                        _, title, lines = rank[0]
+                        self._draw_summary_card(x, y, radius, title, lines, MERCENARY_COLOR)
+                        continue
+                    if rank[0][0] == "warplan_node":
+                        _, n_rank, max_rank, label = rank[0]
+                        self._draw_warplan_node(x, y, radius, n_rank, max_rank, label, bounds[3])
+                        continue
+                    if rank[0][0] == "warplan_activity":
+                        _, rw, rh, is_active, badge = rank[0]
+                        self._draw_warplan_activity(x, y, radius, rw, rh, is_active, badge)
+                        continue
+                    if rank[0][0] == "warplan_card":
+                        _, title, lines = rank[0]
+                        self._draw_summary_card(x, y, radius, title, lines, WARPLAN_COLOR)
                         continue
                     if rank[0][0] == "sidebar_build":
                         _, tab_kind, panel_data, tooltip_box = rank[0]
@@ -1336,6 +1623,8 @@ def main():
         prefs["timer_legion"] = bool(timer_legion.get())
         prefs["bag_grid_enabled"] = bool(bag_grid_checked.get())
         prefs["sidebar_build_enabled"] = bool(sidebar_build_checked.get())
+        prefs["mercenary_highlight_enabled"] = bool(mercenary_highlight_checked.get())
+        prefs["warplan_highlight_enabled"] = bool(warplan_highlight_checked.get())
         prefs["hotkeys_enabled"] = bool(hotkeys_checked.get())
         prefs["hotkey_toggle_overlay"] = hotkey_specs["toggle_overlay"]
         prefs["hotkey_toggle_map"] = hotkey_specs["toggle_map"]
@@ -1564,6 +1853,38 @@ def main():
         features, sidebar_build_checked, toggle_sidebar_build, "sidebar_build"
     )
 
+    mercenary_highlight_enabled = threading.Event()
+    mercenary_highlight_checked = tk.BooleanVar(value=bool(prefs.get("mercenary_highlight_enabled", True)))
+    if mercenary_highlight_checked.get():
+        mercenary_highlight_enabled.set()
+
+    def toggle_mercenary_highlight():
+        if mercenary_highlight_checked.get():
+            mercenary_highlight_enabled.set()
+        else:
+            mercenary_highlight_enabled.clear()
+        persist_settings()
+
+    mercenary_highlight_cell, mercenary_highlight_check = make_icon_checkbutton(
+        features, mercenary_highlight_checked, toggle_mercenary_highlight, "mercenary_highlight"
+    )
+
+    warplan_highlight_enabled = threading.Event()
+    warplan_highlight_checked = tk.BooleanVar(value=bool(prefs.get("warplan_highlight_enabled", True)))
+    if warplan_highlight_checked.get():
+        warplan_highlight_enabled.set()
+
+    def toggle_warplan_highlight():
+        if warplan_highlight_checked.get():
+            warplan_highlight_enabled.set()
+        else:
+            warplan_highlight_enabled.clear()
+        persist_settings()
+
+    warplan_highlight_cell, warplan_highlight_check = make_icon_checkbutton(
+        features, warplan_highlight_checked, toggle_warplan_highlight, "warplan_highlight"
+    )
+
     build_panel = create_build_panel(
         content, language, select_build, CACHE / "build-history.json",
         on_build_aspects=select_build_aspects,
@@ -1613,6 +1934,8 @@ def main():
     register_feature(timer_legion_cell, timer_legion_check, lambda strings: strings["timer_legion"])
     register_feature(bag_grid_cell, bag_grid_check, lambda strings: strings["bag_grid"])
     register_feature(sidebar_build_cell, sidebar_build_check, lambda strings: strings["sidebar_build"])
+    register_feature(mercenary_highlight_cell, mercenary_highlight_check, lambda strings: strings["mercenary_highlight"])
+    register_feature(warplan_highlight_cell, warplan_highlight_check, lambda strings: strings["warplan_highlight"])
     register_feature(timer_pos_cell, timer_pos_label, lambda strings: strings["timer_position"])
 
     layers_title, layers_frame, sync_layers = make_collapsible_section(
@@ -2044,6 +2367,8 @@ def main():
                 english_enabled=lambda: english_ui["value"],
                 bag_grid_enabled=bag_grid_enabled,
                 sidebar_build_enabled=sidebar_build_enabled,
+                mercenary_highlight_enabled=mercenary_highlight_enabled,
+                warplan_highlight_enabled=warplan_highlight_enabled,
                 diagnostic_state=diagnostic_state,
                 overlay_visible=overlay_visible,
             )
@@ -2093,7 +2418,7 @@ def main():
         )
         if not has_new and state_key == poll.last_state_key and not test_deadline and next_render_retry == 0.0:
             if bounds and visible_flag and game == current_window:
-                poll_ms = POLL_INTERACTIVE_MS if key in {"skill_targets", "paragon_targets", "world", "mini"} else POLL_ACTIVE_MS
+                poll_ms = POLL_INTERACTIVE_MS if key in {"skill_targets", "paragon_targets", "mercenary_targets", "warplan_targets", "world", "mini"} else POLL_ACTIVE_MS
             else:
                 poll_ms = POLL_IDLE_MS
             root.after(poll_ms, poll)
@@ -2105,7 +2430,7 @@ def main():
             bounds, markers = None, []
         elif game != current_window:
             bounds, markers = None, []
-        elif key not in {"skill_targets", "paragon_targets"}:
+        elif key not in {"skill_targets", "paragon_targets", "mercenary_targets", "warplan_targets"}:
             filtered = []
             enabled_map_kinds = {
                 "worm": worms_checked.get(),
@@ -2224,7 +2549,7 @@ def main():
                 if testing:
                     diagnostic_state["test"] = ("shown", None)
         if bounds or testing:
-            poll_ms = POLL_INTERACTIVE_MS if key in {"skill_targets", "paragon_targets", "world", "mini"} else POLL_ACTIVE_MS
+            poll_ms = POLL_INTERACTIVE_MS if key in {"skill_targets", "paragon_targets", "mercenary_targets", "warplan_targets", "world", "mini"} else POLL_ACTIVE_MS
         else:
             poll_ms = POLL_IDLE_MS
         root.after(poll_ms, poll)

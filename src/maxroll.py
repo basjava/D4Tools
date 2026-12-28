@@ -10,6 +10,17 @@ from urllib.request import Request, urlopen
 from aspects_data import lookup_aspect
 from build_guide import extract_maxroll_guide
 import d2core
+from mercenary_warplan_data import (
+    WARPLAN_TREE_SPECS,
+    canonical_mercenary_key,
+    canonical_opportunity,
+    canonical_warplan_key,
+    editor_to_screen,
+    infer_mercenary_tier_slot_from_pos,
+    normalize_mercenary_profile,
+    normalize_warplan_tree,
+    sort_warplan_trees,
+)
 from paragon_highlight import prepare_board
 
 MAXROLL_GAME_CDN = "https://assets-ng.maxroll.gg/d4-tools/game"
@@ -43,8 +54,9 @@ def _load_maxroll_game_data():
             affix_id_to_key[int(meta["id"])] = key
 
     affix_desc_zh, affix_desc_en = {}, {}
+    warplan_zh, warplan_en = [], []
     try:
-        _, versions = d2core.public_client(f"{d2core.SITE}/d4/planner")
+        _, versions = d2core.public_client(f"{d2core.SITE}/d4/planner?bd=1")
         version = versions[1] if versions and len(versions) > 1 else None
         if version:
             for lang, target in (("zhCN", affix_desc_zh), ("enUS", affix_desc_en)):
@@ -53,8 +65,11 @@ def _load_maxroll_game_data():
                     for entry in raw.get("affix") or ():
                         if isinstance(entry, dict) and entry.get("id") and entry.get("desc"):
                             target[int(entry["id"])] = d2core._clean_affix_desc(entry["desc"])
+            wp_static = d2core._load_warplan_static(version)
+            warplan_zh = wp_static.get("zh") or []
+            warplan_en = wp_static.get("en") or []
     except (OSError, ValueError, TypeError):
-        logging.debug("Could not cross-load D2Core affix IDs for Maxroll", exc_info=True)
+        logging.debug("Could not cross-load D2Core affix/warplan data for Maxroll", exc_info=True)
 
     return {
         "min": min_data,
@@ -63,6 +78,8 @@ def _load_maxroll_game_data():
         "affix_id_to_key": affix_id_to_key,
         "affix_desc_zh": affix_desc_zh,
         "affix_desc_en": affix_desc_en,
+        "warplan_zh": warplan_zh,
+        "warplan_en": warplan_en,
     }
 
 
@@ -266,6 +283,236 @@ def _convert_skill_steps(skill_section):
     return {"steps": new_steps}
 
 
+def _convert_maxroll_mercenary(raw_merc, game_data):
+    if not isinstance(raw_merc, dict) or not raw_merc:
+        return None
+    min_data = game_data.get("min") or {}
+    zh_data = game_data.get("zh") or {}
+    en_data = game_data.get("en") or {}
+    min_mercs = min_data.get("mercenaries") or {}
+    zh_mercs = zh_data.get("mercenaries") or {}
+    en_mercs = en_data.get("mercenaries") or {}
+    rewards = min_data.get("skillTreeRewards") or {}
+    trees = min_data.get("skillTrees") or {}
+    zh_skills = zh_data.get("skills") or {}
+    en_skills = en_data.get("skills") or {}
+
+    raw_primary = str(raw_merc.get("id") or raw_merc.get("primary") or "").strip()
+    raw_support = str(raw_merc.get("support") or raw_merc.get("reinforcement") or "").strip()
+    raw_tree_sel = raw_merc.get("tree") or raw_merc.get("skills") or ()
+    support_skills = raw_merc.get("supportSkills") or ()
+    if not any((raw_primary, raw_support, raw_tree_sel, support_skills)):
+        return None
+
+    primary_key = canonical_mercenary_key(raw_primary) or raw_primary
+    reinforce_key = canonical_mercenary_key(raw_support) or raw_support
+    p_meta = min_mercs.get(raw_primary) or {}
+    if not p_meta and primary_key:
+        for mk, mv in min_mercs.items():
+            if canonical_mercenary_key(mk) == primary_key:
+                raw_primary, p_meta = mk, mv
+                break
+    r_meta = min_mercs.get(raw_support) or {}
+    if not r_meta and reinforce_key:
+        for mk, mv in min_mercs.items():
+            if canonical_mercenary_key(mk) == reinforce_key:
+                raw_support, r_meta = mk, mv
+                break
+
+    tree_name = str(p_meta.get("tree") or primary_key)
+    raw_nodes = (trees.get(tree_name) or {}).get("nodes") or ()
+    nodes = []
+    node_by_id = {}
+    for node in raw_nodes:
+        if not isinstance(node, dict) or node.get("id") is None or not isinstance(node.get("pos"), dict):
+            continue
+        pos = node["pos"]
+        rid = str(node.get("rewardId") or "")
+        tier, slot = infer_mercenary_tier_slot_from_pos(pos.get("x", 0.0), pos.get("y", 0.0))
+        if not rid and tier != 0:
+            continue
+        rew = rewards.get(rid) or {}
+        power = str(rew.get("power") or rid or node["id"])
+        sx, sy = editor_to_screen(pos.get("x", 0.0), pos.get("y", 0.0))
+        is_large = (rew.get("type") == 0) if rid else (tier == 0)
+        n_zh = str((zh_skills.get(power) or {}).get("name") or "")
+        n_en = str((en_skills.get(power) or {}).get("name") or n_zh or power)
+        n_zh = n_zh or n_en
+        nodes.append((power, sx, sy, is_large, tier, slot, n_zh, n_en))
+        node_by_id[str(node["id"])] = (power, tier, slot, is_large, sx, sy, n_zh, n_en)
+        node_by_id[power] = (power, tier, slot, is_large, sx, sy, n_zh, n_en)
+
+    sel_ids = list(raw_tree_sel.keys()) if isinstance(raw_tree_sel, dict) else list(raw_tree_sel or ())
+    selected = []
+    for raw_nid in sel_ids:
+        if isinstance(raw_tree_sel, dict) and not raw_tree_sel.get(raw_nid):
+            continue
+        sid = str(raw_nid)
+        meta = node_by_id.get(sid)
+        if meta:
+            power, tier, slot, is_large, sx, sy, n_zh, n_en = meta
+            if tier == 0:
+                continue
+            selected.append({
+                "key": power, "zh": n_zh, "en": n_en,
+                "tier": tier, "slot": slot, "large": is_large, "x": sx, "y": sy,
+            })
+        else:
+            n_zh = str((zh_skills.get(sid) or {}).get("name") or sid)
+            n_en = str((en_skills.get(sid) or {}).get("name") or n_zh)
+            selected.append({
+                "key": sid, "zh": n_zh, "en": n_en,
+                "tier": 0, "slot": 0, "large": False, "x": 0.0, "y": 0.0,
+            })
+
+    reinf_skill = str(support_skills[0]).strip() if isinstance(support_skills, (list, tuple)) and len(support_skills) >= 1 and support_skills[0] else ""
+    opp_raw = str(support_skills[1]).strip() if isinstance(support_skills, (list, tuple)) and len(support_skills) >= 2 and support_skills[1] else ""
+    # Compute exact in-game 6-slot tray order: [Tier-1 slot 0..1, Tier-3 slot 0..3].
+    r_tree_name = str(r_meta.get("tree") or reinforce_key)
+    r_tree_nodes = (trees.get(r_tree_name) or {}).get("nodes") or ()
+    r_active_slots = []
+    for node in r_tree_nodes:
+        if not isinstance(node, dict) or not isinstance(node.get("pos"), dict):
+            continue
+        rid = str(node.get("rewardId") or "")
+        if not rid:
+            continue
+        tier, slot = infer_mercenary_tier_slot_from_pos(node["pos"].get("x", 0.0), node["pos"].get("y", 0.0))
+        if tier in (1, 3):
+            power = str((rewards.get(rid) or {}).get("power") or rid)
+            r_active_slots.append((tier, slot, power))
+    r_active_slots.sort(key=lambda item: (item[0], item[1]))
+    r_ordered_keys = [item[2] for item in r_active_slots] or [s for s in (r_meta.get("skills") or ()) if isinstance(s, str)]
+    reinf_skill_idx = next(
+        (i for i, k in enumerate(r_ordered_keys) if k.lower() == reinf_skill.lower()),
+        -1,
+    ) if reinf_skill else -1
+    reinf_skill_zh = str((zh_skills.get(reinf_skill) or {}).get("name") or reinf_skill)
+    reinf_skill_en = str((en_skills.get(reinf_skill) or {}).get("name") or reinf_skill_zh)
+
+    opp_key, opp_def_zh, opp_def_en, opp_kind, opp_idx = canonical_opportunity(opp_raw)
+    if opp_kind == "builtin":
+        opp_zh, opp_en = opp_def_zh, opp_def_en
+    else:
+        opp_zh = str((zh_skills.get(opp_raw) or {}).get("name") or opp_def_zh)
+        opp_en = str((en_skills.get(opp_raw) or {}).get("name") or opp_def_en or opp_zh)
+
+    return normalize_mercenary_profile(
+        primary=primary_key,
+        primary_zh=str((zh_mercs.get(raw_primary) or {}).get("name") or ""),
+        primary_en=str((en_mercs.get(raw_primary) or {}).get("name") or ""),
+        nodes=nodes,
+        selected=selected,
+        reinforcement=reinforce_key,
+        reinforcement_zh=str((zh_mercs.get(raw_support) or {}).get("name") or ""),
+        reinforcement_en=str((en_mercs.get(raw_support) or {}).get("name") or ""),
+        reinforcement_skill=reinf_skill,
+        reinforcement_skill_zh=reinf_skill_zh,
+        reinforcement_skill_en=reinf_skill_en,
+        reinforcement_skill_index=reinf_skill_idx,
+        opportunity=opp_key,
+        opportunity_zh=opp_zh,
+        opportunity_en=opp_en,
+        opportunity_kind=opp_kind,
+        opportunity_index=opp_idx,
+    )
+
+
+def _convert_maxroll_warplans(raw_warplans, game_data):
+    if not raw_warplans:
+        return ()
+    min_data = game_data.get("min") or {}
+    zh_data = game_data.get("zh") or {}
+    en_data = game_data.get("en") or {}
+    trees_meta = min_data.get("skillTrees") or {}
+    rewards = min_data.get("skillTreeRewards") or {}
+    zh_skills = zh_data.get("skills") or {}
+    en_skills = en_data.get("skills") or {}
+    d2_wp_zh = {
+        str(g.get("key") or ""): g
+        for g in (game_data.get("warplan_zh") or ())
+        if isinstance(g, dict) and g.get("key")
+    }
+    d2_wp_en = {
+        str(g.get("key") or ""): g
+        for g in (game_data.get("warplan_en") or ())
+        if isinstance(g, dict) and g.get("key")
+    }
+
+    # Build key -> target dict mapping from either S16 list-of-9-lists or keyed dict.
+    pairs = []
+    if isinstance(raw_warplans, list):
+        for idx, entry in enumerate(raw_warplans):
+            if idx >= len(WARPLAN_TREE_SPECS):
+                break
+            spec = WARPLAN_TREE_SPECS[idx]
+            if isinstance(entry, list) and entry:
+                counts = Counter(str(nid) for nid in entry if nid is not None)
+                pairs.append((spec["key"], dict(counts)))
+            elif isinstance(entry, dict) and entry:
+                targets = {str(k): int(v) for k, v in entry.items() if v}
+                if targets:
+                    pairs.append((spec["key"], targets))
+    elif isinstance(raw_warplans, dict):
+        for rk, entry in raw_warplans.items():
+            ckey = canonical_warplan_key(rk) or str(rk)
+            if isinstance(entry, list) and entry:
+                counts = Counter(str(nid) for nid in entry if nid is not None)
+                pairs.append((ckey, dict(counts)))
+            elif isinstance(entry, dict) and entry:
+                targets = {str(k): int(v) for k, v in entry.items() if v}
+                if targets:
+                    pairs.append((ckey, targets))
+
+    out = []
+    for canon_key, targets in pairs:
+        if not targets:
+            continue
+        nodes = []
+        d2_zh = d2_wp_zh.get(canon_key) or {}
+        d2_en = d2_wp_en.get(canon_key) or {}
+        if d2_zh.get("nodes") or d2_en.get("nodes"):
+            en_by_id = {
+                str(n.get("id")): n for n in (d2_en.get("nodes") or ()) if isinstance(n, dict) and n.get("id") is not None
+            }
+            for n in (d2_zh.get("nodes") or d2_en.get("nodes") or ()):
+                if not isinstance(n, dict) or n.get("id") is None:
+                    continue
+                nid = str(n["id"])
+                pos = n.get("pos") if isinstance(n.get("pos"), dict) else {}
+                sx, sy = editor_to_screen(pos.get("x", 0.0), pos.get("y", 0.0))
+                is_root = str(n.get("type") or "").lower() == "root" or bool(n.get("root"))
+                mrank = int(n.get("ranks") or 1)
+                n_zh = str(n.get("name") or "")
+                n_en = str((en_by_id.get(nid) or {}).get("name") or n.get("engName") or n_zh)
+                nodes.append((nid, sx, sy, is_root, mrank, n_zh, n_en))
+        elif canon_key in trees_meta:
+            for n in (trees_meta[canon_key].get("nodes") or ()):
+                if not isinstance(n, dict) or n.get("id") is None:
+                    continue
+                nid = str(n["id"])
+                pos = n.get("pos") if isinstance(n.get("pos"), dict) else {}
+                sx, sy = editor_to_screen(pos.get("x", 0.0), pos.get("y", 0.0))
+                rid = str(n.get("rewardId") or "")
+                is_root = not rid
+                rew = rewards.get(rid) or {}
+                power = str(rew.get("power") or rid)
+                mrank = int(rew.get("ranks") or 1)
+                n_zh = str((zh_skills.get(power) or {}).get("name") or "")
+                n_en = str((en_skills.get(power) or {}).get("name") or n_zh or power)
+                nodes.append((nid, sx, sy, is_root, mrank, n_zh or n_en, n_en))
+
+        out.append(normalize_warplan_tree(
+            key=canon_key,
+            name_zh=str(d2_zh.get("name") or ""),
+            name_en=str(d2_en.get("name") or d2_zh.get("engName") or ""),
+            max_points=d2_zh.get("maxPoints") or d2_en.get("maxPoints"),
+            nodes=nodes,
+            targets=targets,
+        ))
+    return sort_warplan_trees(out)
+
+
 def parse_maxroll_profile(raw, fragment="", game_data=None):
     """Parse Maxroll planner JSON envelope into normalized (title, profiles, items)."""
     envelope = json.loads(raw) if isinstance(raw, (str, bytes)) else raw
@@ -392,6 +639,8 @@ def parse_maxroll_profile(raw, fragment="", game_data=None):
 
         tree_name = _resolve_tree_name(prof, min_data)
         screen_nodes = _build_screen_nodes(tree_name, min_data) if tree_name else ()
+        mercenary_data = _convert_maxroll_mercenary(prof.get("mercenary"), game_data)
+        war_plans_data = _convert_maxroll_warplans(prof.get("warPlans"), game_data)
         profiles.append({
             "name": prof.get("name"),
             "items": gear_items,
@@ -401,6 +650,8 @@ def parse_maxroll_profile(raw, fragment="", game_data=None):
             "specialization": prof.get("specialization"),
             "talismans": [entry["key"] for entry in talismans_data if entry.get("key")],
             "talismans_data": talismans_data,
+            "mercenary": mercenary_data,
+            "war_plans": war_plans_data,
             "screenNodes": screen_nodes,
             "guide": extract_maxroll_guide(data, prof),
             "_default": p_idx == default_idx,

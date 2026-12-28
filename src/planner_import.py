@@ -16,6 +16,14 @@ from urllib.parse import parse_qs, urlsplit
 from urllib.request import Request, urlopen
 
 from build_guide import extract_generic_guide
+from mercenary_warplan_data import (
+    canonical_mercenary_key,
+    canonical_opportunity,
+    canonical_warplan_key,
+    normalize_mercenary_profile,
+    normalize_warplan_tree,
+    sort_warplan_trees,
+)
 from paragon_highlight import prepare_board
 
 LOGGER = logging.getLogger(__name__)
@@ -445,7 +453,12 @@ def _mobalytics_profile(variant, name, class_name, catalog, items, offset, guide
     skill_ranks, _points = _skills_from_object(variant)
     screen_nodes = _screen_nodes(class_name, skill_ranks, _point_clouds([variant]), catalog)
     paragon = _mobalytics_paragon(variant.get("paragon") if isinstance(variant.get("paragon"), dict) else {}, class_name, catalog)
-    profile = _profile(name, gear_items, skill_ranks, screen_nodes, paragon, _talisman_nodes(talismans), guide=guide)
+    mercenary = _extract_generic_mercenary(variant)
+    war_plans = _extract_generic_warplans(variant)
+    profile = _profile(
+        name, gear_items, skill_ranks, screen_nodes, paragon, _talisman_nodes(talismans),
+        guide=guide, mercenary=mercenary, war_plans=war_plans,
+    )
     return {}, profile
 
 
@@ -512,6 +525,8 @@ def _infinity_profile(variant, class_name, catalog, items, offset, guide=()):
         name, gear_items, skill_ranks, screen_nodes, paragon,
         _infinity_talismans(variant.get("talisman"), catalog),
         guide=guide,
+        mercenary=_extract_generic_mercenary(variant),
+        war_plans=_extract_generic_warplans(variant),
     )
 
 
@@ -570,7 +585,121 @@ def _item_record(title, slot_name, rarity, affixes, aspect_name):
     }
 
 
-def _profile(name, gear_items, skill_ranks, screen_nodes, paragon, talismans, guide=()):
+def _extract_generic_mercenary(variant):
+    if not isinstance(variant, dict):
+        return None
+    raw = variant.get("mercenary") or variant.get("mercenaries")
+    if not isinstance(raw, dict) or not raw:
+        return None
+    primary_src = raw.get("primary") or raw.get("hired") or raw.get("id") or raw.get("name") or ""
+    if isinstance(primary_src, dict):
+        primary_raw = primary_src.get("id") or primary_src.get("key") or primary_src.get("name") or ""
+        raw_skills = primary_src.get("skills") or primary_src.get("selectedSkills") or primary_src.get("tree") or ()
+    else:
+        primary_raw = primary_src
+        raw_skills = raw.get("skills") or raw.get("selectedSkills") or raw.get("spentMap") or raw.get("tree") or ()
+    reinf_src = raw.get("reinforcement") or raw.get("support") or ""
+    reinf_skill = raw.get("reinforcementSkill") or raw.get("skill") or ""
+    opp_raw = raw.get("opportunity") or raw.get("trigger") or ""
+    if isinstance(reinf_src, dict):
+        reinf_raw = reinf_src.get("id") or reinf_src.get("key") or reinf_src.get("name") or ""
+        reinf_skill = reinf_skill or reinf_src.get("skill") or reinf_src.get("ability") or ""
+        opp_raw = opp_raw or reinf_src.get("opportunity") or reinf_src.get("trigger") or ""
+    else:
+        reinf_raw = reinf_src
+    support_skills = raw.get("supportSkills")
+    if isinstance(support_skills, (list, tuple)):
+        if not reinf_skill and len(support_skills) >= 1:
+            reinf_skill = str(support_skills[0] or "")
+        if not opp_raw and len(support_skills) >= 2:
+            opp_raw = str(support_skills[1] or "")
+
+    selected = []
+    if isinstance(raw_skills, dict):
+        for sk, sv in raw_skills.items():
+            if sv:
+                label = _humanize_slug(sk)
+                selected.append({"key": str(sk), "zh": label, "en": label, "tier": 0, "slot": 0, "large": False, "x": 0.0, "y": 0.0})
+    elif isinstance(raw_skills, (list, tuple)):
+        for entry in raw_skills:
+            sk = entry.get("name") or entry.get("id") or entry.get("slug") if isinstance(entry, dict) else entry
+            if sk:
+                label = _humanize_slug(sk)
+                selected.append({"key": str(sk), "zh": label, "en": label, "tier": 0, "slot": 0, "large": False, "x": 0.0, "y": 0.0})
+    opp_key, opp_zh, opp_en, opp_kind, opp_idx = canonical_opportunity(opp_raw)
+    return normalize_mercenary_profile(
+        primary=canonical_mercenary_key(primary_raw) or str(primary_raw or "").strip(),
+        selected=selected,
+        reinforcement=canonical_mercenary_key(reinf_raw) or str(reinf_raw or "").strip(),
+        reinforcement_skill=str(reinf_skill or "").strip(),
+        reinforcement_skill_zh=_humanize_slug(reinf_skill) if reinf_skill else "",
+        reinforcement_skill_en=_humanize_slug(reinf_skill) if reinf_skill else "",
+        opportunity=opp_key,
+        opportunity_zh=opp_zh,
+        opportunity_en=opp_en,
+        opportunity_kind=opp_kind,
+        opportunity_index=opp_idx,
+    )
+
+
+def _extract_generic_warplans(variant):
+    if not isinstance(variant, dict):
+        return ()
+    raw = variant.get("warPlans") or variant.get("warplans") or variant.get("warplan")
+    if not raw:
+        return ()
+    trees = []
+    if isinstance(raw, dict):
+        for rk, rv in raw.items():
+            ckey = canonical_warplan_key(rk) or str(rk)
+            targets = {}
+            if isinstance(rv, dict):
+                for nk, nv in rv.items():
+                    try:
+                        rank = int(nv)
+                    except (TypeError, ValueError):
+                        continue
+                    if rank > 0:
+                        targets[str(nk)] = rank
+            elif isinstance(rv, list):
+                for entry in rv:
+                    if isinstance(entry, dict):
+                        nk = str(entry.get("id") or entry.get("name") or entry.get("slug") or "").strip()
+                        rank = int(entry.get("rank") or entry.get("points") or 1)
+                        if nk and rank > 0:
+                            targets[nk] = targets.get(nk, 0) + rank
+                    elif entry is not None:
+                        nk = str(entry).strip()
+                        if nk:
+                            targets[nk] = targets.get(nk, 0) + 1
+            if targets:
+                trees.append(normalize_warplan_tree(key=ckey, targets=targets))
+    elif isinstance(raw, list):
+        for entry in raw:
+            if not isinstance(entry, dict):
+                continue
+            rk = entry.get("key") or entry.get("tree") or entry.get("activityId") or entry.get("id") or ""
+            ckey = canonical_warplan_key(rk) or str(rk)
+            if not ckey:
+                continue
+            nodes_raw = entry.get("nodes") or entry.get("targets") or entry.get("selected") or ()
+            targets = {}
+            if isinstance(nodes_raw, dict):
+                for nk, nv in nodes_raw.items():
+                    if nv:
+                        targets[str(nk)] = int(nv)
+            elif isinstance(nodes_raw, list):
+                for item in nodes_raw:
+                    nk = str(item.get("id") or item.get("name") or "") if isinstance(item, dict) else str(item or "")
+                    rank = int(item.get("rank") or 1) if isinstance(item, dict) else 1
+                    if nk and rank > 0:
+                        targets[nk] = targets.get(nk, 0) + rank
+            if targets:
+                trees.append(normalize_warplan_tree(key=ckey, targets=targets))
+    return sort_warplan_trees(trees)
+
+
+def _profile(name, gear_items, skill_ranks, screen_nodes, paragon, talismans, guide=(), mercenary=None, war_plans=()):
     return {
         "name": name,
         "items": gear_items,
@@ -580,6 +709,8 @@ def _profile(name, gear_items, skill_ranks, screen_nodes, paragon, talismans, gu
         "specialization": None,
         "talismans": [entry["key"] for entry in talismans if entry.get("key")],
         "talismans_data": tuple(talismans),
+        "mercenary": mercenary,
+        "war_plans": tuple(war_plans or ()),
         "screenNodes": screen_nodes,
         "guide": tuple(guide),
     }

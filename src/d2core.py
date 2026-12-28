@@ -11,6 +11,17 @@ from urllib.parse import parse_qs, urlsplit
 from urllib.request import Request, urlopen
 
 from build_guide import extract_d2core_guide
+from mercenary_warplan_data import (
+    MERCENARY_CANONICAL_POS,
+    canonical_mercenary_key,
+    canonical_opportunity,
+    canonical_warplan_key,
+    clean_game_text,
+    editor_to_screen,
+    normalize_mercenary_profile,
+    normalize_warplan_tree,
+    sort_warplan_trees,
+)
 from paragon_highlight import prepare_board
 
 SITE = "https://www.d2core.com"
@@ -113,6 +124,302 @@ def _load_talisman_names(version, lang):
             if key and label:
                 names[key] = str(label).strip()
     return names
+
+
+@lru_cache(maxsize=4)
+def _load_mercenary_static(version):
+    if not version:
+        return {}
+    zh = _load_d2core_json(version, "mercenary_zhCN.json")
+    en = _load_d2core_json(version, "mercenary_enUS.json")
+    if not isinstance(zh, dict) and not isinstance(en, dict):
+        return {}
+    return {"zh": zh if isinstance(zh, dict) else {}, "en": en if isinstance(en, dict) else {}}
+
+
+def _merge_warplan_zh_fallback(primary_zh, fallback_zh):
+    """Fill missing or ASCII-only Chinese tree/node names from a secondary D2Core data version."""
+    if not isinstance(primary_zh, list) or not isinstance(fallback_zh, list):
+        return primary_zh if isinstance(primary_zh, list) else (fallback_zh if isinstance(fallback_zh, list) else [])
+    fb_groups = {
+        str(g.get("key") or ""): g
+        for g in fallback_zh
+        if isinstance(g, dict) and g.get("key")
+    }
+    merged = []
+    for g in primary_zh:
+        if not isinstance(g, dict):
+            merged.append(g)
+            continue
+        key = str(g.get("key") or "")
+        fb_g = fb_groups.get(key)
+        if not fb_g:
+            merged.append(g)
+            continue
+        g_copy = dict(g)
+        g_name = str(g_copy.get("name") or "")
+        fb_name = str(fb_g.get("name") or "")
+        if fb_name and (not g_name or (g_name.isascii() and not fb_name.isascii())):
+            g_copy["name"] = fb_name
+        fb_nodes = {
+            str(n.get("id")): n
+            for n in (fb_g.get("nodes") or ())
+            if isinstance(n, dict) and n.get("id") is not None
+        }
+        new_nodes = []
+        for n in (g_copy.get("nodes") or ()):
+            if not isinstance(n, dict) or n.get("id") is None:
+                new_nodes.append(n)
+                continue
+            n_copy = dict(n)
+            fb_n = fb_nodes.get(str(n_copy["id"]))
+            if fb_n:
+                cur_n = str(n_copy.get("name") or "")
+                fb_nn = str(fb_n.get("name") or "")
+                if fb_nn and (not cur_n or (cur_n.isascii() and not fb_nn.isascii())):
+                    n_copy["name"] = fb_nn
+            new_nodes.append(n_copy)
+        g_copy["nodes"] = new_nodes
+        merged.append(g_copy)
+    return merged
+
+
+@lru_cache(maxsize=4)
+def _load_warplan_static(version, fallback_version=None):
+    if not version:
+        return {}
+    zh = _load_d2core_json(version, "warplan_zhCN.json")
+    en = _load_d2core_json(version, "warplan_enUS.json")
+    if fallback_version and fallback_version != version:
+        needs_zh_fill = isinstance(zh, list) and any(
+            str(n.get("name") or "").isascii()
+            for g in zh if isinstance(g, dict)
+            for n in (g.get("nodes") or ()) if isinstance(n, dict) and n.get("name")
+            and str(n.get("type") or "").lower() != "root" and not n.get("root")
+        )
+        if needs_zh_fill or not isinstance(zh, list):
+            fb_zh = _load_d2core_json(fallback_version, "warplan_zhCN.json")
+            zh = _merge_warplan_zh_fallback(zh, fb_zh)
+        if not isinstance(en, list):
+            en = _load_d2core_json(fallback_version, "warplan_enUS.json")
+    if not isinstance(zh, list) and not isinstance(en, list):
+        return {}
+    return {"zh": zh if isinstance(zh, list) else [], "en": en if isinstance(en, list) else []}
+
+
+def _parse_d2core_mercenary(raw_merc, merc_static, player_skills_zh=None, player_skills_en=None):
+    if not isinstance(raw_merc, dict) or not raw_merc:
+        return None
+    primary_raw = raw_merc.get("primary") or ""
+    reinforce_raw = raw_merc.get("reinforcement") or ""
+    spent_map = raw_merc.get("spentMap") if isinstance(raw_merc.get("spentMap"), dict) else {}
+    reinf_skill_key = str(raw_merc.get("skill") or "").strip()
+    opp_raw = str(raw_merc.get("opportunity") or "").strip()
+    if not any((primary_raw, reinforce_raw, spent_map, reinf_skill_key, opp_raw)):
+        return None
+
+    zh_data = (merc_static or {}).get("zh") or {}
+    en_data = (merc_static or {}).get("en") or {}
+
+    merc_zh_map = {
+        str(m.get("key") or ""): str(m.get("name") or "")
+        for m in (zh_data.get("mecenaries") or zh_data.get("mercenaries") or ())
+        if isinstance(m, dict) and m.get("key")
+    }
+    merc_en_map = {
+        str(m.get("key") or ""): str(m.get("name") or "")
+        for m in (en_data.get("mecenaries") or en_data.get("mercenaries") or ())
+        if isinstance(m, dict) and m.get("key")
+    }
+    skill_zh_map = {
+        str(s.get("key") or ""): str(s.get("name") or "")
+        for s in (zh_data.get("skills") or ())
+        if isinstance(s, dict) and s.get("key")
+    }
+    skill_en_map = {
+        str(s.get("key") or ""): str(s.get("name") or "")
+        for s in (en_data.get("skills") or ())
+        if isinstance(s, dict) and s.get("key")
+    }
+    opp_zh_map = {
+        str(o.get("key") or ""): clean_game_text(o.get("desc") or o.get("name") or "")
+        for o in (zh_data.get("opportunity") or ())
+        if isinstance(o, dict) and o.get("key")
+    }
+    opp_en_map = {
+        str(o.get("key") or ""): clean_game_text(o.get("desc") or o.get("name") or "")
+        for o in (en_data.get("opportunity") or ())
+        if isinstance(o, dict) and o.get("key")
+    }
+
+    primary_key = canonical_mercenary_key(primary_raw) or str(primary_raw).strip()
+    reinforce_key = canonical_mercenary_key(reinforce_raw) or str(reinforce_raw).strip()
+
+    tree_entries = [
+        n for n in (zh_data.get("skillTree") or en_data.get("skillTree") or ())
+        if isinstance(n, dict) and canonical_mercenary_key(n.get("mercenary")) == primary_key
+    ]
+    by_section = {}
+    for entry in tree_entries:
+        sec = int(entry.get("section") or 0)
+        by_section.setdefault(sec, []).append(entry)
+
+    nodes = []
+    node_lookup = {}
+    for sec in sorted(by_section):
+        row = sorted(by_section[sec], key=lambda item: (float(item.get("left") or 0.0), int(item.get("id") or 0)))
+        for slot_idx, entry in enumerate(row):
+            nkey = str(entry.get("key") or "")
+            if not nkey:
+                continue
+            raw_x, raw_y = MERCENARY_CANONICAL_POS.get((sec, slot_idx), (0.0, 0.0))
+            sx, sy = editor_to_screen(raw_x, raw_y)
+            is_large = bool(entry.get("large", sec in (0, 1, 3)))
+            n_zh = skill_zh_map.get(nkey) or nkey
+            n_en = skill_en_map.get(nkey) or n_zh
+            nodes.append((nkey, sx, sy, is_large, sec, slot_idx, n_zh, n_en))
+            node_lookup[nkey] = (sec, slot_idx, is_large, sx, sy, n_zh, n_en)
+
+    selected = []
+    for skey, sval in spent_map.items():
+        try:
+            if int(sval) <= 0:
+                continue
+        except (TypeError, ValueError):
+            if not sval:
+                continue
+        skey_str = str(skey)
+        meta = node_lookup.get(skey_str)
+        if meta is not None:
+            sec, slot_idx, is_large, sx, sy, n_zh, n_en = meta
+            if sec == 0:
+                continue
+            selected.append({
+                "key": skey_str, "zh": n_zh, "en": n_en,
+                "tier": sec, "slot": slot_idx, "large": is_large, "x": sx, "y": sy,
+            })
+        else:
+            n_zh = skill_zh_map.get(skey_str) or skey_str
+            n_en = skill_en_map.get(skey_str) or n_zh
+            selected.append({
+                "key": skey_str, "zh": n_zh, "en": n_en,
+                "tier": 0, "slot": 0, "large": False, "x": 0.0, "y": 0.0,
+            })
+
+    # Reinforcement skill index follows the exact in-game 6-slot tray order:
+    # [Tier-1 Core Left, Tier-1 Core Right, Tier-3 Iconic 1..4].
+    reinf_tree = [
+        n for n in (zh_data.get("skillTree") or en_data.get("skillTree") or ())
+        if isinstance(n, dict) and canonical_mercenary_key(n.get("mercenary")) == reinforce_key
+    ]
+    t1_keys = [
+        str(n.get("key") or "")
+        for n in sorted((n for n in reinf_tree if int(n.get("section") or 0) == 1), key=lambda item: float(item.get("left") or 0.0))
+        if n.get("key")
+    ]
+    t3_keys = [
+        str(n.get("key") or "")
+        for n in sorted((n for n in reinf_tree if int(n.get("section") or 0) == 3), key=lambda item: float(item.get("left") or 0.0))
+        if n.get("key")
+    ]
+    reinf_active_keys = t1_keys + t3_keys
+    if not reinf_active_keys:
+        reinf_active_keys = [
+            str(s.get("key") or "")
+            for s in (zh_data.get("skills") or en_data.get("skills") or ())
+            if isinstance(s, dict) and s.get("active") and canonical_mercenary_key(s.get("char")) == reinforce_key
+        ]
+    reinf_skill_idx = next(
+        (i for i, k in enumerate(reinf_active_keys) if k.lower() == reinf_skill_key.lower()),
+        -1,
+    ) if reinf_skill_key else -1
+    reinf_skill_zh = skill_zh_map.get(reinf_skill_key) or reinf_skill_key
+    reinf_skill_en = skill_en_map.get(reinf_skill_key) or reinf_skill_zh
+
+    opp_key, opp_def_zh, opp_def_en, opp_kind, opp_idx = canonical_opportunity(opp_raw)
+    if opp_kind == "builtin":
+        opp_zh = opp_def_zh or opp_zh_map.get(opp_key) or opp_key
+        opp_en = opp_def_en or opp_en_map.get(opp_key) or opp_zh
+    else:
+        opp_zh = (player_skills_zh or {}).get(opp_raw) or opp_zh_map.get(opp_raw) or opp_def_zh
+        opp_en = (player_skills_en or {}).get(opp_raw) or opp_en_map.get(opp_raw) or opp_def_en or opp_zh
+
+    return normalize_mercenary_profile(
+        primary=primary_key,
+        primary_zh=merc_zh_map.get(primary_key, ""),
+        primary_en=merc_en_map.get(primary_key, ""),
+        nodes=nodes,
+        selected=selected,
+        reinforcement=reinforce_key,
+        reinforcement_zh=merc_zh_map.get(reinforce_key, ""),
+        reinforcement_en=merc_en_map.get(reinforce_key, ""),
+        reinforcement_skill=reinf_skill_key,
+        reinforcement_skill_zh=reinf_skill_zh,
+        reinforcement_skill_en=reinf_skill_en,
+        reinforcement_skill_index=reinf_skill_idx,
+        opportunity=opp_key,
+        opportunity_zh=opp_zh,
+        opportunity_en=opp_en,
+        opportunity_kind=opp_kind,
+        opportunity_index=opp_idx,
+    )
+
+
+def _parse_d2core_warplans(raw_warplan, wp_static):
+    if not isinstance(raw_warplan, dict) or not raw_warplan:
+        return ()
+    zh_groups = {
+        str(g.get("key") or ""): g
+        for g in ((wp_static or {}).get("zh") or ())
+        if isinstance(g, dict) and g.get("key")
+    }
+    en_groups = {
+        str(g.get("key") or ""): g
+        for g in ((wp_static or {}).get("en") or ())
+        if isinstance(g, dict) and g.get("key")
+    }
+    trees = []
+    for raw_key, raw_spent in raw_warplan.items():
+        if not isinstance(raw_spent, dict) or not raw_spent:
+            continue
+        canon_key = canonical_warplan_key(raw_key) or str(raw_key)
+        zh_g = zh_groups.get(canon_key) or zh_groups.get(raw_key) or {}
+        en_g = en_groups.get(canon_key) or en_groups.get(raw_key) or {}
+        en_nodes_by_id = {
+            str(n.get("id")): n for n in (en_g.get("nodes") or ()) if isinstance(n, dict) and n.get("id") is not None
+        }
+        nodes = []
+        for n in (zh_g.get("nodes") or en_g.get("nodes") or ()):
+            if not isinstance(n, dict) or n.get("id") is None:
+                continue
+            nid = str(n["id"])
+            pos = n.get("pos") if isinstance(n.get("pos"), dict) else {}
+            sx, sy = editor_to_screen(pos.get("x", 0.0), pos.get("y", 0.0))
+            is_root = str(n.get("type") or "").lower() == "root" or bool(n.get("root"))
+            max_rank = int(n.get("ranks") or 1)
+            n_zh = str(n.get("name") or "")
+            en_n = en_nodes_by_id.get(nid) or {}
+            n_en = str(en_n.get("name") or n.get("engName") or n_zh)
+            nodes.append((nid, sx, sy, is_root, max_rank, n_zh, n_en))
+        targets = {}
+        for nk, nv in raw_spent.items():
+            try:
+                rank = int(nv)
+            except (TypeError, ValueError):
+                continue
+            if rank > 0:
+                targets[str(nk)] = rank
+        if not targets:
+            continue
+        trees.append(normalize_warplan_tree(
+            key=canon_key,
+            name_zh=str(zh_g.get("name") or ""),
+            name_en=str(en_g.get("name") or zh_g.get("engName") or ""),
+            max_points=zh_g.get("maxPoints") or en_g.get("maxPoints"),
+            nodes=nodes,
+            targets=targets,
+        ))
+    return sort_warplan_trees(trees)
 
 
 def _format_sockets(sockets, socket_names, english=False):
@@ -236,6 +543,20 @@ def fetch_d2core(url):
     sockets_en_map = _load_socket_names(version, "enUS")
     talisman_zh_map = _load_talisman_names(version, "zhCN")
     talisman_en_map = _load_talisman_names(version, "enUS")
+    merc_static = _load_mercenary_static(version)
+    fallback_version = None
+    if versions and len(versions) > 1:
+        fallback_version = versions[1] if version == versions[0] else versions[0]
+    wp_static = _load_warplan_static(version, fallback_version=fallback_version)
+    player_skills_zh = {}
+    player_skills_en = {}
+    if version:
+        for lang, target_map in (("zhCN", player_skills_zh), ("enUS", player_skills_en)):
+            raw_sk = _load_d2core_json(version, f"skill_{lang}.json")
+            entries = raw_sk.values() if isinstance(raw_sk, dict) else (raw_sk if isinstance(raw_sk, list) else ())
+            for entry in entries:
+                if isinstance(entry, dict) and entry.get("key") and entry.get("name"):
+                    target_map[str(entry["key"])] = str(entry["name"]).strip()
     for index, variant in enumerate(build["variants"]):
         gear = {}
         for slot, item in (variant.get("gear") or {}).items():
@@ -349,6 +670,10 @@ def fetch_d2core(url):
                 "en": talisman_en_map.get(ckey) or talisman_zh_map.get(ckey) or ckey,
                 "quality": quality,
             })
+        mercenary_data = _parse_d2core_mercenary(
+            variant.get("mercenary"), merc_static, player_skills_zh, player_skills_en,
+        )
+        war_plans_data = _parse_d2core_warplans(variant.get("warplan"), wp_static)
         profiles.append({
             "name": variant.get("name"),
             "items": gear,
@@ -358,6 +683,8 @@ def fetch_d2core(url):
             "specialization": variant.get("expertise"),
             "talismans": [item.get("key") for item in variant.get("charms") or [] if item],
             "talismans_data": tuple(talismans_data),
+            "mercenary": mercenary_data,
+            "war_plans": war_plans_data,
             "screenNodes": nodes,
             "guide": extract_d2core_guide(build, variant),
         })

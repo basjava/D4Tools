@@ -5,6 +5,8 @@ import logging
 from pathlib import Path
 import tempfile
 
+from mercenary_warplan_data import restore_mercenary_cache, restore_war_plans_cache
+
 CACHE_SCHEMA_VERSION = 1
 
 
@@ -49,6 +51,10 @@ def _restore_profiles(raw_profiles):
             )
         if isinstance(prof.get("talismans_data"), list):
             prof["talismans_data"] = tuple(prof["talismans_data"])
+        if prof.get("mercenary") is not None:
+            prof["mercenary"] = restore_mercenary_cache(prof.get("mercenary"))
+        if prof.get("war_plans") is not None:
+            prof["war_plans"] = restore_war_plans_cache(prof.get("war_plans"))
         if isinstance(prof.get("guide"), list):
             prof["guide"] = tuple(
                 (str(sec[0]), str(sec[1]))

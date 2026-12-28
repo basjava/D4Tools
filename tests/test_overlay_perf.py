@@ -62,12 +62,19 @@ class OverlayPerfTests(unittest.TestCase):
         finally:
             mm.close()
 
-    def test_map_tracker_uses_compact_uint8_descriptors(self):
-        maps = [("region", np.zeros((64, 64), np.uint8), np.zeros((0, 2), np.float32))]
-        with patch.object(cv2, "SIFT_create", return_value=_FakeSift()):
-            mt = tracker.MapTracker(maps)
+    def test_map_tracker_builds_flann_index(self):
+        rng = np.random.default_rng(17)
+        terrain = np.zeros((256, 256), np.uint8)
+        for _ in range(300):
+            x, y = rng.integers((0, 0), (256, 256))
+            cv2.circle(terrain, (int(x), int(y)), int(rng.integers(2, 10)), int(rng.integers(50, 245)), -1)
+        maps = [("region", terrain, np.zeros((0, 2), np.float32))]
+        self.assertEqual(tracker.SIFT_FEATURES, 1400)
+        mt = tracker.MapTracker(maps)
         try:
-            self.assertIsNotNone(mt.matcher)
+            self.assertFalse(hasattr(mt, "matcher"))
+            self.assertEqual(len(mt.regions), 1)
+            self.assertIsInstance(mt.regions[0][2], cv2.FlannBasedMatcher)
         finally:
             mt.close()
 
