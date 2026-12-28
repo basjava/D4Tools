@@ -4,7 +4,7 @@ from unittest.mock import patch
 import cv2
 import numpy as np
 
-from tracker import Lock, MapTracker
+from tracker import Lock, MapTracker, _map_thumb
 
 
 def textured_map():
@@ -21,11 +21,14 @@ def translated(image, dx, scale=1.0):
     return cv2.warpAffine(image, np.float32([[scale, 0, dx], [0, scale, 0]]), image.shape[::-1])
 
 
-def pending(tracker, captured_at, frame, lock, generation=None):
+def pending(tracker, captured_at, frame, lock, generation=None, thumb=None):
     tracker.last_search = 10.2
     tracker.pending = Future()
-    tracker.pending.set_result((tracker.generation if generation is None else generation,
-                                captured_at, frame, {"test": lock}))
+    result = (tracker.generation if generation is None else generation,
+              captured_at, frame, {"test": lock})
+    if thumb is not None:
+        result = (*result, thumb)
+    tracker.pending.set_result(result)
 
 
 def test_async_relock_is_projected_on_current_frame_not_old_capture():
@@ -78,6 +81,56 @@ def test_failed_bridge_does_not_override_working_live_track():
         with patch("tracker.time.monotonic", return_value=10.2):
             markers = tracker.update(translated(old, 15))
         assert abs(markers[0][0] - 225) < 1
+    finally:
+        tracker.close()
+
+
+def test_relock_accepts_moderate_age_within_relaxed_window():
+    old = textured_map()
+    tracker = MapTracker([])
+    try:
+        pending(tracker, 9.45, old, make_lock(9.45))
+        with patch("tracker.time.monotonic", return_value=10.2):
+            markers = tracker.update(translated(old, 12))
+        assert len(markers) == 1
+        assert abs(markers[0][0] - 222) < 1
+    finally:
+        tracker.close()
+
+
+def test_relock_accepts_slow_static_frame_and_drops_changed_frame():
+    old = textured_map()
+    thumb = _map_thumb(old)
+
+    # Same scene at 1.6s age is accepted and verified_at is refreshed for subsequent frames.
+    tracker = MapTracker([])
+    try:
+        pending(tracker, 8.6, old, make_lock(8.6), thumb=thumb)
+        with patch("tracker.time.monotonic", return_value=10.2):
+            assert len(tracker.update(old)) == 1
+        with patch("tracker.time.monotonic", return_value=10.3):
+            assert len(tracker.update(old)) == 1
+    finally:
+        tracker.close()
+
+    # Changed scene at 1.6s age must be dropped.
+    changed = np.random.default_rng(99).integers(0, 256, old.shape, dtype=np.uint8)
+    tracker = MapTracker([])
+    try:
+        pending(tracker, 8.6, old, make_lock(8.6), thumb=thumb)
+        with patch("tracker.time.monotonic", return_value=10.2):
+            assert tracker.update(changed) == []
+    finally:
+        tracker.close()
+
+    # Same scene beyond MAX_STATIC_RELOCK_AGE (2.0s) is dropped and logged.
+    tracker = MapTracker([])
+    try:
+        pending(tracker, 7.7, old, make_lock(7.7), thumb=thumb)
+        with patch("tracker.time.monotonic", return_value=10.2):
+            with patch("tracker.logging.info") as log_info:
+                assert tracker.update(old) == []
+                log_info.assert_called_once()
     finally:
         tracker.close()
 
