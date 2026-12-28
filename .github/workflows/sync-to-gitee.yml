@@ -5,6 +5,9 @@ on:
     tags: ['v*']
   release:
     types: [published]
+  workflow_run:
+    workflows: ["Build D4Tools EXE"]
+    types: [completed]
   workflow_dispatch:
 jobs:
   sync-code:
@@ -21,7 +24,7 @@ jobs:
           git push gitee main --force
           git push gitee --tags --force
   sync-release:
-    if: github.event_name != 'push'
+    if: github.event_name != 'push' && (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success')
     needs: sync-code
     runs-on: ubuntu-latest
     steps:
