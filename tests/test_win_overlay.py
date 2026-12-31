@@ -28,6 +28,26 @@ import win_overlay
 
 
 class WinOverlayTests(unittest.TestCase):
+    def test_gameplay_gaps_expire_and_reset_on_panel_change(self):
+        state = overlay.GameplayContinuity()
+        self.assertTrue(state.accept([], 1.0))
+        self.assertTrue(state.accept([(5, 6, 4)], 1.1))
+        self.assertFalse(state.accept([], 1.13))
+        self.assertFalse(state.accept([], 1.25))
+        self.assertTrue(state.accept([], 1.30))
+        self.assertTrue(state.accept([(7, 8, 4)], 1.31))
+        state.reset()
+        self.assertTrue(state.accept([], 1.32))
+
+    def test_minimap_motion_bridges_static_samples(self):
+        state = overlay.GameplayContinuity()
+        self.assertEqual(state.interval(True, 1.0), overlay.MINIMAP_ACTIVE_INTERVAL)
+        self.assertEqual(state.interval(False, 1.1), overlay.MINIMAP_ACTIVE_INTERVAL)
+        self.assertEqual(state.interval(False, 1.21), overlay.GAMEPLAY_INTERVAL)
+        state.interval(True, 2.0)
+        state.reset()
+        self.assertEqual(state.interval(False, 2.01), overlay.GAMEPLAY_INTERVAL)
+
     def test_game_process_accepts_renamed_diablo_executables(self):
         self.assertTrue(overlay.is_game_process("Custom-DIABLO-client.exe"))
         self.assertTrue(overlay.is_game_process("Diablo IV.exe"))

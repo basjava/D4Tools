@@ -1,0 +1,26 @@
+# D4Tools Agent Instructions
+
+## Dual Push & Release Policy (GitHub + Gitee)
+
+Every time the user asks to **push**, **commit & push**, or **release** (`推送` / `提交推送` / `发布`):
+
+1. **Always push to BOTH GitHub (`origin`) and Gitee (`gitee`)** using [scripts/dual-push.ps1](scripts/dual-push.ps1) — never run only `git push origin ...`:
+   - **Branch push (code only, CI runs on GitHub):**
+     ```powershell
+     .\scripts\dual-push.ps1
+     ```
+     Add `-BuildExe` when the user also wants to rebuild and keep a fresh local `dist\D4Tools.exe`.
+   - **Release push (branch + annotated `v*` tag + upload local `dist\D4Tools.exe` to Gitee):**
+     ```powershell
+     .\scripts\dual-push.ps1 -Branch main -Tag vX.Y.Z -BuildExe
+     ```
+     - **GitHub (`origin`)**: Push branch + tag and let GitHub Actions (`Build D4Tools EXE`) build and publish the GitHub Release automatically.
+     - **Gitee (`gitee`, `https://gitee.com/basjava/D4Tools.git`)**: Push the same branch + tag AND upload the freshly packaged local `dist\D4Tools.exe` directly to the Gitee Release via [scripts/upload_gitee_release.py](scripts/upload_gitee_release.py) (add `-ReplaceExe` to replace an existing `D4Tools.exe` attachment on the same tag).
+2. **Release workflow note**:
+   - `.github/workflows/` (including Gitee sync and single-EXE build config) lives on `main`. When merging `dev` into `main` for a release, preserve `main`'s `.github/` workflows.
+   - Ensure `src/overlay.py`'s `VERSION` matches the `vX.Y.Z` tag before pushing a release tag.
+   - Never hardcode or commit `GITEE_TOKEN`. The scripts read `$env:GITEE_TOKEN` (or `GITEE_USER`, default `basjava`). If `GITEE_TOKEN` is missing, instruct the user to set it once via:
+     ```powershell
+     [Environment]::SetEnvironmentVariable("GITEE_TOKEN", "<your_gitee_token>", "User")
+     ```
+3. **Never force-overwrite a running `D4Tools.exe`**: check `Get-Process -Name D4Tools` before running `-BuildExe`.

@@ -191,6 +191,27 @@ def cursor_client_pos(left, top, width, height):
     return None
 
 
+class GameplayContinuity:
+    """Bridge brief capture gaps without carrying markers across UI transitions."""
+
+    def __init__(self):
+        self.reset()
+
+    def reset(self):
+        self.until = self.fast_until = 0.0
+
+    def accept(self, markers, now):
+        if markers:
+            self.until = now + 0.18
+            return True
+        return now >= self.until
+
+    def interval(self, moving, now):
+        if moving:
+            self.fast_until = now + 0.20
+        return MINIMAP_ACTIVE_INTERVAL if now < self.fast_until else GAMEPLAY_INTERVAL
+
+
 def work(
     publish,
     stopping,
@@ -210,6 +231,17 @@ def work(
     # Capture can run on a different DPI context from the Tk thread.
     set_thread_dpi(-4)
     cv2.setNumThreads(OPENCV_THREAD_LIMIT)
+    continuity = GameplayContinuity()
+    send = publish
+
+    def publish(*result):
+        continuity.reset()
+        send(*result)
+
+    def gameplay(window, bounds, markers, *status):
+        if continuity.accept(markers, time.monotonic()):
+            send(window, bounds, markers, *status)
+
     publish(None, None, [], "loading")
     map_updates = queue.SimpleQueue()
     threading.Thread(
@@ -314,6 +346,7 @@ def work(
             else:
                 sample = False
             if changed_window or bounds != previous_bounds:
+                continuity.reset()
                 if tracker is not None:
                     tracker.reset()
                     minimap.reset()
@@ -370,6 +403,9 @@ def work(
             if sample:
                 sample_diagnostics(diagnostic_state, pixels, capture.last_error)
             if pixels is None:
+                if not continuity.accept([], time.monotonic()):
+                    stopping.wait(MINIMAP_ACTIVE_INTERVAL)
+                    continue
                 publish(window, None, [], "waiting", count)
                 stopping.wait(IDLE_WAIT_SECONDS)
                 continue
@@ -393,6 +429,7 @@ def work(
             pixels, bounds = game_viewport(pixels, bounds)
             left, top, width, height = bounds
             if previous_view is not None and bounds != previous_view:
+                continuity.reset()
                 skill_tracking.reset()
                 paragon_tracking.reset()
                 mercenary_tracking.reset()
@@ -738,7 +775,7 @@ def work(
                 markers = list(hud_marks) if hud_enabled.is_set() else []
                 if timers_enabled.is_set() and hud_marks:
                     markers.append(timer_marker(width, height))
-                publish(window, bounds, markers, "worms_disabled", count)
+                gameplay(window, bounds, markers, "worms_disabled", count)
                 stopping.wait(max(0, GAMEPLAY_INTERVAL - (time.monotonic() - started)))
                 continue
 
@@ -763,8 +800,8 @@ def work(
                     markers.append(timer_marker(width, height))
                 sidebar_tab_streak = 0
                 last_sidebar_tab = None
-                publish(window, bounds, markers, status, count, map_count)
-                wait_for = MINIMAP_ACTIVE_INTERVAL if (match and minimap.moving) else GAMEPLAY_INTERVAL
+                gameplay(window, bounds, markers, status, count, map_count)
+                wait_for = continuity.interval(match and minimap.moving, started)
                 stopping.wait(max(0, wait_for - (time.monotonic() - started)))
                 continue
 
@@ -809,14 +846,15 @@ def work(
                     markers.append(timer_marker(width, height))
             sidebar_tab_streak = 0
             last_sidebar_tab = None
-            publish(window, bounds, markers, status, count, map_count)
+            output = publish if world_visible else gameplay
+            output(window, bounds, markers, status, count, map_count)
             wgc_live = getattr(capture, "_wgc", None) is not None and capture._wgc._has_frame
             if world_visible:
                 last_mode = "world"
                 wait_for = ACTIVE_INTERVAL if (wgc_live or not tracker.static) else STATIC_INTERVAL
             else:
                 last_mode = None
-                wait_for = MINIMAP_ACTIVE_INTERVAL if (match and minimap.moving) else GAMEPLAY_INTERVAL
+                wait_for = continuity.interval(match and minimap.moving, started)
             stopping.wait(max(0, wait_for - (time.monotonic() - started)))
 
 
