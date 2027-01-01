@@ -55,7 +55,18 @@ from tracker import MapTracker
 from translations import COPYRIGHT, REPOSITORY, TEXT
 from res_scale import control_scale, game_viewport, overlay_px, ui_dpi_scale
 from ui_icons import build_legend_icons
-from updates import check_latest_release
+from updates import (
+    RELEASES_PAGE,
+    UPDATE_POLL_INTERVAL_SECONDS,
+    UpdateCancelledError,
+    check_latest_release,
+    cleanup_stale_updates,
+    current_exe_path,
+    download_release_exe,
+    is_dir_writable,
+    launch_executable,
+    launch_self_updater,
+)
 from warplan_highlight import (
     WARPLAN_ACTIVE_COLOR,
     WARPLAN_COLOR,
@@ -66,7 +77,7 @@ from win_overlay import LayeredCanvas, ScreenCapture
 from world_data import REGION_SCALE
 from world_legend import WORLD_MAP_HEADER_BOTTOM, world_legend_layout_for
 
-VERSION = "0.7.16"
+VERSION = "0.7.17"
 SKILL_INTERVAL = 1 / 60
 ACTIVE_INTERVAL = 1 / 60
 MINIMAP_ACTIVE_INTERVAL = 1 / 40
@@ -191,6 +202,27 @@ def cursor_client_pos(left, top, width, height):
     return None
 
 
+class GameplayContinuity:
+    """Bridge brief capture gaps without carrying markers across UI transitions."""
+
+    def __init__(self):
+        self.reset()
+
+    def reset(self):
+        self.until = self.fast_until = 0.0
+
+    def accept(self, markers, now):
+        if markers:
+            self.until = now + 0.18
+            return True
+        return now >= self.until
+
+    def interval(self, moving, now):
+        if moving:
+            self.fast_until = now + 0.20
+        return MINIMAP_ACTIVE_INTERVAL if now < self.fast_until else GAMEPLAY_INTERVAL
+
+
 def work(
     publish,
     stopping,
@@ -210,6 +242,17 @@ def work(
     # Capture can run on a different DPI context from the Tk thread.
     set_thread_dpi(-4)
     cv2.setNumThreads(OPENCV_THREAD_LIMIT)
+    continuity = GameplayContinuity()
+    send = publish
+
+    def publish(*result):
+        continuity.reset()
+        send(*result)
+
+    def gameplay(window, bounds, markers, *status):
+        if continuity.accept(markers, time.monotonic()):
+            send(window, bounds, markers, *status)
+
     publish(None, None, [], "loading")
     map_updates = queue.SimpleQueue()
     threading.Thread(
@@ -314,6 +357,7 @@ def work(
             else:
                 sample = False
             if changed_window or bounds != previous_bounds:
+                continuity.reset()
                 if tracker is not None:
                     tracker.reset()
                     minimap.reset()
@@ -370,6 +414,9 @@ def work(
             if sample:
                 sample_diagnostics(diagnostic_state, pixels, capture.last_error)
             if pixels is None:
+                if not continuity.accept([], time.monotonic()):
+                    stopping.wait(MINIMAP_ACTIVE_INTERVAL)
+                    continue
                 publish(window, None, [], "waiting", count)
                 stopping.wait(IDLE_WAIT_SECONDS)
                 continue
@@ -393,6 +440,7 @@ def work(
             pixels, bounds = game_viewport(pixels, bounds)
             left, top, width, height = bounds
             if previous_view is not None and bounds != previous_view:
+                continuity.reset()
                 skill_tracking.reset()
                 paragon_tracking.reset()
                 mercenary_tracking.reset()
@@ -738,7 +786,7 @@ def work(
                 markers = list(hud_marks) if hud_enabled.is_set() else []
                 if timers_enabled.is_set() and hud_marks:
                     markers.append(timer_marker(width, height))
-                publish(window, bounds, markers, "worms_disabled", count)
+                gameplay(window, bounds, markers, "worms_disabled", count)
                 stopping.wait(max(0, GAMEPLAY_INTERVAL - (time.monotonic() - started)))
                 continue
 
@@ -763,8 +811,8 @@ def work(
                     markers.append(timer_marker(width, height))
                 sidebar_tab_streak = 0
                 last_sidebar_tab = None
-                publish(window, bounds, markers, status, count, map_count)
-                wait_for = MINIMAP_ACTIVE_INTERVAL if (match and minimap.moving) else GAMEPLAY_INTERVAL
+                gameplay(window, bounds, markers, status, count, map_count)
+                wait_for = continuity.interval(match and minimap.moving, started)
                 stopping.wait(max(0, wait_for - (time.monotonic() - started)))
                 continue
 
@@ -809,14 +857,15 @@ def work(
                     markers.append(timer_marker(width, height))
             sidebar_tab_streak = 0
             last_sidebar_tab = None
-            publish(window, bounds, markers, status, count, map_count)
+            output = publish if world_visible else gameplay
+            output(window, bounds, markers, status, count, map_count)
             wgc_live = getattr(capture, "_wgc", None) is not None and capture._wgc._has_frame
             if world_visible:
                 last_mode = "world"
                 wait_for = ACTIVE_INTERVAL if (wgc_live or not tracker.static) else STATIC_INTERVAL
             else:
                 last_mode = None
-                wait_for = MINIMAP_ACTIVE_INTERVAL if (match and minimap.moving) else GAMEPLAY_INTERVAL
+                wait_for = continuity.interval(match and minimap.moving, started)
             stopping.wait(max(0, wait_for - (time.monotonic() - started)))
 
 
@@ -835,46 +884,306 @@ class Overlay:
     def close(self):
         self.surface.close()
 
+    @staticmethod
+    def _chamfer_rect_pts(x0, y0, x1, y1, cut):
+        c = max(0.0, min(float(cut), (x1 - x0) * 0.25, (y1 - y0) * 0.45))
+        return (
+            x0 + c, y0,
+            x1 - c, y0,
+            x1, y0 + c,
+            x1, y1 - c,
+            x1 - c, y1,
+            x0 + c, y1,
+            x0, y1 - c,
+            x0, y0 + c,
+        )
+
+    @staticmethod
+    def _split_timer_segments(text):
+        """Split a timer string into typed tokens: ('label' | 'time' | 'sep', text)."""
+        tokens = []
+        pattern = re.compile(r"(\s*/\s*|[+]?\d{1,2}:\d{2}(?::\d{2})?|--:--)")
+        pos = 0
+        for match in pattern.finditer(text):
+            if match.start() > pos:
+                tokens.append(("label", text[pos:match.start()]))
+            seg = match.group(0)
+            if "/" in seg:
+                tokens.append(("sep", seg))
+            else:
+                tokens.append(("time", seg))
+            pos = match.end()
+        if pos < len(text):
+            tokens.append(("label", text[pos:]))
+        return tokens or [("label", text)]
+
+    def _draw_timer_sigil(self, cx, cy, r, kind, state):
+        """Draw a compact Sanctuary-style gothic emblem for each world event."""
+        muted = state == "muted"
+        hot = state in {"active", "urgent"}
+        if kind == "helltide":
+            glow = "#4AEE4028" if hot else "#24A63B2C"
+            outer = "#6E655E" if muted else ("#FF5E3A" if state == "active" else ("#FF9A4D" if state == "urgent" else "#C25B4A"))
+            core = "#A3988E" if muted else ("#FFE299" if hot else "#E8A08C")
+            if not muted:
+                self.surface.draw_oval(cx - r * 1.45, cy - r * 1.45, cx + r * 1.45, cy + r * 1.45, fill=glow)
+            # Stylized Hellfire flame crest (pointed diamond + twin ember spurs)
+            flame = (
+                cx, cy - r * 1.15,
+                cx + r * 0.72, cy - r * 0.10,
+                cx + r * 0.92, cy + r * 0.35,
+                cx, cy + r * 1.05,
+                cx - r * 0.92, cy + r * 0.35,
+                cx - r * 0.72, cy - r * 0.10,
+            )
+            self.surface.draw_polygon(flame, fill="#2A0908" if not muted else "#1E1B1A", outline=outer, width=1.4)
+            inner = (
+                cx, cy - r * 0.58,
+                cx + r * 0.38, cy + r * 0.18,
+                cx, cy + r * 0.62,
+                cx - r * 0.38, cy + r * 0.18,
+            )
+            self.surface.draw_polygon(inner, fill=core)
+            return
+
+        if kind == "boss":
+            glow = "#42F0B948" if hot else "#20A8874A"
+            outer = "#6E655E" if muted else ("#FFD364" if hot else "#C9A86A")
+            core = "#9E958C" if muted else ("#FF5A47" if hot else "#E0C48B")
+            if not muted:
+                self.surface.draw_oval(cx - r * 1.45, cy - r * 1.45, cx + r * 1.45, cy + r * 1.45, fill=glow)
+            # Horned Sanctuary boss crest
+            crest = (
+                cx - r * 0.95, cy - r * 0.95,
+                cx - r * 0.35, cy - r * 0.45,
+                cx, cy - r * 0.95,
+                cx + r * 0.35, cy - r * 0.45,
+                cx + r * 0.95, cy - r * 0.95,
+                cx + r * 0.78, cy + r * 0.32,
+                cx, cy + r * 1.05,
+                cx - r * 0.78, cy + r * 0.32,
+            )
+            self.surface.draw_polygon(crest, fill="#23190B" if not muted else "#1E1B1A", outline=outer, width=1.35)
+            gem = (
+                cx, cy - r * 0.22,
+                cx + r * 0.32, cy + r * 0.18,
+                cx, cy + r * 0.56,
+                cx - r * 0.32, cy + r * 0.18,
+            )
+            self.surface.draw_polygon(gem, fill=core)
+            return
+
+        # Legion: arcane twin-lance diamond banner
+        glow = "#3E62D4FF" if hot else "#1E5B8FA8"
+        outer = "#6E655E" if muted else ("#82E4FF" if hot else "#7EAAC4")
+        core = "#9E958C" if muted else ("#E8FAFF" if hot else "#B8D6E8")
+        if not muted:
+            self.surface.draw_oval(cx - r * 1.45, cy - r * 1.45, cx + r * 1.45, cy + r * 1.45, fill=glow)
+        diamond = (
+            cx, cy - r * 1.10,
+            cx + r * 0.85, cy,
+            cx, cy + r * 1.10,
+            cx - r * 0.85, cy,
+        )
+        self.surface.draw_polygon(diamond, fill="#0D1C26" if not muted else "#1E1B1A", outline=outer, width=1.35)
+        self.surface.draw_line(cx, cy - r * 0.55, cx, cy + r * 0.55, core, width=1.2)
+        self.surface.draw_line(cx - r * 0.42, cy, cx + r * 0.42, cy, core, width=1.2)
+
     def _draw_timers(self, x, y, size, max_width, entries):
-        colors = {
-            ("helltide", "active"): "#ff846b",
-            ("helltide", "urgent"): "#ffb86c",
-            ("helltide", "normal"): "#d9a594",
-            ("boss", "active"): "#ffcf66",
-            ("boss", "urgent"): "#ffcf66",
-            ("boss", "normal"): "#e8d8be",
-            ("legion", "active"): "#7be3ff",
-            ("legion", "urgent"): "#7be3ff",
-            ("legion", "normal"): "#c5d8e8",
+        if not entries:
+            return
+        palette = {
+            ("helltide", "active"): ("#E8B5A2", "#FF8666", "#D9442E", "#2ED93A26"),
+            ("helltide", "urgent"): ("#E6BE9E", "#FFBC6E", "#D97F34", "#28D98332"),
+            ("helltide", "normal"): ("#C9B39E", "#E6C2B0", "#7D583F", ""),
+            ("boss", "active"): ("#E8D5A7", "#FFD86B", "#D9A438", "#2AE0AD3E"),
+            ("boss", "urgent"): ("#E8D5A7", "#FFD86B", "#D9A438", "#26E0AD3E"),
+            ("boss", "normal"): ("#CBBBA4", "#EFE0C4", "#7D6243", ""),
+            ("legion", "active"): ("#B8D6E6", "#8CE8FF", "#4EBCE6", "#264EC2E8"),
+            ("legion", "urgent"): ("#B8D6E6", "#8CE8FF", "#4EBCE6", "#224EC2E8"),
+            ("legion", "normal"): ("#B4C2CC", "#D2E2EE", "#61727E", ""),
         }
-        # Shrink font slightly if needed so all badges stay on one tight row above the difficulty icon.
+
+        # Offset slightly from screen (0, 0) in top-left mode so the gothic bevel & end caps never clip.
+        draw_x = x + (6 if x <= 2 else 0)
+        draw_y = y + (6 if y <= 2 else 0)
+        avail_w = max(80, max_width - (draw_x - x))
+
+        # Fit all chambers onto one sleek Sanctuary ribbon, shrinking font only if narrow (minimap).
         fit_size = size
         while fit_size > 7:
-            pad_x = max(3, round(fit_size * .35))
-            gap_x = max(3, round(fit_size * .35))
-            widths = [self.surface.measure_text(text, fit_size)[0] + 2 * pad_x for _k, text, _s in entries]
-            total_w = sum(widths) + gap_x * max(0, len(widths) - 1)
-            if total_w <= max_width:
+            icon_r = max(3.5, fit_size * 0.40)
+            icon_gap = max(4, round(fit_size * 0.36))
+            cell_pad_x = max(5, round(fit_size * 0.52))
+            cap_pad = max(3, round(fit_size * 0.25))
+            cell_widths = [
+                cell_pad_x * 2 + round(icon_r * 2.2) + icon_gap + self.surface.measure_text(text, fit_size)[0]
+                for _k, text, _s in entries
+            ]
+            total_w = sum(cell_widths) + cap_pad * 2
+            if total_w <= avail_w:
                 break
             fit_size -= 1
-        pad_x = max(3, round(fit_size * .35))
-        pad_y = max(1, round(fit_size * .14))
-        gap_x = max(3, round(fit_size * .35))
-        line_height = fit_size + 2 * pad_y + 2
-        cursor_x = x
-        for kind, text, state in entries:
-            text_w, _ = self.surface.measure_text(text, fit_size)
-            badge_w = text_w + 2 * pad_x
-            color = "#8f857c" if state == "muted" else colors.get((kind, state), "#e8d8be")
-            outline = "#7d5533" if state in {"active", "urgent"} else "#4c3e32"
-            self.surface.draw_rect(
-                cursor_x, y, cursor_x + badge_w, y + line_height,
-                fill="#141010", outline=outline, width=1,
+
+        icon_r = max(3.5, fit_size * 0.40)
+        icon_gap = max(4, round(fit_size * 0.36))
+        cell_pad_x = max(5, round(fit_size * 0.52))
+        cap_pad = max(3, round(fit_size * 0.25))
+        pad_y = max(3, round(fit_size * 0.34))
+        sample_h = max(self.surface.measure_text(text, fit_size)[1] for _k, text, _s in entries)
+        bar_h = max(round(fit_size * 1.55), round(sample_h)) + pad_y * 2
+        chamfer = max(3.0, min(7.0, bar_h * 0.26))
+        # GenericTypographic trims trailing spaces in MeasureString; measure space width explicitly.
+        space_w = max(
+            fit_size * 0.28,
+            self.surface.measure_text("0 0", fit_size)[0] - self.surface.measure_text("00", fit_size)[0],
+        )
+
+        def measure_segment(seg):
+            lead = len(seg) - len(seg.lstrip(" "))
+            trail = len(seg) - len(seg.rstrip(" "))
+            core = seg.strip(" ")
+            core_w = self.surface.measure_text(core, fit_size)[0] if core else 0.0
+            return lead * space_w, core, core_w, trail * space_w
+
+        cell_widths = []
+        cell_tokens = []
+        for _k, text, _s in entries:
+            tokens = self._split_timer_segments(text)
+            measured = []
+            text_w = 0.0
+            for seg_type, seg in tokens:
+                lead_w, core, core_w, trail_w = measure_segment(seg)
+                measured.append((seg_type, lead_w, core, core_w, trail_w))
+                text_w += lead_w + core_w + trail_w
+            cell_widths.append(cell_pad_x * 2 + round(icon_r * 2.2) + icon_gap + text_w)
+            cell_tokens.append(measured)
+
+        total_w = sum(cell_widths) + cap_pad * 2
+        x0, y0 = float(draw_x), float(draw_y)
+        x1, y1 = x0 + total_w, y0 + bar_h
+
+        # 1. Outer drop shadow for separation over bright snow/sand terrain
+        shadow_pts = self._chamfer_rect_pts(x0 + 1.5, y0 + 2.0, x1 + 1.5, y1 + 2.0, chamfer)
+        self.surface.draw_polygon(shadow_pts, fill="#8A040202")
+
+        # 2. Chamfered obsidian slate base + layered stone shading
+        outer_pts = self._chamfer_rect_pts(x0, y0, x1, y1, chamfer)
+        self.surface.draw_polygon(outer_pts, fill="#E8120D0C")
+        # Subtle warm dark-bronze upper bevel sheen & deep obsidian lower half
+        top_h = max(2.0, bar_h * 0.42)
+        top_pts = (
+            x0 + chamfer, y0 + 1.0,
+            x1 - chamfer, y0 + 1.0,
+            x1 - 1.0, y0 + chamfer,
+            x1 - 1.0, y0 + top_h,
+            x0 + 1.0, y0 + top_h,
+            x0 + 1.0, y0 + chamfer,
+        )
+        self.surface.draw_polygon(top_pts, fill="#302E231D")
+        bot_pts = (
+            x0 + 1.0, y0 + top_h,
+            x1 - 1.0, y0 + top_h,
+            x1 - 1.0, y1 - chamfer,
+            x1 - chamfer, y1 - 1.0,
+            x0 + chamfer, y1 - 1.0,
+            x0 + 1.0, y1 - chamfer,
+        )
+        self.surface.draw_polygon(bot_pts, fill="#55060404")
+
+        # 3. Per-chamber ambient wash, top status accent rim, sigil emblem, and two-tone text
+        has_hot = any(state in {"active", "urgent"} for _k, _t, state in entries)
+        cursor_x = x0 + cap_pad
+        cy = y0 + bar_h * 0.5
+        inner_cut = max(1.5, chamfer - 1.4)
+        for idx, ((kind, _text, state), cw, segs) in enumerate(zip(entries, cell_widths, cell_tokens)):
+            if state == "muted":
+                label_col, time_col, accent_col, wash_col = ("#877E76", "#9E958C", "#4E453E", "")
+            else:
+                label_col, time_col, accent_col, wash_col = palette.get(
+                    (kind, state), ("#CBBBA4", "#EFE0C4", "#7D6243", "")
+                )
+
+            is_first = idx == 0
+            is_last = idx == len(entries) - 1
+            cell_l = cursor_x
+            cell_r = cursor_x + cw
+            # Hug the chamfered outer frame cleanly on first/last chambers
+            fill_l = (x0 + 1.8) if is_first else (cell_l + 1.0)
+            fill_r = (x1 - 1.8) if is_last else (cell_r - 1.0)
+            if wash_col and fill_r > fill_l:
+                cut_l = inner_cut if is_first else 0.0
+                cut_r = inner_cut if is_last else 0.0
+                wash_pts = (
+                    fill_l + cut_l, y0 + 1.8,
+                    fill_r - cut_r, y0 + 1.8,
+                    fill_r, y0 + 1.8 + cut_r,
+                    fill_r, y1 - 1.8 - cut_r,
+                    fill_r - cut_r, y1 - 1.8,
+                    fill_l + cut_l, y1 - 1.8,
+                    fill_l, y1 - 1.8 - cut_l,
+                    fill_l, y0 + 1.8 + cut_l,
+                )
+                self.surface.draw_polygon(wash_pts, fill=wash_col)
+            rim_l = fill_l + (inner_cut if is_first else 1.0)
+            rim_r = fill_r - (inner_cut if is_last else 1.0)
+            if state in {"active", "urgent"} and rim_r > rim_l:
+                self.surface.draw_line(rim_l, y0 + 2.2, rim_r, y0 + 2.2, accent_col, width=1.8)
+
+            # Vertical gothic divider with miniature bronze diamond stud between chambers
+            if idx > 0:
+                self.surface.draw_line(cell_l, y0 + 4.5, cell_l, y1 - 4.5, "#6E5236", width=1.0)
+                stud = max(1.6, min(2.6, fit_size * 0.16))
+                stud_pts = (
+                    cell_l, cy - stud,
+                    cell_l + stud, cy,
+                    cell_l, cy + stud,
+                    cell_l - stud, cy,
+                )
+                self.surface.draw_polygon(stud_pts, fill="#B88E54", outline="#2E2012", width=0.8)
+
+            # Draw Sanctuary sigil icon
+            sigil_cx = cell_l + cell_pad_x + icon_r * 1.05
+            self._draw_timer_sigil(sigil_cx, cy, icon_r, kind, state)
+
+            # Draw two-tone text vertically centered with crisp shadow
+            tx = cell_l + cell_pad_x + round(icon_r * 2.2) + icon_gap
+            ty = y0 + (bar_h - sample_h) * 0.5
+            for seg_type, lead_w, core, core_w, trail_w in segs:
+                tx += lead_w
+                if core:
+                    if seg_type == "time":
+                        seg_col = time_col
+                    elif seg_type == "sep":
+                        seg_col = "#7E6448"
+                    else:
+                        seg_col = label_col
+                    self.surface.draw_text(tx + 1.0, ty + 1.2, core, "#E8070505", fit_size, anchor="nw")
+                    self.surface.draw_text(tx, ty, core, seg_col, fit_size, anchor="nw")
+                    tx += core_w
+                tx += trail_w
+
+            cursor_x = cell_r
+
+        # 4. Double hammered-bronze metallic frame + subtle top specular highlight
+        inner_pts = self._chamfer_rect_pts(x0 + 1.6, y0 + 1.6, x1 - 1.6, y1 - 1.6, max(2.0, chamfer - 1.2))
+        self.surface.draw_polygon(inner_pts, outline="#4A3623", width=1.0)
+        border_col = "#B58749" if has_hot else "#866742"
+        self.surface.draw_polygon(outer_pts, outline="#CC070505", width=2.4)
+        self.surface.draw_polygon(outer_pts, outline=border_col, width=1.2)
+        # Subtle top metallic gold edge gleam
+        self.surface.draw_line(x0 + chamfer + 2.0, y0 + 0.8, x1 - chamfer - 2.0, y0 + 0.8, "#66E8C88A", width=0.9)
+
+        # 5. Gothic forged-gold diamond end-caps on left and right edges
+        cap_r = max(2.2, min(3.8, bar_h * 0.14))
+        for ex in (x0, x1):
+            cap_pts = (
+                ex, cy - cap_r,
+                ex + cap_r, cy,
+                ex, cy + cap_r,
+                ex - cap_r, cy,
             )
-            tx, ty = cursor_x + pad_x, y + pad_y + 1
-            self.surface.draw_text(tx + 1, ty + 1, text, "#0f0b0a", fit_size, anchor="nw")
-            self.surface.draw_text(tx, ty, text, color, fit_size, anchor="nw")
-            cursor_x += badge_w + gap_x
+            self.surface.draw_polygon(cap_pts, fill="#D8AF68" if has_hot else "#A88450", outline="#2E1E10", width=0.9)
 
     def _draw_map_marker(self, x, y, radius, kind):
         if kind == "chest_mystery":
@@ -1779,30 +2088,59 @@ def main():
     if timers_checked.get():
         timers_enabled.set()
 
+    timer_position = tk.StringVar(value=prefs.get("timer_position", "top_left"))
+    if timer_position.get() not in {"top_left", "minimap"}:
+        timer_position.set("top_left")
+    timer_pos_options = (("top_left", "timer_pos_top_left"), ("minimap", "timer_pos_minimap"))
+    timer_pos_display = tk.StringVar()
+    timer_helltide = tk.BooleanVar(value=bool(prefs.get("timer_helltide", True)))
+    timer_boss = tk.BooleanVar(value=bool(prefs.get("timer_boss", True)))
+    timer_legion = tk.BooleanVar(value=bool(prefs.get("timer_legion", True)))
+
+    # Unified world-event timer module (master toggle + position + 3 sub-event toggles).
+    timer_group = ttk.Frame(
+        features,
+        relief="groove",
+        borderwidth=1,
+        padding=(round(8 * dpi_scale), round(6 * dpi_scale)),
+    )
+    timer_group.columnconfigure(0, weight=1)
+
+    timer_header = ttk.Frame(timer_group)
+    timer_header.grid(row=0, column=0, sticky="ew")
+    timer_header.columnconfigure(0, weight=1)
+
+    def sync_timer_subcontrols():
+        enabled = bool(timers_checked.get())
+        for check in (timer_ht_check, timer_boss_check, timer_legion_check):
+            check.state(["!disabled"] if enabled else ["disabled"])
+        if enabled:
+            timer_pos_combo.state(["!disabled", "readonly"])
+        else:
+            timer_pos_combo.state(["disabled"])
+
     def toggle_timers():
         if timers_checked.get():
             timers_enabled.set()
         else:
             timers_enabled.clear()
+        sync_timer_subcontrols()
         persist_settings()
 
-    timers_cell, timers_toggle = make_icon_checkbutton(features, timers_checked, toggle_timers, "timers")
-    timer_position = tk.StringVar(value=prefs.get("timer_position", "top_left"))
-    if timer_position.get() not in {"top_left", "minimap"}:
-        timer_position.set("top_left")
-    timer_pos_options = (("top_left", "timer_pos_top_left"), ("minimap", "timer_pos_minimap"))
-    timer_pos_cell = ttk.Frame(features)
-    timer_pos_cell.columnconfigure(1, weight=1)
+    timers_cell, timers_toggle = make_icon_checkbutton(timer_header, timers_checked, toggle_timers, "timers")
+    timers_cell.grid(row=0, column=0, sticky="w")
+
+    timer_pos_cell = ttk.Frame(timer_header)
+    timer_pos_cell.grid(row=0, column=1, sticky="e", padx=(round(8 * dpi_scale), 0))
     timer_pos_label = ttk.Label(timer_pos_cell)
-    timer_pos_label.grid(row=0, column=0, sticky="w", padx=(0, 6))
-    timer_pos_display = tk.StringVar()
+    timer_pos_label.grid(row=0, column=0, sticky="w", padx=(0, round(4 * dpi_scale)))
     timer_pos_combo = ttk.Combobox(
         timer_pos_cell,
         textvariable=timer_pos_display,
         state="readonly",
         width=10,
     )
-    timer_pos_combo.grid(row=0, column=1, sticky="ew")
+    timer_pos_combo.grid(row=0, column=1, sticky="e")
 
     def on_timer_position_change(_event=None):
         strings = TEXT[language.get()]
@@ -1814,12 +2152,29 @@ def main():
         persist_settings()
 
     timer_pos_combo.bind("<<ComboboxSelected>>", on_timer_position_change)
-    timer_helltide = tk.BooleanVar(value=bool(prefs.get("timer_helltide", True)))
-    timer_boss = tk.BooleanVar(value=bool(prefs.get("timer_boss", True)))
-    timer_legion = tk.BooleanVar(value=bool(prefs.get("timer_legion", True)))
-    timer_ht_cell, timer_ht_check = make_icon_checkbutton(features, timer_helltide, persist_settings, "timer_helltide")
-    timer_boss_cell, timer_boss_check = make_icon_checkbutton(features, timer_boss, persist_settings, "timer_boss")
-    timer_legion_cell, timer_legion_check = make_icon_checkbutton(features, timer_legion, persist_settings, "timer_legion")
+
+    timer_sub_row = ttk.Frame(timer_group)
+    timer_sub_row.grid(
+        row=1,
+        column=0,
+        sticky="ew",
+        padx=(round(18 * dpi_scale), 0),
+        pady=(round(5 * dpi_scale), 0),
+    )
+    for col in range(3):
+        timer_sub_row.columnconfigure(col, weight=1)
+    timer_ht_cell, timer_ht_check = make_icon_checkbutton(timer_sub_row, timer_helltide, persist_settings, "timer_helltide")
+    timer_boss_cell, timer_boss_check = make_icon_checkbutton(timer_sub_row, timer_boss, persist_settings, "timer_boss")
+    timer_legion_cell, timer_legion_check = make_icon_checkbutton(timer_sub_row, timer_legion, persist_settings, "timer_legion")
+    timer_ht_cell.grid(row=0, column=0, sticky="w", padx=(0, round(6 * dpi_scale)))
+    timer_boss_cell.grid(row=0, column=1, sticky="w", padx=(0, round(6 * dpi_scale)))
+    timer_legion_cell.grid(row=0, column=2, sticky="w")
+    timer_sub_widgets = (
+        (timer_ht_check, "timer_helltide"),
+        (timer_boss_check, "timer_boss"),
+        (timer_legion_check, "timer_legion"),
+    )
+    sync_timer_subcontrols()
 
     bag_grid_enabled = threading.Event()
     bag_grid_checked = tk.BooleanVar(value=bool(prefs.get("bag_grid_enabled", True)))
@@ -1837,6 +2192,7 @@ def main():
         features, bag_grid_checked, toggle_bag_grid, "bag_grid"
     )
 
+    # Build-specific highlight & sidebar toggles live inside the right-hand Build Reference panel.
     sidebar_build_enabled = threading.Event()
     sidebar_build_checked = tk.BooleanVar(value=bool(prefs.get("sidebar_build_enabled", True)))
     if sidebar_build_checked.get():
@@ -1848,10 +2204,6 @@ def main():
         else:
             sidebar_build_enabled.clear()
         persist_settings()
-
-    sidebar_build_cell, sidebar_build_check = make_icon_checkbutton(
-        features, sidebar_build_checked, toggle_sidebar_build, "sidebar_build"
-    )
 
     mercenary_highlight_enabled = threading.Event()
     mercenary_highlight_checked = tk.BooleanVar(value=bool(prefs.get("mercenary_highlight_enabled", True)))
@@ -1865,10 +2217,6 @@ def main():
             mercenary_highlight_enabled.clear()
         persist_settings()
 
-    mercenary_highlight_cell, mercenary_highlight_check = make_icon_checkbutton(
-        features, mercenary_highlight_checked, toggle_mercenary_highlight, "mercenary_highlight"
-    )
-
     warplan_highlight_enabled = threading.Event()
     warplan_highlight_checked = tk.BooleanVar(value=bool(prefs.get("warplan_highlight_enabled", True)))
     if warplan_highlight_checked.get():
@@ -1881,13 +2229,15 @@ def main():
             warplan_highlight_enabled.clear()
         persist_settings()
 
-    warplan_highlight_cell, warplan_highlight_check = make_icon_checkbutton(
-        features, warplan_highlight_checked, toggle_warplan_highlight, "warplan_highlight"
-    )
-
     build_panel = create_build_panel(
         content, language, select_build, CACHE / "build-history.json",
         on_build_aspects=select_build_aspects,
+        sidebar_build_var=sidebar_build_checked,
+        on_sidebar_build_toggle=toggle_sidebar_build,
+        mercenary_var=mercenary_highlight_checked,
+        on_mercenary_toggle=toggle_mercenary_highlight,
+        warplan_var=warplan_highlight_checked,
+        on_warplan_toggle=toggle_warplan_highlight,
     )
 
     def toggle_build_panel():
@@ -1925,18 +2275,21 @@ def main():
     )
     build_button.grid(row=0, column=0, sticky="ew")
 
-    # Register features in strict 2-column incremental numbering order (1, 2 / 3, 4 / 5, 6 / 7, ...).
+    # Top 2x2 core feature grid: (1, 2 / 3, 4), followed by grouped module (5) World Event Timers.
     register_feature(build_cell, build_button, lambda strings: strings["builds_close" if build_panel.winfo_manager() else "builds"])
     register_feature(hud_cell, hud_toggle, lambda strings: strings["hud"])
-    register_feature(timers_cell, timers_toggle, lambda strings: strings["timers"])
-    register_feature(timer_ht_cell, timer_ht_check, lambda strings: strings["timer_helltide"])
-    register_feature(timer_boss_cell, timer_boss_check, lambda strings: strings["timer_boss"])
-    register_feature(timer_legion_cell, timer_legion_check, lambda strings: strings["timer_legion"])
     register_feature(bag_grid_cell, bag_grid_check, lambda strings: strings["bag_grid"])
-    register_feature(sidebar_build_cell, sidebar_build_check, lambda strings: strings["sidebar_build"])
-    register_feature(mercenary_highlight_cell, mercenary_highlight_check, lambda strings: strings["mercenary_highlight"])
-    register_feature(warplan_highlight_cell, warplan_highlight_check, lambda strings: strings["warplan_highlight"])
-    register_feature(timer_pos_cell, timer_pos_label, lambda strings: strings["timer_position"])
+    timer_module_number = len(feature_entries) + 1
+    timer_group_row = (len(feature_entries) + GRID_COLS - 1) // GRID_COLS
+    timer_group.grid(
+        row=timer_group_row,
+        column=0,
+        columnspan=3,
+        sticky="ew",
+        padx=GRID_PADX,
+        pady=(GRID_PADY + round(2 * dpi_scale), GRID_PADY),
+    )
+    feature_entries.append((timer_module_number, timers_toggle, lambda strings: strings["timers"]))
 
     layers_title, layers_frame, sync_layers = make_collapsible_section(
         main_panel, layers_expanded, on_change=after_section_toggle,
@@ -2036,7 +2389,7 @@ def main():
         version_label = ttk.Label(body, text=strings["version"].format(VERSION))
         version_label.pack(anchor="w", pady=(4, 0))
         ttk.Label(body, text=strings["free"]).pack(anchor="w", pady=(2, 0))
-        ttk.Label(body, text=strings["about_blurb"], wraplength=round(360 * dpi_scale), justify="left").pack(
+        ttk.Label(body, text=strings["about_blurb"], wraplength=round(420 * dpi_scale), justify="left").pack(
             anchor="w", pady=(10, 0)
         )
         ttk.Label(body, text=COPYRIGHT).pack(anchor="w", pady=(10, 0))
@@ -2075,21 +2428,326 @@ def main():
         dialog.focus_set()
 
     update_check_busy = {"on": False}
+    update_session = {"active": False, "dialog": None, "dismissed": set()}
+
+    def _format_bytes(num_bytes):
+        value = float(max(num_bytes, 0))
+        if value < 1024:
+            return f"{int(value)} B"
+        if value < 1024 * 1024:
+            return f"{value / 1024:.1f} KB"
+        return f"{value / (1024 * 1024):.1f} MB"
+
+    def start_in_app_update(result):
+        """Show a foreground progress dialog, download the latest Gitee EXE, and apply it."""
+        if not root.winfo_exists():
+            return False
+        if update_session["active"]:
+            existing = update_session.get("dialog")
+            if existing is not None:
+                try:
+                    if existing.winfo_exists():
+                        existing.lift()
+                        existing.focus_force()
+                except tk.TclError:
+                    pass
+            return True
+
+        download_url = str(result.get("download_url") or "").strip()
+        if not download_url:
+            return False
+        latest = str(result.get("latest") or "").strip() or VERSION
+        release_url = str(result.get("url") or RELEASES_PAGE).strip() or RELEASES_PAGE
+        strings = TEXT[language.get()]
+
+        update_session["active"] = True
+        dialog = tk.Toplevel(root)
+        dialog.title(strings["update_dialog_title"])
+        dialog.transient(root)
+        dialog.resizable(False, False)
+        try:
+            dialog.attributes("-topmost", True)
+        except tk.TclError:
+            pass
+        update_session["dialog"] = dialog
+
+        body = ttk.Frame(dialog, padding=16)
+        body.pack(fill="both", expand=True)
+        wrap_px = round(380 * dpi_scale)
+        heading_font = tkfont.nametofont("TkDefaultFont").copy()
+        heading_font.configure(weight="bold")
+        ttk.Label(
+            body,
+            text=strings["update_dialog_heading"].format(latest, VERSION),
+            font=heading_font,
+            wraplength=wrap_px,
+            justify="left",
+        ).pack(anchor="w")
+
+        progress = ttk.Progressbar(
+            body,
+            orient="horizontal",
+            mode="indeterminate",
+            length=round(360 * dpi_scale),
+            maximum=100,
+        )
+        progress.pack(fill="x", pady=(12, 8))
+
+        status_var = tk.StringVar(value=strings["update_connecting"])
+        ttk.Label(body, textvariable=status_var, wraplength=wrap_px, justify="left").pack(anchor="w")
+
+        actions = ttk.Frame(body)
+        actions.pack(fill="x", pady=(14, 0))
+
+        cancel_event = threading.Event()
+        state = {"restarting": False, "indeterminate": True}
+
+        def clear_actions():
+            for child in actions.winfo_children():
+                child.destroy()
+
+        def close_dialog(dismiss=True):
+            if state["restarting"]:
+                return
+            cancel_event.set()
+            if dismiss and latest:
+                update_session["dismissed"].add(latest)
+            update_session["active"] = False
+            update_session["dialog"] = None
+            try:
+                if dialog.winfo_exists():
+                    dialog.destroy()
+            except tk.TclError:
+                pass
+
+        dialog.protocol("WM_DELETE_WINDOW", lambda: close_dialog(dismiss=True))
+
+        def position_dialog():
+            dialog.update_idletasks()
+            dw = dialog.winfo_reqwidth()
+            dh = dialog.winfo_reqheight()
+            sw = dialog.winfo_screenwidth()
+            sh = dialog.winfo_screenheight()
+            try:
+                if root.state() == "normal" and root.winfo_viewable():
+                    px = root.winfo_rootx() + (root.winfo_width() - dw) // 2
+                    py = root.winfo_rooty() + (root.winfo_height() - dh) // 2
+                else:
+                    px = (sw - dw) // 2
+                    py = (sh - dh) // 2
+            except tk.TclError:
+                px = (sw - dw) // 2
+                py = (sh - dh) // 2
+            px = max(16, min(px, max(16, sw - dw - 16)))
+            py = max(16, min(py, max(16, sh - dh - 16)))
+            dialog.geometry(f"+{px}+{py}")
+            dialog.lift()
+            try:
+                dialog.focus_force()
+            except tk.TclError:
+                pass
+
+        def show_error(message_text, allow_retry=True):
+            if not dialog.winfo_exists():
+                return
+            if state["indeterminate"]:
+                progress.stop()
+                state["indeterminate"] = False
+            progress.configure(mode="determinate", value=0)
+            status_var.set(message_text)
+            clear_actions()
+            if allow_retry:
+                ttk.Button(actions, text=strings["update_retry"], command=begin_download).pack(side="left")
+            ttk.Button(
+                actions,
+                text=strings["update_open_page"],
+                command=lambda: webbrowser.open(release_url),
+            ).pack(side="left", padx=(8 if allow_retry else 0, 0))
+            ttk.Button(
+                actions,
+                text=strings["update_close"],
+                command=lambda: close_dialog(dismiss=True),
+            ).pack(side="right")
+            dialog.update_idletasks()
+
+        def begin_download():
+            if not dialog.winfo_exists():
+                return
+            cancel_event.clear()
+            clear_actions()
+            ttk.Button(
+                actions,
+                text=strings["update_cancel"],
+                command=lambda: close_dialog(dismiss=True),
+            ).pack(side="right")
+            status_var.set(strings["update_connecting"])
+            progress.configure(mode="indeterminate", value=0)
+            progress.start(12)
+            state["indeterminate"] = True
+
+            target_exe = current_exe_path()
+            if target_exe is not None and not is_dir_writable(target_exe.parent):
+                show_error(strings["update_dir_readonly"].format(target_exe.parent), allow_retry=False)
+                return
+
+            update_dir = CACHE / "updates"
+            staged_exe = update_dir / f"D4Tools-{latest}.exe"
+
+            def on_progress(downloaded, total, speed_bps):
+                def apply_progress():
+                    if not dialog.winfo_exists() or cancel_event.is_set() or state["restarting"]:
+                        return
+                    if total > 0:
+                        if state["indeterminate"]:
+                            progress.stop()
+                            progress.configure(mode="determinate")
+                            state["indeterminate"] = False
+                        pct = min(100, int(downloaded * 100 / total))
+                        progress.configure(value=pct)
+                        status_var.set(
+                            strings["update_downloading"].format(
+                                _format_bytes(downloaded),
+                                _format_bytes(total),
+                                pct,
+                                _format_bytes(speed_bps),
+                            )
+                        )
+                    else:
+                        status_var.set(
+                            strings["update_downloading_unknown"].format(
+                                _format_bytes(downloaded),
+                                _format_bytes(speed_bps),
+                            )
+                        )
+
+                try:
+                    root.after(0, apply_progress)
+                except tk.TclError:
+                    pass
+
+            def download_worker():
+                try:
+                    download_release_exe(
+                        download_url,
+                        staged_exe,
+                        current_version=VERSION,
+                        progress_cb=on_progress,
+                        cancel_event=cancel_event,
+                    )
+                except UpdateCancelledError:
+                    return
+                except Exception as exc:
+                    logging.warning("In-app update download failed: %s", exc)
+                    try:
+                        root.after(
+                            0,
+                            lambda msg=str(exc): show_error(strings["update_download_failed"].format(msg)),
+                        )
+                    except tk.TclError:
+                        pass
+                    return
+
+                if cancel_event.is_set():
+                    return
+
+                if target_exe is not None:
+                    def finish_frozen_update():
+                        if not dialog.winfo_exists():
+                            return
+                        state["restarting"] = True
+                        if state["indeterminate"]:
+                            progress.stop()
+                            progress.configure(mode="determinate")
+                            state["indeterminate"] = False
+                        progress.configure(value=100)
+                        status_var.set(strings["update_restarting"])
+                        clear_actions()
+                        dialog.update_idletasks()
+                        try:
+                            launch_self_updater(staged_exe, target_exe, work_dir=update_dir)
+                        except Exception as exc:
+                            logging.exception("Failed to launch self-updater")
+                            state["restarting"] = False
+                            show_error(strings["update_download_failed"].format(exc))
+                            return
+                        root.after(300, root.destroy)
+
+                    try:
+                        root.after(0, finish_frozen_update)
+                    except tk.TclError:
+                        pass
+                else:
+                    def finish_source_download():
+                        if not dialog.winfo_exists():
+                            return
+                        if state["indeterminate"]:
+                            progress.stop()
+                            progress.configure(mode="determinate")
+                            state["indeterminate"] = False
+                        progress.configure(value=100)
+                        status_var.set(strings["update_source_downloaded"].format(staged_exe))
+                        clear_actions()
+
+                        def launch_downloaded():
+                            try:
+                                launch_executable(staged_exe)
+                            except OSError as exc:
+                                show_error(strings["update_download_failed"].format(exc), allow_retry=False)
+                                return
+                            root.after(150, root.destroy)
+
+                        def open_update_folder():
+                            try:
+                                os.startfile(str(staged_exe.parent))
+                            except OSError:
+                                pass
+
+                        ttk.Button(actions, text=strings["update_launch_new"], command=launch_downloaded).pack(
+                            side="left"
+                        )
+                        ttk.Button(actions, text=strings["update_open_folder"], command=open_update_folder).pack(
+                            side="left", padx=(8, 0)
+                        )
+                        ttk.Button(
+                            actions,
+                            text=strings["update_close"],
+                            command=lambda: close_dialog(dismiss=True),
+                        ).pack(side="right")
+                        dialog.update_idletasks()
+
+                    try:
+                        root.after(0, finish_source_download)
+                    except tk.TclError:
+                        pass
+
+            threading.Thread(target=download_worker, name="d4tools-update-download", daemon=True).start()
+
+        position_dialog()
+        begin_download()
+        return True
 
     def present_update_result(result, *, quiet=False):
-        """Show update UI. Startup checks use quiet=True (prompt only when newer)."""
+        """Show update UI. Automatically downloads & installs when Gitee has a newer EXE."""
         if not root.winfo_exists():
             return
         strings = TEXT[language.get()]
         status = result.get("status")
         if status == "update":
             latest = result.get("latest") or ""
+            if result.get("download_url"):
+                if quiet and latest in update_session["dismissed"]:
+                    return
+                start_in_app_update(result)
+                return
+            if quiet:
+                # Release tag exists on Gitee, but the EXE attachment is not ready yet; wait for next poll.
+                return
             if messagebox.askyesno(
                 strings["menu_check_updates"],
                 strings["update_available"].format(latest, VERSION),
                 parent=root,
             ):
-                webbrowser.open(result.get("url") or REPOSITORY)
+                webbrowser.open(result.get("url") or RELEASES_PAGE)
             return
         if quiet:
             return
@@ -2108,8 +2766,19 @@ def main():
         )
 
     def check_for_updates():
+        if update_session["active"]:
+            existing = update_session.get("dialog")
+            if existing is not None:
+                try:
+                    if existing.winfo_exists():
+                        existing.lift()
+                        existing.focus_force()
+                except tk.TclError:
+                    pass
+            return
         if update_check_busy["on"]:
             return
+        update_session["dismissed"].clear()
         update_check_busy["on"] = True
         root.config(cursor="watch")
         root.update_idletasks()
@@ -2136,21 +2805,27 @@ def main():
 
         threading.Thread(target=worker, name="d4tools-update-check", daemon=True).start()
 
-    def startup_update_check():
-        """Every launch: check GitHub Releases in the background."""
+    def start_update_poller():
+        """Poll Gitee Releases on launch and periodically to auto-update in real time."""
 
         def worker():
-            try:
-                result = check_latest_release(VERSION)
-            except Exception as exc:
-                logging.info("Startup update check failed: %s", exc)
-                result = {"status": "error", "message": str(exc)}
-            try:
-                root.after(0, lambda: present_update_result(result, quiet=True))
-            except tk.TclError:
-                pass
+            cleanup_stale_updates(CACHE / "updates")
+            while not stopping.is_set():
+                if not update_session["active"] and not update_check_busy["on"]:
+                    try:
+                        result = check_latest_release(VERSION)
+                    except Exception as exc:
+                        logging.info("Background update check failed: %s", exc)
+                        result = {"status": "error", "message": str(exc)}
+                    if result.get("status") == "update" and result.get("download_url"):
+                        try:
+                            root.after(0, lambda r=result: present_update_result(r, quiet=True))
+                        except tk.TclError:
+                            return
+                if stopping.wait(UPDATE_POLL_INTERVAL_SECONDS):
+                    return
 
-        threading.Thread(target=worker, name="d4tools-startup-update", daemon=True).start()
+        threading.Thread(target=worker, name="d4tools-update-poller", daemon=True).start()
 
     def choose_language(name):
         language.set(name)
@@ -2189,9 +2864,12 @@ def main():
         root.title(strings["title"])
         rebuild_menubar(strings)
         features_title.configure(text=strings["features"])
+        timer_pos_label.configure(text=strings["timer_position"])
         timer_pos_combo.configure(values=[strings[key] for _value, key in timer_pos_options])
         current_pos_key = dict(timer_pos_options).get(timer_position.get(), "timer_pos_top_left")
         timer_pos_display.set(strings[current_pos_key])
+        for check, text_key in timer_sub_widgets:
+            check.configure(text=strings[text_key])
         layers_title.configure(text=strings["map_layers"])
         hotkeys_title.configure(text=strings["hotkeys"])
         hotkeys_toggle.configure(text=strings["hotkeys_enabled"])
@@ -2344,8 +3022,8 @@ def main():
     if hotkeys_checked.get():
         restart_hotkeys()
     root.after_idle(apply_default_window_size)
-    # Delay slightly so the control window finishes first layout before any prompt.
-    root.after(600, startup_update_check)
+    # Delay slightly so the control window finishes first layout before any update dialog.
+    root.after(600, start_update_poller)
 
     def publish(*result):
         try:

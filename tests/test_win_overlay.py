@@ -28,6 +28,26 @@ import win_overlay
 
 
 class WinOverlayTests(unittest.TestCase):
+    def test_gameplay_gaps_expire_and_reset_on_panel_change(self):
+        state = overlay.GameplayContinuity()
+        self.assertTrue(state.accept([], 1.0))
+        self.assertTrue(state.accept([(5, 6, 4)], 1.1))
+        self.assertFalse(state.accept([], 1.13))
+        self.assertFalse(state.accept([], 1.25))
+        self.assertTrue(state.accept([], 1.30))
+        self.assertTrue(state.accept([(7, 8, 4)], 1.31))
+        state.reset()
+        self.assertTrue(state.accept([], 1.32))
+
+    def test_minimap_motion_bridges_static_samples(self):
+        state = overlay.GameplayContinuity()
+        self.assertEqual(state.interval(True, 1.0), overlay.MINIMAP_ACTIVE_INTERVAL)
+        self.assertEqual(state.interval(False, 1.1), overlay.MINIMAP_ACTIVE_INTERVAL)
+        self.assertEqual(state.interval(False, 1.21), overlay.GAMEPLAY_INTERVAL)
+        state.interval(True, 2.0)
+        state.reset()
+        self.assertEqual(state.interval(False, 2.01), overlay.GAMEPLAY_INTERVAL)
+
     def test_game_process_accepts_renamed_diablo_executables(self):
         self.assertTrue(overlay.is_game_process("Custom-DIABLO-client.exe"))
         self.assertTrue(overlay.is_game_process("Diablo IV.exe"))
@@ -743,6 +763,55 @@ class WinOverlayTests(unittest.TestCase):
                 button.state(["disabled"])
                 link.event_generate("<Return>")
                 self.assertEqual(calls, [link.get()])
+            finally:
+                root.destroy()
+
+    def test_build_panel_hosts_sidebar_and_highlight_toggles(self):
+        import tkinter as tk
+        from tkinter import ttk
+        from tempfile import TemporaryDirectory
+        import build_window
+
+        with TemporaryDirectory() as folder:
+            root = tk.Tk()
+            root.withdraw()
+            try:
+                lang = tk.StringVar(root, "简体中文")
+                sidebar_var = tk.BooleanVar(root, True)
+                merc_var = tk.BooleanVar(root, True)
+                wp_var = tk.BooleanVar(root, True)
+                toggled = []
+                frame = build_window.create_build_panel(
+                    root,
+                    lang,
+                    lambda _b: None,
+                    Path(folder) / "history.json",
+                    sidebar_build_var=sidebar_var,
+                    on_sidebar_build_toggle=lambda: toggled.append(("sidebar", sidebar_var.get())),
+                    mercenary_var=merc_var,
+                    on_mercenary_toggle=lambda: toggled.append(("mercenary", merc_var.get())),
+                    warplan_var=wp_var,
+                    on_warplan_toggle=lambda: toggled.append(("warplan", wp_var.get())),
+                )
+                checks = {}
+
+                def walk(widget):
+                    for child in widget.winfo_children():
+                        if isinstance(child, ttk.Checkbutton):
+                            checks[child.cget("text")] = child
+                        walk(child)
+
+                walk(frame)
+                for expected in ("高亮技能", "高亮巅峰盘", "高亮雇佣兵", "高亮战争计划", "侧面板构筑与护身符"):
+                    self.assertIn(expected, checks)
+
+                checks["侧面板构筑与护身符"].invoke()
+                checks["高亮雇佣兵"].invoke()
+                checks["高亮战争计划"].invoke()
+                self.assertEqual(
+                    toggled,
+                    [("sidebar", False), ("mercenary", False), ("warplan", False)],
+                )
             finally:
                 root.destroy()
 

@@ -343,6 +343,27 @@ _gdip_draw_polygon = _bind(
     ct.POINTER(PointF),
     ct.c_int,
 )
+_gdip_fill_polygon = _bind(
+    GDIPLUS,
+    "GdipFillPolygon",
+    ct.c_int,
+    ct.c_void_p,
+    ct.c_void_p,
+    ct.POINTER(PointF),
+    ct.c_int,
+    ct.c_int,
+)
+_gdip_draw_line = _bind(
+    GDIPLUS,
+    "GdipDrawLine",
+    ct.c_int,
+    ct.c_void_p,
+    ct.c_void_p,
+    ct.c_float,
+    ct.c_float,
+    ct.c_float,
+    ct.c_float,
+)
 _gdip_create_font_family = _bind(
     GDIPLUS,
     "GdipCreateFontFamilyFromName",
@@ -1264,15 +1285,32 @@ class LayeredCanvas:
         if fill or outline:
             self._mark_dirty(x0, y0, x1, y1, pad=max(4, int(math.ceil(width)) + 3))
 
-    def draw_polygon(self, pts, outline, width=1):
+    def draw_polygon(self, pts, outline="", width=1, fill=""):
         count = len(pts) // 2
         if count <= 0:
             return
         arr = (PointF * count)(*(PointF(pts[i * 2], pts[i * 2 + 1]) for i in range(count)))
-        _gdip_draw_polygon(self._graphics, self._pen(outline, width), arr, count)
-        xs = pts[0::2]
-        ys = pts[1::2]
-        self._mark_dirty(min(xs), min(ys), max(xs), max(ys), pad=max(4, int(math.ceil(width)) + 3))
+        if fill:
+            _gdip_fill_polygon(self._graphics, self._brush(fill), arr, count, 0)
+        if outline:
+            _gdip_draw_polygon(self._graphics, self._pen(outline, width), arr, count)
+        if fill or outline:
+            xs = pts[0::2]
+            ys = pts[1::2]
+            self._mark_dirty(min(xs), min(ys), max(xs), max(ys), pad=max(4, int(math.ceil(width)) + 3))
+
+    def draw_line(self, x0, y0, x1, y1, color, width=1):
+        if not color:
+            return
+        _gdip_draw_line(
+            self._graphics,
+            self._pen(color, width),
+            ct.c_float(x0),
+            ct.c_float(y0),
+            ct.c_float(x1),
+            ct.c_float(y1),
+        )
+        self._mark_dirty(x0, y0, x1, y1, pad=max(4, int(math.ceil(width)) + 3))
 
     def measure_text(self, text, size_px):
         bounds = RectF()

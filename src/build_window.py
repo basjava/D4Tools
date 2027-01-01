@@ -634,8 +634,13 @@ def show_full_link_on_hover(link):
     return hide
 
 
-def create_build_panel(root, language, select_highlight, history_path,
-                       on_build_aspects=None):
+def create_build_panel(
+    root, language, select_highlight, history_path,
+    on_build_aspects=None,
+    sidebar_build_var=None, on_sidebar_build_toggle=None,
+    mercenary_var=None, on_mercenary_toggle=None,
+    warplan_var=None, on_warplan_toggle=None,
+):
     def tr(zh, en):
         return en if language.get() == "English" else zh
 
@@ -741,7 +746,7 @@ def create_build_panel(root, language, select_highlight, history_path,
         row=1, column=0, columnspan=2, sticky="ew", pady=8
     )
     options = ttk.Frame(frame)
-    options.grid(row=1, column=2, columnspan=2, rowspan=3, sticky="nw", padx=(4, 0))
+    options.grid(row=1, column=2, columnspan=2, rowspan=4, sticky="nw", padx=(4, 0))
     pinned = tk.BooleanVar(value=False)
     window = root.winfo_toplevel()
 
@@ -762,12 +767,34 @@ def create_build_panel(root, language, select_highlight, history_path,
     highlight_paragon = tk.BooleanVar(value=True)
     label(ttk.Checkbutton(options, variable=highlight_paragon, command=lambda: render()),
           "高亮巅峰盘", "Highlight Paragon").grid(row=1, column=1, sticky="w", pady=(4, 0))
-    highlight_mercenary = tk.BooleanVar(value=True)
-    label(ttk.Checkbutton(options, variable=highlight_mercenary, command=lambda: render()),
+    highlight_mercenary = mercenary_var if mercenary_var is not None else tk.BooleanVar(value=True)
+
+    def _toggle_mercenary():
+        if on_mercenary_toggle is not None:
+            on_mercenary_toggle()
+        render()
+
+    label(ttk.Checkbutton(options, variable=highlight_mercenary, command=_toggle_mercenary),
           "高亮雇佣兵", "Highlight Mercenary").grid(row=2, column=0, sticky="w", pady=(4, 0), padx=(0, 6))
-    highlight_warplan = tk.BooleanVar(value=True)
-    label(ttk.Checkbutton(options, variable=highlight_warplan, command=lambda: render()),
+    highlight_warplan = warplan_var if warplan_var is not None else tk.BooleanVar(value=True)
+
+    def _toggle_warplan():
+        if on_warplan_toggle is not None:
+            on_warplan_toggle()
+        render()
+
+    label(ttk.Checkbutton(options, variable=highlight_warplan, command=_toggle_warplan),
           "高亮战争计划", "Highlight War Plans").grid(row=2, column=1, sticky="w", pady=(4, 0))
+    sidebar_build = sidebar_build_var if sidebar_build_var is not None else tk.BooleanVar(value=True)
+
+    def _toggle_sidebar_build():
+        if on_sidebar_build_toggle is not None:
+            on_sidebar_build_toggle()
+
+    label(ttk.Checkbutton(options, variable=sidebar_build, command=_toggle_sidebar_build),
+          "侧面板构筑与护身符", "Sidebar gear & talisman").grid(
+        row=3, column=0, columnspan=2, sticky="w", pady=(4, 0)
+    )
     choices = []
     for row, (zh, en) in enumerate((("构筑变体", "Variant"), ("技能树阶段", "Skill tree step"),
                                     ("巅峰盘阶段", "Paragon step")), 2):

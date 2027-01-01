@@ -10,7 +10,7 @@
 [![Platform: Windows x64](https://img.shields.io/badge/platform-Windows%20x64-0078D4)](#system-requirements)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
-A completely free, open-source, zero-injection Windows visual overlay for Diablo IV (no memory reading, no DLL injection). Powered by OpenCV matching and a flicker-free Win32 layered overlay, D4Tools provides live map markers, dual Helltide & event countdowns, multi-platform build tracking (D2Core / Maxroll / D4Builds / Mobalytics / InfinityBuilds), in-game Character & Talisman slot annotations, health/resource percentages, and backpack/stash rune icon recognition. Latest stable release: **v0.7.16** (Phases 1–3 complete; Phase 4 core features shipped).
+A completely free, open-source, zero-injection Windows visual overlay for Diablo IV (no memory reading, no DLL injection). Powered by OpenCV matching and a flicker-free Win32 layered overlay, D4Tools provides live map markers, dual Helltide & event countdowns, multi-platform build tracking (D2Core / Maxroll / D4Builds / Mobalytics / InfinityBuilds), in-game Character & Talisman slot annotations, health/resource percentages, and backpack/stash rune icon recognition. Latest stable release: **v0.7.17** (Phases 1–3 complete; Phase 4 core features shipped).
 
 **[Download Windows EXE](https://github.com/basjava/D4Tools/releases/latest/download/D4Tools.exe)** · [Release Notes](https://github.com/basjava/D4Tools/releases) · [Product Roadmap (PRD)](docs/PRD.md) · [Report an Issue](https://github.com/basjava/D4Tools/issues)
 
@@ -38,7 +38,7 @@ All modules are organized in a numbered two-column control window (`1–9`) with
 - **Phase 1 — Maps & Event Timers** (`F-01`–`F-03`): ✅ Done (dual `:00`/`:30` Helltides, 55 min active + 5 min cooldown each, chests, events, rituals, cellars, compact world legend)
 - **Phase 2 — Build, Paragon & Aspect Loop** (`F-05`, `F-07`): ✅ Done (D2Core/Maxroll/D4Builds imports, Mobalytics/InfinityBuilds WebView2 import, sidebar gear & talisman annotations, fast Paragon matching, unlock/rotation/glyph plan, duplicate aspect conflict warnings)
 - **Phase 3 — Bag Intelligence** (`F-09`): ✅ Done (backpack/stash rune icon recognition)
-- **Phase 4 — Polish**: ⏳ In progress (stable release **v0.7.16**)
+- **Phase 4 — Polish**: ⏳ In progress (stable release **v0.7.17**)
   - ✅ Global hotkeys (customizable; conflict auto-repair; registration failures take priority in status)
   - ✅ GitHub Actions: EXE build on every branch push; `v*` tags publish Releases
   - ✅ Quiet startup update check + **Help → Check for updates** (non-blocking)
@@ -92,13 +92,13 @@ Run the unit test suite:
 .\.venv\Scripts\python.exe -m unittest discover -s tests -v
 ```
 
-Build standalone `dist\D4Tools.exe` from CMD (pulls latest code first, then packages):
+Build standalone `D4Tools.exe` directly on your Desktop from CMD (pulls latest code first, then packages):
 
 ```bat
 build.cmd
 ```
 
-The script runs `git pull`, installs `requirements-build.txt`, and writes `dist\D4Tools.exe`.
+The script runs `git pull`, installs `requirements-build.txt`, and writes `D4Tools.exe` to your Desktop.
 
 ### GitHub Actions builds
 
