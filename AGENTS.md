@@ -24,3 +24,16 @@ Every time the user asks to **push**, **commit & push**, or **release** (`推送
      [Environment]::SetEnvironmentVariable("GITEE_TOKEN", "<your_gitee_token>", "User")
      ```
 3. **Never force-overwrite a running `D4Tools.exe`**: check `Get-Process -Name D4Tools` before running `-BuildExe`.
+
+## Post-Feature Build Policy (Desktop EXE)
+
+Every time a new feature, UI change, or bug fix is completed:
+
+1. Check `Get-Process -Name D4Tools -ErrorAction SilentlyContinue` first — if `D4Tools.exe` is running, inform the user to close it before overwriting.
+2. Syntax-compile (`.\.venv\Scripts\python.exe -m compileall -q src`) and run unit tests (`.\.venv\Scripts\python.exe -m unittest discover -s tests -q`).
+3. Repackage the latest standalone `D4Tools.exe` directly to the user's Desktop (`[Environment]::GetFolderPath('Desktop')`) so the user can test immediately without manual steps:
+   ```powershell
+   $Desktop = [Environment]::GetFolderPath('Desktop')
+   .\.venv\Scripts\python.exe -m PyInstaller --noconfirm --distpath "$Desktop" "D4Tools.spec"
+   ```
+   (Avoid invoking `cmd /c build.cmd` non-interactively because `build.cmd` pauses when launched with `/c` and runs `git pull`.)

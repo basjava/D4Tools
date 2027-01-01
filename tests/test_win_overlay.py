@@ -766,6 +766,55 @@ class WinOverlayTests(unittest.TestCase):
             finally:
                 root.destroy()
 
+    def test_build_panel_hosts_sidebar_and_highlight_toggles(self):
+        import tkinter as tk
+        from tkinter import ttk
+        from tempfile import TemporaryDirectory
+        import build_window
+
+        with TemporaryDirectory() as folder:
+            root = tk.Tk()
+            root.withdraw()
+            try:
+                lang = tk.StringVar(root, "简体中文")
+                sidebar_var = tk.BooleanVar(root, True)
+                merc_var = tk.BooleanVar(root, True)
+                wp_var = tk.BooleanVar(root, True)
+                toggled = []
+                frame = build_window.create_build_panel(
+                    root,
+                    lang,
+                    lambda _b: None,
+                    Path(folder) / "history.json",
+                    sidebar_build_var=sidebar_var,
+                    on_sidebar_build_toggle=lambda: toggled.append(("sidebar", sidebar_var.get())),
+                    mercenary_var=merc_var,
+                    on_mercenary_toggle=lambda: toggled.append(("mercenary", merc_var.get())),
+                    warplan_var=wp_var,
+                    on_warplan_toggle=lambda: toggled.append(("warplan", wp_var.get())),
+                )
+                checks = {}
+
+                def walk(widget):
+                    for child in widget.winfo_children():
+                        if isinstance(child, ttk.Checkbutton):
+                            checks[child.cget("text")] = child
+                        walk(child)
+
+                walk(frame)
+                for expected in ("高亮技能", "高亮巅峰盘", "高亮雇佣兵", "高亮战争计划", "侧面板构筑与护身符"):
+                    self.assertIn(expected, checks)
+
+                checks["侧面板构筑与护身符"].invoke()
+                checks["高亮雇佣兵"].invoke()
+                checks["高亮战争计划"].invoke()
+                self.assertEqual(
+                    toggled,
+                    [("sidebar", False), ("mercenary", False), ("warplan", False)],
+                )
+            finally:
+                root.destroy()
+
     def test_gear_table_fits_last_column_on_open_and_resize(self):
         import tkinter as tk
         from tkinter import ttk

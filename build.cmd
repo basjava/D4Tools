@@ -11,7 +11,10 @@ set "PYTHON=%PROJECT%\.venv\Scripts\python.exe"
 set "SRC=%PROJECT%\src"
 set "ENTRY=%SRC%\overlay.py"
 set "SPEC=%PROJECT%\D4Tools.spec"
-set "DIST=%PROJECT%\dist"
+set "DESKTOP="
+for /f "usebackq delims=" %%D in (`powershell -NoProfile -Command "[Environment]::GetFolderPath('Desktop')" 2^>nul`) do set "DESKTOP=%%D"
+if not defined DESKTOP set "DESKTOP=%USERPROFILE%\Desktop"
+set "DIST=%DESKTOP%"
 set "EXE=%DIST%\D4Tools.exe"
 set "BUILD_REQ=%PROJECT%\requirements-build.txt"
 
@@ -55,18 +58,20 @@ if errorlevel 1 (
 )
 
 echo.
-echo === [3/3] Packaging D4Tools.exe ===
-if exist "%DIST%\" (
-    rmdir /s /q "%DIST%"
+echo === [3/3] Packaging D4Tools.exe to Desktop ===
+if not exist "%DIST%\" (
+    mkdir "%DIST%"
+    if errorlevel 1 (
+        echo ERROR: Could not create output folder: %DIST%
+        goto :fail
+    )
 )
-if exist "%DIST%\" (
-    echo ERROR: Could not clean dist folder: %DIST%
+if exist "%EXE%" (
+    del /f /q "%EXE%" >nul 2>&1
+)
+if exist "%EXE%" (
+    echo ERROR: Could not remove existing EXE: %EXE%
     echo Tip: close D4Tools.exe if it is running, then retry.
-    goto :fail
-)
-mkdir "%DIST%"
-if errorlevel 1 (
-    echo ERROR: Could not create dist folder: %DIST%
     goto :fail
 )
 
