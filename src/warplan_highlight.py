@@ -349,18 +349,27 @@ def warplan_markers(
     layout=None,
     english=False,
     tooltip_box=None,
+    sidebar_offset=(0, 0),
+    snap_override=None,
 ):
     """Build in-place right-sidebar overlay markers for War Plans sub-tabs & active skill tree."""
     if not war_plans:
         return []
     cfg = layout or load_warplan_layout()
+    sdx, sdy = (int(sidebar_offset[0]), int(sidebar_offset[1])) if sidebar_offset else (0, 0)
     markers = []
     card_font = overlay_px(height, 10.5, floor=10)
     tab_font = overlay_px(height, 8.5, floor=8)
-    card_x = max(120, round(width - float(cfg.get("card_anchor_from_r_h", 0.648)) * height))
-    card_y = round(float(cfg.get("card_top_h", 0.115)) * height)
+    card_x = max(120, round(width - float(cfg.get("card_anchor_from_r_h", 0.648)) * height) + sdx)
+    card_y = round(float(cfg.get("card_top_h", 0.115)) * height) + sdy
     tab_slots = cfg.get("tab_slots") or {}
-    viewport = viewport_rect_px(width, height, cfg)
+    vl, vt, vr, vb = viewport_rect_px(width, height, cfg)
+    viewport = (
+        max(0, min(width - 1, vl + sdx)),
+        max(0, min(height - 1, vt + sdy)),
+        max(1, min(width, vr + sdx)),
+        max(1, min(height, vb + sdy)),
+    )
     search_r = max(3, round(float(cfg.get("snap_radius_h", 0.008)) * height))
 
     trees_by_key = {
@@ -376,6 +385,8 @@ def warplan_markers(
         if not slot:
             continue
         rx, ry, rw, rh = _right_rect_px(width, height, slot)
+        rx += sdx
+        ry += sdy
         if _overlaps_box(rx, ry, rx + rw, ry + rh, tooltip_box):
             continue
         spent = int(tree.get("spent_points") or 0)
@@ -386,7 +397,15 @@ def warplan_markers(
     active_tree = trees_by_key.get(canon_active) if canon_active else None
     if active_tree is not None and active_tree.get("nodes") and active_tree.get("targets"):
         projected = project_warplan_nodes(width, height, active_tree, cfg)
-        snap_dx, snap_dy, _snapped = _snap_warplan_nodes(gray, projected, viewport, search_r, full_h=height)
+        if sdx or sdy:
+            projected = {
+                nid: (px + sdx, py + sdy, rad, is_root, max_rank, n_zh, n_en)
+                for nid, (px, py, rad, is_root, max_rank, n_zh, n_en) in projected.items()
+            }
+        if snap_override is not None:
+            snap_dx, snap_dy = float(snap_override[0]), float(snap_override[1])
+        else:
+            snap_dx, snap_dy, _snapped = _snap_warplan_nodes(gray, projected, viewport, search_r, full_h=height)
         left, top, right, bottom = viewport
         targets = active_tree.get("targets") or {}
         for nid, rank in targets.items():
@@ -443,6 +462,9 @@ class WarPlanTracking:
     def reset(self):
         self.active_tree = ""
         self.moving = False
+        self._snap_key = None
+        self._snap_offset = (0.0, 0.0)
+        self._snap_locked = False
 
     def update(
         self,
@@ -462,17 +484,53 @@ class WarPlanTracking:
         if not active and ocr_page not in ("sidebar_warplan", "warplan"):
             return []
         self.active_tree = active
-        markers = warplan_markers(
+        sdx, sdy = (int(sidebar_offset[0]), int(sidebar_offset[1])) if sidebar_offset else (0, 0)
+        snap_key = (int(width), int(height), active, sdx, sdy)
+        if snap_key != self._snap_key:
+            self._snap_key = snap_key
+            self._snap_offset = (0.0, 0.0)
+            self._snap_locked = False
+
+        # Lock node snap once per (viewport, tree, sidebar_offset) so hovering tooltips or animated
+        # node lines never cause 15Hz snap jitter on maximized high-DPI displays.
+        if not self._snap_locked and gray is not None and active:
+            trees_by_key = {
+                str(tree.get("key") or ""): tree
+                for tree in (war_plans or ())
+                if isinstance(tree, dict) and tree.get("key")
+            }
+            canon_active = canonical_warplan_key(active) or str(active)
+            active_tree = trees_by_key.get(canon_active)
+            if active_tree is not None and active_tree.get("nodes"):
+                projected = project_warplan_nodes(width, height, active_tree, layout)
+                if sdx or sdy:
+                    projected = {
+                        nid: (px + sdx, py + sdy, rad, is_root, max_rank, n_zh, n_en)
+                        for nid, (px, py, rad, is_root, max_rank, n_zh, n_en) in projected.items()
+                    }
+                vl, vt, vr, vb = viewport_rect_px(width, height, layout)
+                vp = (
+                    max(0, min(width - 1, vl + sdx)),
+                    max(0, min(height - 1, vt + sdy)),
+                    max(1, min(width, vr + sdx)),
+                    max(1, min(height, vb + sdy)),
+                )
+                sr = max(3, round(float(layout.get("snap_radius_h", 0.008)) * height))
+                dx_s, dy_s, ok = _snap_warplan_nodes(gray, projected, vp, sr, full_h=height)
+                if ok:
+                    self._snap_offset = (dx_s, dy_s)
+                    if tooltip_box is None:
+                        self._snap_locked = True
+
+        return warplan_markers(
             width,
             height,
             war_plans,
             active_tree_key=active,
-            gray=gray,
+            gray=None,
             layout=layout,
             english=english,
             tooltip_box=tooltip_box,
+            sidebar_offset=(sdx, sdy),
+            snap_override=self._snap_offset,
         )
-        dx, dy = (int(sidebar_offset[0]), int(sidebar_offset[1])) if sidebar_offset else (0, 0)
-        if dx or dy:
-            markers = [(x + dx, y + dy, *rest) for x, y, *rest in markers]
-        return markers

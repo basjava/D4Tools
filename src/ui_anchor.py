@@ -696,7 +696,15 @@ class UiAnchorEngine:
             return None
         return dx, dy, hit
 
-    def _probe_sidebar_close(self, bgr: np.ndarray, width: int, height: int, scale: float) -> tuple[int, int, AnchorBox] | None:
+    def _probe_sidebar_close(
+        self,
+        bgr: np.ndarray,
+        width: int,
+        height: int,
+        scale: float,
+        *,
+        allow_color_fallback: bool = True,
+    ) -> tuple[int, int, AnchorBox] | None:
         """Locate the top-right crimson close (X) button via MaaFramework."""
         roi_x = max(0, width - round(0.11 * height))
         roi_y = max(0, round(0.02 * height))
@@ -713,6 +721,9 @@ class UiAnchorEngine:
             dy = round(box.cy - exp_cy)
             if abs(dx) <= round(0.06 * height) and abs(dy) <= round(0.05 * height):
                 return dx, dy, box
+
+        if not allow_color_fallback:
+            return None
 
         spec = self._pipeline_spec.get("D4_SidebarCloseBtn") or {}
         lower = spec.get("lower") or [[120, 8, 8]]
@@ -997,7 +1008,9 @@ class UiAnchorEngine:
             stash_hit = self._probe_stash(bgr, width, height, base.stash_grid)
             result["stash"] = stash_hit
 
-            sb_hit = self._probe_sidebar_close(bgr, width, height, scale)
+            # Prefer exact template matches (sidebar_close, gold_coin, ability_expand, sidebar_finial)
+            # before the coarser crimson color-match fallback so hovering [X] never causes +-11px jitter.
+            sb_hit = self._probe_sidebar_close(bgr, width, height, scale, allow_color_fallback=False)
             coin_hit = self._probe_gold_coin(bgr, width, height)
             result["coin"] = coin_hit
             exp_hit = None
@@ -1012,6 +1025,8 @@ class UiAnchorEngine:
                     sb_hit = (edx, edy, exp_probe)
             if sb_hit is None:
                 sb_hit = self._probe_sidebar_finial(bgr, width, height)
+            if sb_hit is None:
+                sb_hit = self._probe_sidebar_close(bgr, width, height, scale, allow_color_fallback=True)
             result["sb"] = sb_hit
             if sb_hit is not None:
                 result["sb_fp"] = _anchor_patch_fp(bgr, sb_hit[2])

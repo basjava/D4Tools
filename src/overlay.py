@@ -78,7 +78,7 @@ from win_overlay import LayeredCanvas, ScreenCapture
 from world_data import REGION_SCALE
 from world_legend import WORLD_MAP_HEADER_BOTTOM, world_legend_layout_for
 
-VERSION = "0.8.0"
+VERSION = "0.8.1"
 SKILL_INTERVAL = 1 / 60
 ACTIVE_INTERVAL = 1 / 60
 MINIMAP_ACTIVE_INTERVAL = 1 / 40
@@ -460,6 +460,7 @@ def work(
                 sample = False
             if changed_window or bounds != previous_bounds:
                 continuity.reset()
+                anchor_engine.reset()
                 if tracker is not None:
                     tracker.reset()
                     minimap.reset()
