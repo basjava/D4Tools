@@ -45,6 +45,29 @@ wv_binaries = [
     )
 ]
 
+# Collect only the required MaaFramework Win32/CPU recognition DLLs (drop ~46 MB
+# of unused DirectML/dxcompiler/ADB/iOS/Gamepad/Agent binaries to stay lean).
+_MAA_REQUIRED_DLLS = {
+    "maaframework.dll",
+    "maatoolkit.dll",
+    "maautils.dll",
+    "maacontrolunit.dll",
+    "maacustomcontrolunit.dll",
+    "maawin32controlunit.dll",
+    "opencv_world4_maa.dll",
+    "fastdeploy_ppocr_maa.dll",
+    "onnxruntime_maa.dll",
+    "webgpu_dawn_maa.dll",
+}
+maa_binaries = []
+try:
+    for item in collect_dynamic_libs("maa"):
+        dll_name = Path(item[0]).name.lower()
+        if dll_name in _MAA_REQUIRED_DLLS:
+            maa_binaries.append(item)
+except Exception:
+    pass
+
 EXCLUDES = [
     # Build / packaging / test tooling accidentally pulled by webview.__pyinstaller or stdlib
     "webview.__pyinstaller",
@@ -82,15 +105,25 @@ EXCLUDES = [
     "onnxruntime",
     "rapidocr_onnxruntime",
     "mss",
+    "MaaAgentBinary",
+    "maa.agent",
+    "maa.agent_client",
 ]
 
 a = Analysis(
     [str(SRC / "overlay.py")],
     pathex=[str(SRC)],
-    binaries=wv_binaries,
+    binaries=wv_binaries + maa_binaries,
     datas=app_datas + wv_datas,
     hiddenimports=[
         "clr",
+        "strenum",
+        "maa",
+        "maa.controller",
+        "maa.pipeline",
+        "maa.resource",
+        "maa.tasker",
+        "maa.toolkit",
         "webview.util",
         "webview.platforms.winforms",
         "webview.platforms.edgechromium",
@@ -112,7 +145,13 @@ def _drop_binary(entry):
     # D4Tools never uses cv2.VideoCapture / VideoWriter; ffmpeg DLL is ~11 MB compressed.
     if "opencv_videoio_ffmpeg" in name or "opencv_videoio_ffmpeg" in src:
         return True
-    if any(skip in name or skip in src for skip in ("/win-arm64/", "/win-x86/", "webbrowserinterop.x86.dll")):
+    if any(skip in name or skip in src for skip in (
+        "/win-arm64/", "/win-x86/", "webbrowserinterop.x86.dll",
+        "directml.dll", "dxcompiler.dll", "dxil.dll",
+        "maaadbcontrolunit.dll", "maaioscontrolunit.dll", "maagamepadcontrolunit.dll",
+        "maaagentclient.dll", "maaagentserver.dll", "maarecordcontrolunit.dll",
+        "maareplaycontrolunit.dll", "vigemclient.dll", "xdb_client.dll", "maaplugindemo.dll",
+    )):
         return True
     return False
 

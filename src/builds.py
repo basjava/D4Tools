@@ -291,11 +291,58 @@ def _format_sidebar_slot(slot_label, entry, english=False):
     return (slot_label, power_line, gem_line, rarity)
 
 
+def _extract_item_detail(slot_key, slot_label, entry, item, english=False):
+    if entry is None or not isinstance(item, dict):
+        return None
+    name, sockets, rarity = entry
+    raw_details = (item.get("affix_details_en") if english else item.get("affix_details_zh")) or ()
+    if not raw_details:
+        raw_details = (item.get("affix_details_zh") if english else item.get("affix_details_en")) or ()
+    base_list, temper_list = [], []
+    if raw_details:
+        for row in raw_details:
+            if not isinstance(row, (list, tuple)) or len(row) < 4:
+                continue
+            txt, kind, is_ga, mw = str(row[0] or "").strip(), str(row[1] or "base"), bool(row[2]), max(0, int(row[3] or 0))
+            prisms = tuple(int(p) for p in row[4]) if len(row) >= 5 and isinstance(row[4], (list, tuple)) else ()
+            if not txt:
+                continue
+            target = temper_list if kind == "temper" else base_list
+            target.append((txt, is_ga, mw, prisms))
+    else:
+        fallback = (item.get("affixes_en") if english else item.get("affixes_zh")) or ()
+        if not fallback:
+            fallback = (item.get("affixes_zh") if english else item.get("affixes_en")) or ()
+        for txt in fallback:
+            s = str(txt or "").strip()
+            if s:
+                base_list.append((s, False, 0, ()))
+    try:
+        quality = max(0, int(item.get("quality") or 0))
+    except (TypeError, ValueError):
+        quality = 0
+    transfigured = str((item.get("transfigured_en") if english else item.get("transfigured_zh")) or item.get("transfigured_zh") or "").strip()
+    if not (name or base_list or temper_list or sockets or transfigured):
+        return None
+    return {
+        "slot_key": slot_key,
+        "slot_label": slot_label,
+        "name": name or slot_label,
+        "rarity": rarity,
+        "sockets": sockets,
+        "quality": quality,
+        "base": tuple(base_list),
+        "temper": tuple(temper_list),
+        "transfigured": transfigured,
+    }
+
+
 def build_sidebar_panel_data(profile, items, english=False):
-    """Build 2-column (Aspect + Gem) gear rows and 7-node talisman wheel data for sidebar overlay."""
+    """Build 2-column (Aspect + Gem) gear rows, per-slot craft details, and 7-node talisman wheel data."""
     if not isinstance(profile, dict):
         return None
     buckets = {}
+    bucket_items = {}
     rings = []
     extra_weapons = []
     for slot, item_id in (profile.get("items") or {}).items():
@@ -309,20 +356,22 @@ def build_sidebar_panel_data(profile, items, english=False):
         if canon not in _SLOT_CANON.values():
             canon = canonical_slot(slot)
         if canon == "ring":
-            rings.append(entry)
+            rings.append((entry, item))
         elif canon == "weapon":
             if "weapon" not in buckets:
                 buckets["weapon"] = entry
+                bucket_items["weapon"] = item
             else:
-                extra_weapons.append(entry)
+                extra_weapons.append((entry, item))
         elif canon not in buckets:
             buckets[canon] = entry
+            bucket_items[canon] = item
     if rings:
-        buckets["ring1"] = rings[0]
+        buckets["ring1"], bucket_items["ring1"] = rings[0]
     if len(rings) > 1:
-        buckets["ring2"] = rings[1]
+        buckets["ring2"], bucket_items["ring2"] = rings[1]
     if "offhand" not in buckets and extra_weapons:
-        buckets["offhand"] = extra_weapons.pop(0)
+        buckets["offhand"], bucket_items["offhand"] = extra_weapons.pop(0)
 
     if english:
         left_specs = (("helm", "Helm"), ("chest", "Chest"), ("gloves", "Gloves"),
@@ -337,11 +386,19 @@ def build_sidebar_panel_data(profile, items, english=False):
 
     left_rows = tuple(_format_sidebar_slot(lbl, buckets.get(k), english=english) for k, lbl in left_specs)
     right_rows = tuple(_format_sidebar_slot(lbl, buckets.get(k), english=english) for k, lbl in right_specs)
+    slot_details = {}
+    for k, lbl in (*left_specs, *right_specs):
+        det = _extract_item_detail(k, lbl, buckets.get(k), bucket_items.get(k), english=english)
+        if det is not None:
+            slot_details[k] = det
 
     # Keep additional weapons in the empty right-side area for Rogue and Barbarian.
-    for index, weapon in enumerate(extra_weapons[:2], 1):
+    for index, (weapon_entry, weapon_item) in enumerate(extra_weapons[:2], 1):
         label = f"Offhand {index}" if english else f"副手{index}"
-        right_rows += (_format_sidebar_slot(label, weapon, english=english),)
+        right_rows += (_format_sidebar_slot(label, weapon_entry, english=english),)
+        det = _extract_item_detail(f"offhand{index}", label, weapon_entry, weapon_item, english=english)
+        if det is not None:
+            slot_details[f"offhand{index}"] = det
 
     raw_tals = profile.get("talismans_data") or ()
     talisman_nodes = []
@@ -371,6 +428,7 @@ def build_sidebar_panel_data(profile, items, english=False):
     return {
         "left": left_rows if has_gear else (),
         "right": right_rows if has_gear else (),
+        "slot_details": slot_details if has_gear else {},
         "talismans": tuple(talisman_nodes) if has_talisman else (),
     }
 

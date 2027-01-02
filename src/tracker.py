@@ -11,6 +11,8 @@ from skill_highlight import _estimate_motion, unchanged_fraction
 
 
 RELOCK_SECONDS = 0.50
+HEALTHY_MOVING_RELOCK_SECONDS = 2.50
+HEALTHY_FLOW_POINTS = 18
 STATIC_RELOCK_SECONDS = 5.0
 UNLOCKED_SEARCH_SECONDS = 1.0
 UNLOCKED_MAX_BACKOFF = 5.0
@@ -23,6 +25,8 @@ MAX_FLOW_POINTS = 160
 SIFT_FEATURES = 1400
 _THUMB_SIZE = (200, 128)
 _STATIC_MEAN_DIFF = 0.35
+_COARSE_DIFF_MIN = 4.0
+_MAX_LEAD_PX = 38.0
 
 
 @dataclass
@@ -54,7 +58,7 @@ def fit(terrain, screen, minimum, coverage, tolerance=3.5):
         return None
     matrix, accepted = cv2.estimateAffinePartial2D(
         terrain, screen, method=cv2.RANSAC, ransacReprojThreshold=tolerance,
-        maxIters=1800, confidence=0.995,
+        maxIters=450, confidence=0.99,
     )
     if matrix is None:
         return None
@@ -114,6 +118,10 @@ class MapTracker:
         self.last_search = float("-inf")
         self.fail_backoff = UNLOCKED_SEARCH_SECONDS
         self._last_stale_log = float("-inf")
+        self._vel = (0.0, 0.0)
+        self._vel_frames = 0
+        self._prev_update_at = None
+        self._moving_frames = 0
         self.generation += 1
         if self.pending and self.pending.cancel():
             self.pending = None
@@ -180,12 +188,12 @@ class MapTracker:
                 )
         return locks
 
-    def move(self, image, now, prev_thumb=None, curr_thumb=None):
+    def move(self, image, now, prev_thumb=None, curr_thumb=None, *, refine=True):
         moved = self._advance(
             self.locks, self.previous, image, now,
             prev_thumb=prev_thumb, curr_thumb=curr_thumb,
         )
-        if not moved:
+        if not moved or not refine:
             return moved
         # Snap directly back to each region's SIFT-verified keyframe whenever enough
         # anchor points remain inside the viewport, eliminating multi-frame chain drift.
@@ -315,12 +323,12 @@ class MapTracker:
                    if now - lock.verified_at <= max_age and len(lock.screen)]
         if not tracked:
             return {}
-        # Estimate coarse pan/zoom via 5-patch correlation so PyrLK tracks >250px/frame drags
-        # and bridges async SIFT relocks cleanly during fast movement.
+        # Estimate coarse pan/zoom via 5-patch correlation only on large rapid swipes;
+        # normal drags stay well inside PyrLK(maxLevel=4)'s +-60px single-pass radius.
         p_thumb = prev_thumb if prev_thumb is not None else _map_thumb(previous)
         c_thumb = curr_thumb if curr_thumb is not None else _map_thumb(image)
         coarse = None
-        if float(cv2.absdiff(p_thumb, c_thumb).mean()) >= 0.05:
+        if float(cv2.absdiff(p_thumb, c_thumb).mean()) >= _COARSE_DIFF_MIN:
             est = _estimate_motion(p_thumb, c_thumb, _map_roi(image.shape))
             if est is not None:
                 ds_c, tx_c, ty_c, _n_in = est
@@ -334,10 +342,64 @@ class MapTracker:
             return moved
         return MapTracker._advance_lk(tracked, previous, image, coarse=None)
 
-    def update(self, image):
+    def _update_velocity(self, prev_locks, moved, dt, shape):
+        if not prev_locks or not moved or not (0.004 <= dt <= 0.08):
+            self._vel = (0.0, 0.0)
+            self._vel_frames = 0
+            return
+        h, w = shape[:2]
+        cx, cy = w * 0.5, h * 0.5
+        dxs, dys = [], []
+        for name, lock in moved.items():
+            old = prev_locks.get(name)
+            if old is None:
+                continue
+            s_old = float(old.matrix[0, 0])
+            s_new = float(lock.matrix[0, 0])
+            if s_old < 1e-4 or abs(s_new - s_old) > 0.015 * s_old:
+                self._vel = (0.0, 0.0)
+                self._vel_frames = 0
+                return
+            # Measure true screen-center displacement (immune to scale wobble at terrain origin).
+            tx = (cx - float(old.matrix[0, 2])) / s_old
+            ty = (cy - float(old.matrix[1, 2])) / s_old
+            nx = float(lock.matrix[0, 0]) * tx + float(lock.matrix[0, 1]) * ty + float(lock.matrix[0, 2])
+            ny = float(lock.matrix[1, 0]) * tx + float(lock.matrix[1, 1]) * ty + float(lock.matrix[1, 2])
+            dxs.append(nx - cx)
+            dys.append(ny - cy)
+        if not dxs:
+            self._vel = (0.0, 0.0)
+            self._vel_frames = 0
+            return
+        vx = float(np.median(dxs)) / dt
+        vy = float(np.median(dys)) / dt
+        speed = float(np.hypot(vx, vy))
+        if speed < 30.0:
+            self._vel = (0.0, 0.0)
+            self._vel_frames = 0
+            return
+        pvx, pvy = self._vel
+        prev_speed = float(np.hypot(pvx, pvy))
+        if prev_speed >= 30.0:
+            cos_sim = (vx * pvx + vy * pvy) / (speed * prev_speed)
+            if cos_sim < 0.70:
+                # Direction reversed or sharp turn -> reset immediately to prevent overshoot.
+                self._vel = (vx, vy)
+                self._vel_frames = 1
+                return
+            self._vel = (0.45 * pvx + 0.55 * vx, 0.45 * pvy + 0.55 * vy)
+            self._vel_frames = min(10, self._vel_frames + 1)
+        else:
+            self._vel = (vx, vy)
+            self._vel_frames = 1
+
+    def update(self, image, *, lead_seconds=0.0):
         now = time.monotonic()
+        prev_at = self._prev_update_at
+        self._prev_update_at = now
         if self.previous is not None and image.shape != self.previous.shape:
             self.reset()
+            self._prev_update_at = now
         thumb = _map_thumb(image)
         prev_thumb = self.prev_thumb
         stability = unchanged_fraction(prev_thumb, thumb) if prev_thumb is not None else 0.0
@@ -346,8 +408,12 @@ class MapTracker:
 
         # On a stationary locked World Map, skip optical flow and SIFT relocks completely.
         is_stationary = self.previous is not None and stability >= 0.96 and mean_diff < _STATIC_MEAN_DIFF
+        prev_locks = self.locks
         if is_stationary and self.locks:
             self.static = True
+            self._moving_frames = 0
+            self._vel = (0.0, 0.0)
+            self._vel_frames = 0
             moved = {
                 name: Lock(
                     lock.region, lock.terrain, lock.screen, lock.markers, lock.kinds, lock.matrix, now,
@@ -359,7 +425,13 @@ class MapTracker:
             }
         else:
             self.static = False
-            moved = self.move(image, now, prev_thumb=prev_thumb, curr_thumb=thumb)
+            self._moving_frames += 1
+            moved = self.move(image, now, prev_thumb=prev_thumb, curr_thumb=thumb, refine=True)
+            if lead_seconds > 0.0 and prev_at is not None:
+                self._update_velocity(prev_locks, moved, now - prev_at, image.shape)
+            else:
+                self._vel = (0.0, 0.0)
+                self._vel_frames = 0
 
         if self.pending is not None and self.pending.done():
             generation, captured_at, relock_frame, locks, *extra = self.pending.result()
@@ -420,7 +492,12 @@ class MapTracker:
                     self.fail_backoff = min(UNLOCKED_MAX_BACKOFF, self.fail_backoff * 2.0)
 
         if moved:
-            interval = STATIC_RELOCK_SECONDS if is_stationary else RELOCK_SECONDS
+            if is_stationary:
+                interval = STATIC_RELOCK_SECONDS
+            elif all(len(lock.screen) >= HEALTHY_FLOW_POINTS for lock in moved.values()):
+                interval = HEALTHY_MOVING_RELOCK_SECONDS
+            else:
+                interval = RELOCK_SECONDS
             should_search = now - self.last_search >= interval
         else:
             same_failed = (
@@ -435,12 +512,25 @@ class MapTracker:
             self.pending = self.executor.submit(self._find_frame, image.copy(), now, generation, thumb.copy())
         self.locks = moved
         self.previous = image
-        return self.project()
+        return self.project(lead_seconds=lead_seconds)
 
     def _find_frame(self, image, now, generation, thumb=None):
         return generation, now, image, self.find(image, now), thumb
 
-    def project(self):
+    def project(self, *, lead_seconds=0.0):
+        lead_dx = lead_dy = 0.0
+        if lead_seconds > 0.0 and not self.static and self._vel_frames >= 2:
+            vx, vy = self._vel
+            speed = float(np.hypot(vx, vy))
+            if speed >= 35.0:
+                ramp = min(1.0, (speed - 35.0) / 85.0)
+                lead_dx = vx * lead_seconds * ramp
+                lead_dy = vy * lead_seconds * ramp
+                mag = float(np.hypot(lead_dx, lead_dy))
+                if mag > _MAX_LEAD_PX:
+                    scale_clamp = _MAX_LEAD_PX / mag
+                    lead_dx *= scale_clamp
+                    lead_dy *= scale_clamp
         markers = []
         for lock in self.locks.values():
             if not len(lock.markers):
@@ -448,5 +538,5 @@ class MapTracker:
             points = cv2.transform(lock.markers[None], lock.matrix)[0]
             scale = float(lock.matrix[0, 0])
             for (x, y), kind in zip(points.tolist(), lock.kinds):
-                markers.append((x, y, kind, lock.region, scale))
+                markers.append((x + lead_dx, y + lead_dy, kind, lock.region, scale))
         return markers

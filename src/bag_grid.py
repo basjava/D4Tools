@@ -22,21 +22,21 @@ INVOCATION_COLOR = "#c58cff"
 WATCH_COLOR = "#ffd54a"
 
 
-def bag_grid_bounds(width, height):
-    """Return (x0, y0, x1, y1, rows, cols) for the right-side 3x11 inventory."""
-    x0 = width - round(0.604 * height)
-    x1 = width - round(0.042 * height)
-    y0 = round(0.669 * height)
-    y1 = round(0.894 * height)
+def bag_grid_bounds(width, height, layout=None):
+    """Return (x0, y0, x1, y1, rows, cols) for the right-side 3x11 inventory via UiLayout."""
+    if layout is None or getattr(layout, "bag_grid", None) is None:
+        from ui_anchor import prior_layout
+        layout = prior_layout((0, 0, width, height))
+    x0, y0, x1, y1 = layout.bag_grid.as_tuple()
     return x0, y0, x1, y1, 3, 11
 
 
-def stash_grid_bounds(width, height):
-    """Return (x0, y0, x1, y1, rows, cols) for the left-side 5x10 stash panel."""
-    x0 = round(0.032 * height)
-    x1 = round(0.512 * height)
-    y0 = round(0.245 * height)
-    y1 = round(0.555 * height)
+def stash_grid_bounds(width, height, layout=None):
+    """Return (x0, y0, x1, y1, rows, cols) for the left-side 5x10 stash panel via UiLayout."""
+    if layout is None or getattr(layout, "stash_grid", None) is None:
+        from ui_anchor import prior_layout
+        layout = prior_layout((0, 0, width, height))
+    x0, y0, x1, y1 = layout.stash_grid.as_tuple()
     return x0, y0, x1, y1, 5, 10
 
 
@@ -57,9 +57,9 @@ def _fingerprint_changed(current, saved):
     return mean_diff > 14.0 or shape_diff > 9.0
 
 
-def _grid_cells(width, height):
+def _grid_cells(width, height, layout=None):
     for name, bounds_fn in (("bag", bag_grid_bounds), ("stash", stash_grid_bounds)):
-        x0, y0, x1, y1, rows, cols = bounds_fn(width, height)
+        x0, y0, x1, y1, rows, cols = bounds_fn(width, height, layout=layout)
         if x0 < 0 or x1 > width or y0 < 0 or y1 > height or x1 - x0 < 20 or y1 - y0 < 20:
             continue
         cw = (x1 - x0) / cols
@@ -176,7 +176,7 @@ class RuneIconScanner:
             return None, best_full
         return best, best_full
 
-    def markers(self, gray, watched=frozenset(), english=False, tooltip_box=None, budget=ICON_BATCH):
+    def markers(self, gray, watched=frozenset(), english=False, tooltip_box=None, budget=ICON_BATCH, layout=None):
         """Overlay markers for recognised rune cells; classifies at most ``budget`` changed cells per call."""
         if not self._templates or gray is None:
             return []
@@ -186,7 +186,7 @@ class RuneIconScanner:
         out = []
         work_left = budget
         panel_ok = {}
-        for key, rect in _grid_cells(width, height):
+        for key, rect in _grid_cells(width, height, layout=layout):
             rx0, ry0, rx1, ry1 = rect
             if tooltip_box is not None:
                 tx, ty, tw, th = tooltip_box
@@ -195,7 +195,7 @@ class RuneIconScanner:
             grid = key[0]
             if grid not in panel_ok:
                 bounds_fn = bag_grid_bounds if grid == "bag" else stash_grid_bounds
-                gx0, gy0, gx1, gy1, _r, _c = bounds_fn(width, height)
+                gx0, gy0, gx1, gy1, _r, _c = bounds_fn(width, height, layout=layout)
                 sample = gray[gy0:gy1:2, gx0:gx1:2]
                 panel_ok[grid] = (
                     float(sample.mean()) <= ICON_PANEL_MAX_LUMA
