@@ -12,7 +12,7 @@
 
 A completely free, open-source, pure external visual overlay for Diablo IV (**zero memory reading, zero DLL injection**). Powered by Windows Graphics Capture (WGC), OpenCV, a **MaaFramework multi-scale UI anchor engine**, and lazy Windows WinRT OCR, D4Tools renders world/minimap tracking, Sanctuary-styled event timers, live life/resource/XP percentages, five-platform build tracking with full in-game highlights (Skill Tree, Paragon, Character gear & affix detail card, Talisman, Mercenaries, War Plans), backpack/stash rune icon recognition, and in-app Gitee self-updates on a flicker-free Win32 click-through layered canvas.
 
-Latest stable release: **v0.8.0**
+Latest stable release: **v0.8.1**
 
 **[Download Windows EXE (GitHub)](https://github.com/basjava/D4Tools/releases/latest/download/D4Tools.exe)** · **[Gitee Mirror (CN)](https://gitee.com/basjava/D4Tools/releases/latest)** · [Release Notes](https://github.com/basjava/D4Tools/releases) · [Product Roadmap (PRD)](docs/PRD.md) · [Report an Issue](https://github.com/basjava/D4Tools/issues)
 
@@ -70,6 +70,11 @@ Import builds from five major planners and independently toggle **Sidebar gear &
 - **Bilingual UI**: Switch seamlessly between **English** and **简体中文**; settings persist atomically in `%LOCALAPPDATA%\D4HelltideOverlay\settings.json`.
 
 ---
+
+## Highlights in v0.8.1
+
+- **Paragon High-Zoom & Multi-Board Fix**: Added 21×21 empty flank guard templates, positive DoG node probability matching, and dynamic board padding to prevent narrow starter boards from false-matching inside full boards or clipping at viewport edges; fixed stale 2-board locks rejecting 1-board pans and static hover jitter.
+- **Maximize/Restore Alignment & Zero-Jitter War Plans**: Recreate the WGC `GraphicsCaptureItem` session on `IsZoomed` or window resize to eliminate the Windows 11 restore frame shift (`-2, -13px`); fixed War Plans double-applied `sidebar_offset` and per-frame snap jitter.
 
 ## Highlights in v0.8.0
 

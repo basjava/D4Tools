@@ -12,7 +12,7 @@
 
 《暗黑破坏神 IV》完全免费、开源的纯外部视觉辅助浮窗工具（**零内存读取、零 DLL 注入**）。基于 Windows Graphics Capture（WGC）、OpenCV、**MaaFramework 多尺度 UI 锚点引擎**与 Windows 原生 WinRT OCR，在 Win32 无闪烁分层鼠标穿透浮窗上提供大地图/小地图追踪、暗黑风世界事件倒计时、血球/资源/经验实时百分比、五大构筑站导入与全链路游戏内原位高亮（技能树、巅峰盘、角色装备与词条详情卡、护身符、雇佣兵、战争计划）、背包/仓库符文图标直识及 Gitee 应用内自动更新。
 
-当前正式版：**v0.8.0**
+当前正式版：**v0.8.1**
 
 **[GitHub 下载 EXE](https://github.com/basjava/D4Tools/releases/latest/download/D4Tools.exe)** · **[Gitee 国内下载](https://gitee.com/basjava/D4Tools/releases/latest)** · [发行说明](https://github.com/basjava/D4Tools/releases) · [功能路线图 PRD](docs/PRD.md) · [反馈问题](https://github.com/basjava/D4Tools/issues)
 
@@ -71,6 +71,11 @@
 - **中英双语**：随时切换「简体中文」与「English」，所有偏好原子写入 `%LOCALAPPDATA%\D4HelltideOverlay\settings.json`。
 
 ---
+
+## v0.8.1 更新说明
+
+- **巅峰盘高倍缩放与多盘切换修复**：引入 21×21 空白护边模板、正向 DoG 节点概率图与动态边界 `pad`，杜绝窄盘（如「开始」盘）在高倍缩放下误套完整盘及边缘截断错位；修复 2 盘切 1 盘时旧锁拒绝更新与静止悬停微漂移。
+- **窗口最大化/缩小坐标对齐与战争计划零抖动**：窗口最大化/还原（`IsZoomed`）或尺寸变化时自动重建 WGC 采集会话，彻底消除 Windows 11 缩小窗口后的 `(-2, -13)` 像素偏移；修复战争计划树 `sidebar_offset` 双倍叠加与帧间抖动。
 
 ## v0.8.0 重点更新
 
