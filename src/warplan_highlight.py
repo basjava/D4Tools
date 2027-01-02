@@ -455,13 +455,14 @@ class WarPlanTracking:
         english=False,
         tooltip_box=None,
         visual_key="",
+        sidebar_offset=(0, 0),
     ):
         layout = load_warplan_layout(self._calibration_path)
         active = detect_active_warplan_tree(ocr_page, ocr_texts, visual_key=visual_key)
         if not active and ocr_page not in ("sidebar_warplan", "warplan"):
             return []
         self.active_tree = active
-        return warplan_markers(
+        markers = warplan_markers(
             width,
             height,
             war_plans,
@@ -471,3 +472,7 @@ class WarPlanTracking:
             english=english,
             tooltip_box=tooltip_box,
         )
+        dx, dy = (int(sidebar_offset[0]), int(sidebar_offset[1])) if sidebar_offset else (0, 0)
+        if dx or dy:
+            markers = [(x + dx, y + dy, *rest) for x, y, *rest in markers]
+        return markers

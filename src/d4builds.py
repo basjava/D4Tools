@@ -685,15 +685,29 @@ def parse_d4builds_profile(build_doc, var_index=0, static_data=None):
                 continue
 
             aff_en, aff_zh = [], []
-            for stat in list(stats_raw.get(slot_name) or ()) + list(temp_raw.get(slot_name) or ()):
-                clean_stat = _clean_d4b_stat(stat)
-                if not clean_stat:
-                    continue
-                if clean_stat not in aff_en:
-                    aff_en.append(clean_stat)
-                mapped_zh = affix_zh_by_en.get(_norm_key(clean_stat))
-                if mapped_zh and mapped_zh not in aff_zh:
-                    aff_zh.append(mapped_zh)
+            details_en, details_zh = [], []
+            for kind, raw_stats in (("base", stats_raw.get(slot_name) or ()), ("temper", temp_raw.get(slot_name) or ())):
+                for stat in raw_stats:
+                    is_ga = isinstance(stat, dict) and bool(stat.get("greater") or stat.get("isGreater") or stat.get("ga"))
+                    mw_hits = 0
+                    if isinstance(stat, dict):
+                        try:
+                            mw_hits = max(0, int(stat.get("masterwork") or stat.get("mw") or stat.get("critLevel") or stat.get("critted") or 0))
+                        except (TypeError, ValueError):
+                            mw_hits = 0
+                    clean_stat = _clean_d4b_stat(stat)
+                    if not clean_stat:
+                        continue
+                    if clean_stat not in aff_en:
+                        aff_en.append(clean_stat)
+                    details_en.append((clean_stat, kind, is_ga, mw_hits))
+                    mapped_zh = affix_zh_by_en.get(_norm_key(clean_stat))
+                    if mapped_zh:
+                        if mapped_zh not in aff_zh:
+                            aff_zh.append(mapped_zh)
+                        details_zh.append((mapped_zh, kind, is_ga, mw_hits))
+                    else:
+                        details_zh.append((clean_stat, kind, is_ga, mw_hits))
 
             matched_asp = lookup_aspect(name=raw_text) if raw_text else None
             matched_uniq = item_by_en.get(_norm_key(raw_text)) if (raw_text and not matched_asp) else None
@@ -734,6 +748,8 @@ def parse_d4builds_profile(build_doc, var_index=0, static_data=None):
                 "sockets_en": sock_en,
                 "affixes_zh": tuple(aff_zh),
                 "affixes_en": tuple(aff_en),
+                "affix_details_zh": tuple(details_zh),
+                "affix_details_en": tuple(details_en),
             }
 
         # Horadric Seal & 6 Talisman Charms.

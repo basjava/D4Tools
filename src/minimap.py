@@ -46,10 +46,12 @@ class Match:
     score: float
 
 
-def minimap_bounds(width, height):
-    """Return the stock HUD parchment rectangle in capture pixels."""
-    return (width - round(.292 * height), round(.044 * height),
-            width - round(.020 * height), round(.242 * height))
+def minimap_bounds(width, height, layout=None):
+    """Return the MaaFramework-anchored minimap box (or unified UiLayout prior)."""
+    if layout is None or getattr(layout, "minimap", None) is None:
+        from ui_anchor import prior_layout
+        layout = prior_layout((0, 0, width, height))
+    return layout.minimap.as_tuple()
 
 
 def filtered(image, width):

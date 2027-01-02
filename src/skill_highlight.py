@@ -662,6 +662,17 @@ def abilities_tab_active(frame, target, sidebar=False):
         f_lum, f_p90 = _luma_stats(flank)
         if _red_fraction(flank) >= .06 or f_lum >= 34 or f_p90 >= 50:
             return False
+    if not sidebar:
+        # Controller Stash / NPC dialogs also display a centered 2-tab red/gray pair
+        # (e.g. LB [Withdraw] [Deposit] RB) in the same top-center band, but have an
+        # opaque light-stone Stash title banner on the upper-left (median luma >= 45
+        # even when dimmed, vs <= 18 on dark fullscreen Skill Tree / Paragon).
+        st_banner = frame[round(height * .072):round(height * .105),
+                          round(height * .05):min(width, round(height * .55))]
+        if st_banner.size:
+            sb_lum = st_banner[:, :, 2] * 0.299 + st_banner[:, :, 1] * 0.587 + st_banner[:, :, 0] * 0.114
+            if float(np.median(sb_lum)) >= 40.0 and float(sb_lum.mean()) >= 38.0:
+                return False
     return True
 
 

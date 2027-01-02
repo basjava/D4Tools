@@ -574,17 +574,41 @@ def parse_maxroll_profile(raw, fragment="", game_data=None):
         sock_zh, sock_en = _format_maxroll_sockets(item.get("sockets"), zh_items, en_items)
 
         aff_zh, aff_en = [], []
-        for entry in list(item.get("explicits") or ()) + list(item.get("tempered") or ()):
-            if not isinstance(entry, dict) or not entry.get("nid"):
-                continue
-            nid = int(entry["nid"])
-            akey = affix_id_to_key.get(nid, "")
-            dz = affix_desc_zh.get(nid) or (zh_affixes.get(akey) or {}).get("prefix") or ""
-            de = affix_desc_en.get(nid) or (en_affixes.get(akey) or {}).get("prefix") or akey
-            if dz and dz not in aff_zh:
-                aff_zh.append(dz)
-            if de and de not in aff_en:
-                aff_en.append(de)
+        details_zh, details_en = [], []
+        mw_raw = item.get("masterworking")
+        mw_counts = {}
+        if isinstance(mw_raw, list):
+            for mw_entry in mw_raw:
+                if isinstance(mw_entry, int):
+                    mw_counts[mw_entry] = mw_counts.get(mw_entry, 0) + 1
+                elif isinstance(mw_entry, dict) and mw_entry.get("nid"):
+                    mnid = int(mw_entry["nid"])
+                    mw_counts[mnid] = mw_counts.get(mnid, 0) + 1
+        for kind, raw_list in (("base", item.get("explicits") or ()), ("temper", item.get("tempered") or ())):
+            for entry in raw_list:
+                if not isinstance(entry, dict) or not entry.get("nid"):
+                    continue
+                nid = int(entry["nid"])
+                akey = affix_id_to_key.get(nid, "")
+                dz = affix_desc_zh.get(nid) or (zh_affixes.get(akey) or {}).get("prefix") or ""
+                de = affix_desc_en.get(nid) or (en_affixes.get(akey) or {}).get("prefix") or akey
+                is_ga = bool(entry.get("greater") or entry.get("isGreater") or akey.endswith("_Greater"))
+                try:
+                    mw_hits = max(0, int(entry.get("masterwork") or entry.get("mw") or entry.get("upgrades") or mw_counts.get(nid, 0)))
+                except (TypeError, ValueError):
+                    mw_hits = 0
+                if dz:
+                    if dz not in aff_zh:
+                        aff_zh.append(dz)
+                    details_zh.append((dz, kind, is_ga, mw_hits))
+                if de:
+                    if de not in aff_en:
+                        aff_en.append(de)
+                    details_en.append((de, kind, is_ga, mw_hits))
+        try:
+            quality = max(0, int(item.get("masterworkLevel") or item.get("quality") or (len(mw_raw) * 4 if isinstance(mw_raw, list) and mw_raw else 0)))
+        except (TypeError, ValueError):
+            quality = 0
 
         norm_items[str(iid)] = {
             "id": base_id,
@@ -598,6 +622,9 @@ def parse_maxroll_profile(raw, fragment="", game_data=None):
             "sockets_en": sock_en,
             "affixes_zh": tuple(aff_zh),
             "affixes_en": tuple(aff_en),
+            "affix_details_zh": tuple(details_zh),
+            "affix_details_en": tuple(details_en),
+            "quality": quality,
         }
 
     default_idx = int(data.get("activeProfile") or 0)

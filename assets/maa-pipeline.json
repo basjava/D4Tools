@@ -1,0 +1,92 @@
+{
+  "D4_HudGargoyleTemplate": {
+    "recognition": "TemplateMatch",
+    "template": ["hud_gargoyle.png"],
+    "threshold": [0.68],
+    "order_by": "Score"
+  },
+  "D4_HudHealthOrb": {
+    "recognition": "ColorMatch",
+    "method": 4,
+    "lower": [[115, 5, 5]],
+    "upper": [[255, 65, 65]],
+    "order_by": "Area",
+    "connected": true
+  },
+  "D4_FullscreenCloseTemplate": {
+    "recognition": "TemplateMatch",
+    "template": ["fullscreen_close.png"],
+    "threshold": [0.78],
+    "order_by": "Score"
+  },
+  "D4_AbilityExpandTemplate": {
+    "recognition": "TemplateMatch",
+    "template": ["ability_expand.png"],
+    "threshold": [0.76],
+    "order_by": "Score"
+  },
+  "D4_SidebarCloseTemplate": {
+    "recognition": "TemplateMatch",
+    "template": ["sidebar_close.png"],
+    "threshold": [0.76],
+    "order_by": "Score"
+  },
+  "D4_SidebarFinialTemplate": {
+    "recognition": "TemplateMatch",
+    "template": ["sidebar_finial.png"],
+    "threshold": [0.73],
+    "order_by": "Score"
+  },
+  "D4_GoldCoinTemplate": {
+    "recognition": "TemplateMatch",
+    "template": ["gold_coin.png"],
+    "threshold": [0.78],
+    "order_by": "Score"
+  },
+  "D4_StashFilterTemplate": {
+    "recognition": "TemplateMatch",
+    "template": ["stash_filter.png"],
+    "threshold": [0.78],
+    "order_by": "Score"
+  },
+  "D4_SidebarCloseBtn": {
+    "recognition": "ColorMatch",
+    "method": 4,
+    "lower": [[120, 8, 8]],
+    "upper": [[255, 72, 72]],
+    "order_by": "Area",
+    "connected": true
+  },
+  "D4_SortBtnTemplate": {
+    "recognition": "TemplateMatch",
+    "template": ["sort_btn.png"],
+    "threshold": [0.74],
+    "order_by": "Score"
+  },
+  "D4_BagActiveTab": {
+    "recognition": "ColorMatch",
+    "method": 4,
+    "lower": [[120, 10, 10]],
+    "upper": [[255, 75, 75]],
+    "order_by": "Area",
+    "connected": true
+  },
+  "D4_MinimapCornerTemplate": {
+    "recognition": "TemplateMatch",
+    "template": ["minimap_corner.png"],
+    "threshold": [0.72],
+    "order_by": "Score"
+  },
+  "D4_MinimapTabTemplate": {
+    "recognition": "TemplateMatch",
+    "template": ["minimap_tab.png"],
+    "threshold": [0.62],
+    "order_by": "Score"
+  },
+  "D4_MinimapTemplate": {
+    "recognition": "TemplateMatch",
+    "template": ["minimap_anchor.png"],
+    "threshold": [0.78],
+    "order_by": "Score"
+  }
+}

@@ -1,0 +1,52 @@
+{
+  "hud_gargoyle.png": {
+    "ref_height": 1125,
+    "width": 76,
+    "height": 70
+  },
+  "minimap_corner.png": {
+    "ref_height": 1125,
+    "width": 40,
+    "height": 40
+  },
+  "minimap_tab.png": {
+    "ref_height": 1125,
+    "width": 50,
+    "height": 26
+  },
+  "sidebar_close.png": {
+    "ref_height": 1051,
+    "width": 30,
+    "height": 31
+  },
+  "sort_btn.png": {
+    "ref_height": 1051,
+    "width": 32,
+    "height": 31
+  },
+  "fullscreen_close.png": {
+    "ref_height": 1051,
+    "width": 34,
+    "height": 34
+  },
+  "ability_expand.png": {
+    "ref_height": 1051,
+    "width": 58,
+    "height": 58
+  },
+  "gold_coin.png": {
+    "ref_height": 1051,
+    "width": 29,
+    "height": 26
+  },
+  "stash_filter.png": {
+    "ref_height": 1051,
+    "width": 285,
+    "height": 42
+  },
+  "sidebar_finial.png": {
+    "ref_height": 1051,
+    "width": 80,
+    "height": 58
+  }
+}

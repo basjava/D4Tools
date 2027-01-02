@@ -53,6 +53,7 @@ def show_diagnostics(root, english, version, state, start_test, overlay_enabled)
         ("client", "游戏客户区", "Game client area"),
         ("dpi", "游戏窗口 DPI", "Game window DPI"),
         ("capture", "最近游戏截图", "Last game capture"),
+        ("ui_anchor", "UI 锚点引擎", "UI anchor engine"),
         ("tabs", "技能树 / 巅峰盘标签", "Skill / Paragon tabs"),
         ("maps", "已载入地图区域", "Map regions loaded"),
         ("overlay", "浮层开关", "Overlay toggle"),
@@ -89,6 +90,8 @@ def show_diagnostics(root, english, version, state, start_test, overlay_enabled)
         yes, no = tr("是", "Yes"), tr("否", "No")
         tabs = state.get("tabs")
         render = state.get("render", ("not_checked", None))
+        anchor_pair = state.get("ui_anchor")
+        anchor_text = (anchor_pair[1] if english else anchor_pair[0]) if isinstance(anchor_pair, tuple) and len(anchor_pair) == 2 else unknown
         values = {
             "system": f"{platform.system()} {platform.version()} · {platform.machine()} · D4Tools {version}",
             "foreground": f"{no} (Win32 {lookup_error})" if lookup_error is not None else (yes if in_game else no),
@@ -96,6 +99,7 @@ def show_diagnostics(root, english, version, state, start_test, overlay_enabled)
             "client": f"{bounds[0]} × {bounds[1]}" if bounds else unknown,
             "dpi": str(dpi) if dpi else unknown,
             "capture": status(state.get("capture", ("not_checked", None))),
+            "ui_anchor": anchor_text,
             "tabs": " / ".join(yes if visible else no for visible in tabs) if tabs is not None else unknown,
             "maps": str(state.get("maps", 0)),
             "overlay": tr("开启", "On") if overlay_enabled() else tr("关闭", "Off"),
@@ -123,6 +127,7 @@ def show_diagnostics(root, english, version, state, start_test, overlay_enabled)
             "foreground_game_and_lookup_error": state.get("foreground"),
             "last_game_executable_client_size_dpi": state.get("game"),
             "capture_status_and_win32_error": state.get("capture"),
+            "ui_anchor_status": state.get("ui_anchor"),
             "skill_and_paragon_tabs_detected": state.get("tabs"),
             "loaded_map_regions": state.get("maps", 0),
             "overlay_enabled": overlay_enabled(),

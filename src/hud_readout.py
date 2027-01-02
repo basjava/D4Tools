@@ -237,7 +237,7 @@ def _active_bag_tab(frame, width, height, boxes, y0, y1):
     return None
 
 
-def read_hud(frame, sidebar_open=None):
+def read_hud(frame, sidebar_open=None, layout=None):
     """Return marker coordinates and percentages, or nothing without the HUD."""
     if sidebar_open is None:
         sidebar_open = right_sidebar_open(frame)
@@ -245,9 +245,14 @@ def read_hud(frame, sidebar_open=None):
         return []
     height, width = frame.shape[:2]
     scale = height / 720
-    origin = width / 2 - 640 * scale
-    left, right = round(origin + 347*scale), round(origin + 933*scale)
-    top = round(height - 124*scale)
+    if layout is None or getattr(layout, "hud_bar", None) is None:
+        from ui_anchor import prior_layout
+        layout = prior_layout((0, 0, width, height))
+    left, top, right, _bottom = layout.hud_bar.as_tuple()
+    origin = left - 347 * scale
+    left = max(0, min(width - 2, left))
+    right = max(left + 2, min(width, right))
+    top = max(0, min(height - 2, top))
     hud = cv2.resize(frame[top:, left:right, :3], (586, 124), interpolation=cv2.INTER_AREA)
     life = orb_fill(hud[24:108, 48:67], health=True)
     resource = orb_fill(hud[24:108, 514:536])
@@ -263,9 +268,9 @@ def read_hud(frame, sidebar_open=None):
     xp_size = overlay_px(height, 10, floor=10)
     markers = []
     for x, y, item_size, kind, value in (
-        (round(origin + 404 * scale), round(662 * scale), size, "life", life),
-        (round(origin + 872 * scale), round(662 * scale), size, "resource", resource),
-        (round(origin + 528 * scale), round(height - 82 * scale), xp_size, "experience", experience),
+        (round(origin + 404 * scale), round(top + 66 * scale), size, "life", life),
+        (round(origin + 872 * scale), round(top + 66 * scale), size, "resource", resource),
+        (round(origin + 528 * scale), round(top + 42 * scale), xp_size, "experience", experience),
     ):
         if value is not None:
             markers.append((x, y, item_size, (kind, value)))

@@ -54,6 +54,7 @@ from tooltip_box import TooltipBoxTracker
 from tracker import MapTracker
 from translations import COPYRIGHT, REPOSITORY, TEXT
 from res_scale import control_scale, game_viewport, overlay_px, ui_dpi_scale
+from ui_anchor import UiAnchorEngine
 from ui_icons import build_legend_icons
 from updates import (
     RELEASES_PAGE,
@@ -77,7 +78,7 @@ from win_overlay import LayeredCanvas, ScreenCapture
 from world_data import REGION_SCALE
 from world_legend import WORLD_MAP_HEADER_BOTTOM, world_legend_layout_for
 
-VERSION = "0.7.17"
+VERSION = "0.8.0"
 SKILL_INTERVAL = 1 / 60
 ACTIVE_INTERVAL = 1 / 60
 MINIMAP_ACTIVE_INTERVAL = 1 / 40
@@ -85,9 +86,10 @@ GAMEPLAY_INTERVAL = 1 / 15
 STATIC_INTERVAL = 1 / 15
 SIDEBAR_INTERVAL = 1 / 15
 IDLE_WAIT_SECONDS = 0.30
-POLL_INTERACTIVE_MS = 8
+POLL_INTERACTIVE_MS = 4
 POLL_ACTIVE_MS = 16
 POLL_IDLE_MS = 200
+WORLD_LEAD_SECONDS = 0.0
 OPENCV_THREAD_LIMIT = 2
 NORMAL_PRIORITY_CLASS = 0x00000020
 BELOW_NORMAL_PRIORITY_CLASS = 0x00004000
@@ -181,15 +183,107 @@ def world_marker_radius(locks, height):
     return overlay_px(height, max(6, min(12, radius)) / 1.5, floor=4)
 
 
-def timer_marker(width, height, position="minimap"):
+def timer_marker(width, height, position="minimap", layout=None):
     if position == "top_left":
         size = overlay_px(height, 14.5, floor=13)
         max_width = max(round(width * .55), round(height * .60))
         return 0, 0, size, ("timers", max_width)
-    x0, _y0, x1, y1 = minimap_bounds(width, height)
+    x0, _y0, x1, y1 = minimap_bounds(width, height, layout=layout)
     scale = height / 720
     size = overlay_px(height, 8.5, floor=8)
     return x0, y1 + max(1, round(2 * scale)), size, ("timers", x1 - x0)
+
+
+_EQUIP_SLOT_BOXES = (
+    ("helm",    0.423, 0.072, 0.365, 0.155),
+    ("chest",   0.423, 0.161, 0.365, 0.244),
+    ("gloves",  0.423, 0.249, 0.365, 0.332),
+    ("legs",    0.423, 0.336, 0.365, 0.419),
+    ("boots",   0.423, 0.424, 0.365, 0.507),
+    ("weapon",  0.423, 0.514, 0.358, 0.607),
+    ("amulet",  0.085, 0.164, 0.028, 0.246),
+    ("ring1",   0.085, 0.251, 0.028, 0.333),
+    ("ring2",   0.085, 0.340, 0.028, 0.422),
+    ("offhand", 0.091, 0.514, 0.028, 0.607),
+)
+
+
+def detect_selected_equip_slot(frame, width, height, cursor=None, offset=(0, 0), cursor_active=True):
+    """Detect which Character equipment slot is selected (works for both KBM and Controller)."""
+    sdx, sdy = (int(offset[0]), int(offset[1])) if offset else (0, 0)
+    rects = []
+    for key, rx0, y0f, rx1, y1f in _EQUIP_SLOT_BOXES:
+        sx0 = max(0, min(width - 2, round(width - height * rx0) + sdx))
+        sx1 = max(sx0 + 2, min(width, round(width - height * rx1) + sdx))
+        sy0 = max(0, min(height - 2, round(height * y0f) + sdy))
+        sy1 = max(sy0 + 2, min(height, round(height * y1f) + sdy))
+        rects.append((key, sx0, sy0, sx1, sy1))
+
+    # 1. Detect Diablo IV's bright 4-sided white-ivory selection frame (works for Controller & KBM).
+    # Keep outward vertical search strictly below half the inter-slot gap (~0.006*h) so a
+    # neighboring Ancestral item's bright top shimmer never bleeds into the adjacent slot's
+    # bottom edge, and trim 20% from vertical ends so Ancestral corner flares are ignored while
+    # a true continuous selection border still scores ~0.95-1.00 on left/right/bottom.
+    slot_scores = {}
+    has_frame = frame is not None and getattr(frame, "ndim", 0) >= 3 and frame.shape[0] >= 120 and frame.shape[1] >= 200
+    if has_frame:
+        fh, fw = frame.shape[:2]
+        pad_out_y = max(2, round(height * 0.0025))
+        pad_in_y = max(4, round(height * 0.0055))
+        pad_out_x = max(3, round(height * 0.0040))
+        pad_in_x = max(4, round(height * 0.0055))
+        scored = []
+        for key, sx0, sy0, sx1, sy1 in rects:
+            if sx1 > fw or sy1 > fh or (sx1 - sx0) < 10 or (sy1 - sy0) < 10:
+                continue
+            rx0 = max(0, sx0 - pad_out_x)
+            rx1 = min(fw, sx1 + pad_out_x)
+            ry0 = max(0, sy0 - pad_out_y)
+            ry1 = min(fh, sy1 + pad_out_y)
+            roi = frame[ry0:ry1, rx0:rx1, :3]
+            b, g, r = roi[:, :, 0], roi[:, :, 1], roi[:, :, 2]
+            mx = np.maximum(np.maximum(r, g), b)
+            mn = np.minimum(np.minimum(r, g), b)
+            mask = (r >= 165) & (g >= 155) & (b >= 145) & ((mx.astype(np.int16) - mn.astype(np.int16)) <= 65)
+
+            w_slot = sx1 - sx0
+            h_slot = sy1 - sy0
+            ix0 = max(0, (sx0 - rx0) + round(w_slot * 0.15))
+            ix1 = min(roi.shape[1], (sx1 - rx0) - round(w_slot * 0.15))
+            iy0 = max(0, (sy0 - ry0) + round(h_slot * 0.20))
+            iy1 = min(roi.shape[0], (sy1 - ry0) - round(h_slot * 0.20))
+            ty_b = min(roi.shape[0], (sy0 - ry0) + pad_in_y + 1)
+            by_a = max(0, (sy1 - ry0) - pad_in_y)
+            lx_b = min(roi.shape[1], (sx0 - rx0) + pad_in_x + 1)
+            rx_a = max(0, (sx1 - rx0) - pad_in_x)
+
+            top_s = float(mask[0:ty_b, ix0:ix1].mean(axis=1).max()) if ty_b > 0 and ix1 > ix0 else 0.0
+            bot_s = float(mask[by_a:roi.shape[0], ix0:ix1].mean(axis=1).max()) if by_a < roi.shape[0] and ix1 > ix0 else 0.0
+            lft_s = float(mask[iy0:iy1, 0:lx_b].mean(axis=0).max()) if lx_b > 0 and iy1 > iy0 else 0.0
+            rgt_s = float(mask[iy0:iy1, rx_a:roi.shape[1]].mean(axis=0).max()) if rx_a < roi.shape[1] and iy1 > iy0 else 0.0
+            sides = sorted((top_s, bot_s, lft_s, rgt_s))
+            s1, min_side, min_lr = sides[1], sides[0], min(lft_s, rgt_s)
+            slot_scores[key] = s1
+            scored.append((s1, min_lr, min_side, key))
+        if scored:
+            scored.sort(reverse=True)
+            best_s1, best_lr, best_min, best_key = scored[0]
+            second_s1 = scored[1][0] if len(scored) > 1 else 0.0
+            if best_s1 >= 0.60 and best_lr >= 0.60 and best_min >= 0.25 and (best_s1 - second_s1) >= 0.20:
+                return best_key
+
+    # 2. Mouse-cursor hit-test fallback for KBM. Guard against a stale parked mouse cursor
+    # hijacking the card during Controller navigation: require recent cursor motion or a real
+    # border highlight on the hovered slot itself.
+    if cursor is not None:
+        cx, cy = cursor
+        hit_pad = max(3, round(height * 0.004))
+        for key, sx0, sy0, sx1, sy1 in rects:
+            if (sx0 - hit_pad) <= cx <= (sx1 + hit_pad) and (sy0 - hit_pad) <= cy <= (sy1 + hit_pad):
+                if (not has_frame) or cursor_active or slot_scores.get(key, 0.0) >= 0.35:
+                    return key
+                return None
+    return None
 
 
 def cursor_client_pos(left, top, width, height):
@@ -291,12 +385,20 @@ def work(
     threading.Thread(target=load_rune_icons, name="d4tools-rune-icons", daemon=True).start()
     last_sidebar_tab = None
     sidebar_tab_streak = 0
+    last_equip_cursor = None
+    last_equip_cursor_ts = 0.0
     gray_slot = None
     was_idle = False
     last_mode = None
     with (closing(skill_tracking), closing(ParagonTracking()) as paragon_tracking,
           closing(PageOcrTracker()) as page_ocr,
+          closing(UiAnchorEngine()) as anchor_engine,
           ExitStack() as map_trackers, ScreenCapture() as capture):
+        if diagnostic_state is not None:
+            diagnostic_state["ui_anchor"] = (
+                anchor_engine.diagnostics_summary(english=False),
+                anchor_engine.diagnostics_summary(english=True),
+            )
         def enter_idle():
             nonlocal gray_slot, was_idle
             if not was_idle:
@@ -441,6 +543,7 @@ def work(
             left, top, width, height = bounds
             if previous_view is not None and bounds != previous_view:
                 continuity.reset()
+                anchor_engine.reset()
                 skill_tracking.reset()
                 paragon_tracking.reset()
                 mercenary_tracking.reset()
@@ -458,6 +561,19 @@ def work(
                     tracker.reset()
                     minimap.reset()
             previous_view = bounds
+            # Keep MaaFramework non-blocking (~0.01ms) and pause background template probes
+            # while the user is actively dragging the World Map, Skill Tree, or Paragon canvas.
+            canvas_moving = (
+                (world_visible and tracker is not None and bool(tracker.locks) and not tracker.static)
+                or skill_tracking.moving
+                or paragon_tracking.moving
+            )
+            ui_layout = anchor_engine.update(pixels, bounds, started, pause_probe=canvas_moving)
+            if diagnostic_state is not None:
+                diagnostic_state["ui_anchor"] = (
+                    anchor_engine.diagnostics_summary(english=False),
+                    anchor_engine.diagnostics_summary(english=True),
+                )
 
             def gray_frame():
                 nonlocal gray_slot
@@ -487,19 +603,22 @@ def work(
             vis_para_full = False if vis_para_side else paragon_tab_active(pixels)
             vis_skill_side = False if (vis_para_side or vis_para_full) else skill_tab_active(pixels, sidebar=True)
             vis_skill_full = False if (vis_para_side or vis_para_full or vis_skill_side) else skill_tab_active(pixels, sidebar=False)
+            world_locked_fast = bool(world_visible and tracker is not None and tracker.locks)
             vis_warplan_key = (
                 detect_warplan_tab_visual(pixels)
-                if not (vis_para_side or vis_para_full or vis_skill_side or vis_skill_full)
+                if not (world_locked_fast or vis_para_side or vis_para_full or vis_skill_side or vis_skill_full)
                 else ""
             )
             vis_merc_side = (
                 detect_mercenary_sidebar_visual(pixels)
-                if not (vis_para_side or vis_para_full or vis_skill_side or vis_skill_full or vis_warplan_key)
+                if not (world_locked_fast or vis_para_side or vis_para_full or vis_skill_side or vis_skill_full or vis_warplan_key)
                 else False
             )
+            maa_sidebar = "sidebar" in ui_layout.active_anchors
             vis_sidebar = (
-                vis_para_side or vis_skill_side or bool(vis_warplan_key) or vis_merc_side or right_sidebar_open(pixels)
-            ) if not (vis_para_full or vis_skill_full) else False
+                vis_para_side or vis_skill_side or bool(vis_warplan_key) or vis_merc_side or maa_sidebar
+                or right_sidebar_open(pixels)
+            ) if not (vis_para_full or vis_skill_full or ui_layout.ability_mode == "fullscreen") else False
             vis_char_tab = (
                 character_sidebar_tab(pixels, sidebar_open=True)
                 if vis_sidebar and not (vis_para_side or vis_skill_side or vis_warplan_key or vis_merc_side)
@@ -507,13 +626,16 @@ def work(
             )
             raw_hud_probe = None
             if not (vis_para_full or vis_skill_full or vis_sidebar):
-                raw_hud_probe = read_hud(pixels, sidebar_open=False)
+                raw_hud_probe = read_hud(pixels, sidebar_open=False, layout=ui_layout)
             allow_fs_ocr = not bool(raw_hud_probe)
             visual_certain = bool(
                 vis_para_side or vis_para_full or vis_skill_side or vis_skill_full
                 or vis_char_tab or vis_warplan_key
             )
-            if page_ocr.has_lock or (not visual_certain and (vis_merc_side or has_dark_ui_chrome(pixels, allow_fullscreen=allow_fs_ocr))):
+            # Skip WinRT OCR completely while actively locked on the World Map to keep panning latency minimal.
+            if world_visible and tracker is not None and tracker.locks:
+                ocr_page = None
+            elif page_ocr.has_lock or (not visual_certain and (vis_merc_side or has_dark_ui_chrome(pixels, allow_fullscreen=allow_fs_ocr))):
                 ocr_page = page_ocr.update(pixels, started, allow_fullscreen=allow_fs_ocr)
             else:
                 ocr_page = None
@@ -573,6 +695,7 @@ def work(
                         gray=None,
                         english=english_enabled(),
                         tooltip_box=active_box,
+                        sidebar_offset=ui_layout.sidebar_offset,
                     )
                 else:
                     markers = []
@@ -606,6 +729,7 @@ def work(
                     english=english_enabled(),
                     tooltip_box=active_box,
                     visual_key=vis_warplan_key,
+                    sidebar_offset=ui_layout.sidebar_offset,
                 )
                 node_count = sum(
                     1 for m in markers
@@ -656,8 +780,8 @@ def work(
                 node_count = len(markers)
                 if board_plan:
                     if paragon_side:
-                        px = ability_x(width, height, .635, True)
-                        py = round(height * .012)
+                        px = ability_x(width, height, .635, True) + ui_layout.sidebar_offset[0]
+                        py = round(height * .012) + ui_layout.sidebar_offset[1]
                         psize = overlay_px(height, 9.5, floor=9)
                     else:
                         px = width - round(height * .021)
@@ -724,9 +848,10 @@ def work(
                             watched_runes["keys"] = load_watched_runes()
                             watched_runes["at"] = started
                         extra_marks.extend(rune_icons.markers(
-                            bag_gray, watched=watched_runes["keys"], english=english, tooltip_box=active_box,
+                            bag_gray, watched=watched_runes["keys"], english=english,
+                            tooltip_box=active_box, layout=ui_layout,
                         ))
-                nonlocal last_sidebar_tab, sidebar_tab_streak
+                nonlocal last_sidebar_tab, sidebar_tab_streak, last_equip_cursor, last_equip_cursor_ts
                 if sidebar_open and sidebar_build_on and build_info_now:
                     if ocr_page == "sidebar_equip":
                         sidebar_tab = "equip"
@@ -748,11 +873,34 @@ def work(
                     panel_key = "sidebar_panel_en" if english else "sidebar_panel_zh"
                     panel_data = build_info_now.get(panel_key) or build_info_now.get("sidebar_panel")
                     if sidebar_tab and sidebar_tab_streak >= 2 and panel_data:
+                        selected_slot = None
+                        if sidebar_tab == "equip":
+                            cur_pos = cursor_client_pos(left, top, width, height)
+                            if cur_pos != last_equip_cursor:
+                                last_equip_cursor = cur_pos
+                                last_equip_cursor_ts = started
+                            cursor_active = cur_pos is not None and (started - last_equip_cursor_ts) <= 0.45
+                            selected_slot = detect_selected_equip_slot(
+                                pixels,
+                                width,
+                                height,
+                                cursor=cur_pos,
+                                offset=ui_layout.sidebar_offset,
+                                cursor_active=cursor_active,
+                            )
                         extra_marks.append((
                             width,
                             height,
                             overlay_px(height, 8.0, floor=8),
-                            ("sidebar_build", sidebar_tab, panel_data, active_box),
+                            (
+                                "sidebar_build",
+                                sidebar_tab,
+                                panel_data,
+                                active_box,
+                                ui_layout.sidebar_offset,
+                                selected_slot,
+                                english,
+                            ),
                         ))
                 else:
                     sidebar_tab_streak = 0
@@ -779,13 +927,13 @@ def work(
                 stopping.wait(max(0, SIDEBAR_INTERVAL - (time.monotonic() - started)))
                 continue
 
-            raw_hud = raw_hud_probe if raw_hud_probe is not None else read_hud(pixels, sidebar_open=False)
+            raw_hud = raw_hud_probe if raw_hud_probe is not None else read_hud(pixels, sidebar_open=False, layout=ui_layout)
             hud_marks = hud_smoother.update(raw_hud, started) if (hud_enabled.is_set() or timers_enabled.is_set() or raw_hud) else []
 
             if not enabled:
                 markers = list(hud_marks) if hud_enabled.is_set() else []
                 if timers_enabled.is_set() and hud_marks:
-                    markers.append(timer_marker(width, height))
+                    markers.append(timer_marker(width, height, layout=ui_layout))
                 gameplay(window, bounds, markers, "worms_disabled", count)
                 stopping.wait(max(0, GAMEPLAY_INTERVAL - (time.monotonic() - started)))
                 continue
@@ -797,7 +945,7 @@ def work(
                     tracker.reset()
                     world_visible = False
                 gray_slot = None
-                x0, y0, x1, y1 = minimap_bounds(width, height)
+                x0, y0, x1, y1 = minimap_bounds(width, height, layout=ui_layout)
                 crop = cv2.cvtColor(pixels[y0:y1, x0:x1], cv2.COLOR_BGRA2GRAY)
                 match = minimap.locate(crop)
                 status = "mini" if match else "searching"
@@ -808,7 +956,7 @@ def work(
                 if hud_enabled.is_set():
                     markers.extend(hud_marks)
                 if timers_enabled.is_set() and (hud_marks or match):
-                    markers.append(timer_marker(width, height))
+                    markers.append(timer_marker(width, height, layout=ui_layout))
                 sidebar_tab_streak = 0
                 last_sidebar_tab = None
                 gameplay(window, bounds, markers, status, count, map_count)
@@ -817,13 +965,16 @@ def work(
                 continue
 
             # No HUD orbs and no right sidebar: could be World Map, menu, or loading screen.
-            full = gray_frame()
-            gray = full
             factor = min(1, 1152 / width, 850 / height)
             if factor < 1:
-                gray = cv2.resize(gray, (round(width * factor), round(height * factor)),
-                                  interpolation=cv2.INTER_AREA)
-            points = tracker.update(gray)
+                small_bgra = cv2.resize(
+                    pixels, (round(width * factor), round(height * factor)),
+                    interpolation=cv2.INTER_LINEAR,
+                )
+                gray = cv2.cvtColor(small_bgra, cv2.COLOR_BGRA2GRAY)
+            else:
+                gray = gray_frame()
+            points = tracker.update(gray, lead_seconds=WORLD_LEAD_SECONDS)
             match = None
             if tracker.locks:
                 if not world_visible:
@@ -841,8 +992,8 @@ def work(
                             continue
                     markers.append((x * sx, y * sy, radius, ("map", kind, region)))
             else:
-                x0, y0, x1, y1 = minimap_bounds(width, height)
-                crop = full[y0:y1, x0:x1]
+                x0, y0, x1, y1 = minimap_bounds(width, height, layout=ui_layout)
+                crop = cv2.cvtColor(pixels[y0:y1, x0:x1], cv2.COLOR_BGRA2GRAY)
                 match = minimap.locate(crop)
                 status = "mini" if match else "searching"
                 radius = overlay_px(height, 3, floor=4)
@@ -854,7 +1005,7 @@ def work(
                 if hud_enabled.is_set():
                     markers.extend(hud_marks)
                 if timers_enabled.is_set() and (hud_marks or match):
-                    markers.append(timer_marker(width, height))
+                    markers.append(timer_marker(width, height, layout=ui_layout))
             sidebar_tab_streak = 0
             last_sidebar_tab = None
             output = publish if world_visible else gameplay
@@ -1435,9 +1586,282 @@ class Overlay:
             self.surface.draw_text(tx + 1, ty + 1, label, "#0f0b0a", size, anchor="nw")
             self.surface.draw_text(tx, ty, label, "#efe7dc", size, anchor="nw")
 
-    def _draw_sidebar_build(self, width, height, size, tab_kind, panel_data, tooltip_box=None):
+    def _draw_equip_detail_card(self, width, height, size, detail, english=False):
+        """Draw the Sanctuary gothic crafting/affix breakdown card in the top-left corner."""
+        if not isinstance(detail, dict):
+            return
+        rarity_theme = {
+            "mythic":    ("#EF76FF", "#F5A8FF", "#2A1530", "#B25AC2"),
+            "unique":    ("#E8B954", "#FFE08C", "#292010", "#B58E3C"),
+            "legendary": ("#E87E2A", "#FFB067", "#2A180D", "#B56A2C"),
+        }
+        # Horadric Cube Tuning Prisms (调谐棱柱 1..6): (zh_label, en_label, fg, bg, border, crystal)
+        prism_meta = {
+            1: ("侵略", "Off",   "#FF7A7A", "#3D1414", "#C94242", "#FF4D4D"),
+            2: ("保护", "Def",   "#73C2FF", "#10283E", "#3B86C4", "#47A8FF"),
+            3: ("资源", "Res",   "#72F2A8", "#11331F", "#3BA868", "#42E38A"),
+            4: ("实用", "Util",  "#CFA0FF", "#2A183B", "#9562C2", "#B87BFF"),
+            5: ("多彩", "Resi",  "#FF9CE6", "#381632", "#C45EA8", "#FF70D8"),
+            6: ("娴熟", "Skill", "#FFD873", "#3A290D", "#C4953A", "#FFC13B"),
+        }
+        mw_palette = {
+            1: ("#67E8F9", "#132D36", "#3BAEC2"),
+            2: ("#FFD166", "#38290E", "#C4953A"),
+            3: ("#FF8282", "#3A1414", "#C95252"),
+        }
+        rarity = str(detail.get("rarity") or "").strip().lower()
+        accent, title_col, hdr_tint, border_hi = rarity_theme.get(
+            rarity, ("#B89B6A", "#EDE3D5", "#1F1A16", "#8F744A")
+        )
+        base_affixes = tuple(detail.get("base") or ())
+        temper_affixes = tuple(detail.get("temper") or ())
+        sockets = str(detail.get("sockets") or "").strip()
+        transfigured = str(detail.get("transfigured") or "").strip()
+        quality = int(detail.get("quality") or 0)
+        slot_label = str(detail.get("slot_label") or "").strip()
+        item_name = str(detail.get("name") or slot_label).strip()
+
+        def _unpack_row(row):
+            if len(row) >= 4:
+                return str(row[0] or ""), bool(row[1]), int(row[2] or 0), tuple(row[3] or ())
+            return str(row[0] or ""), bool(row[1]), int(row[2] or 0), ()
+
+        def _row_pills(is_ga, mw_hits, prisms):
+            # Order left-to-right: [GA] [MW] [Prisms...]
+            pills = []
+            if is_ga:
+                pills.append(("GA" if english else "太古", "#FFE082", "#47310D", "#C4983E", None))
+            if mw_hits > 0:
+                mw_lbl = (
+                    (f"MW×{mw_hits}" if mw_hits > 1 else "MW")
+                    if english
+                    else (f"精造×{mw_hits}" if mw_hits > 1 else "精造")
+                )
+                fg, bg, bd = mw_palette.get(min(3, mw_hits), mw_palette[3])
+                pills.append((mw_lbl, fg, bg, bd, None))
+            for pid in prisms:
+                info = prism_meta.get(int(pid))
+                if info:
+                    zh_l, en_l, fg, bg, bd, cry = info
+                    pills.append((en_l if english else zh_l, fg, bg, bd, cry))
+            return pills
+
+        # Match Diablo IV's in-game equipment tooltip typography 1:1 across resolutions
+        # (measured at 1051p: title ink ~24px, affix ink ~18-19px, row step ~30px).
+        scale = max(0.85, height / 720.0)
+        x0 = max(10, round(height * 0.010))
+        y0 = max(10, round(height * 0.010))
+        pad_x = max(14, round(14 * scale))
+        pad_y = max(10, round(10 * scale))
+        cut = max(7, round(7 * scale))
+
+        title_f = max(16, round(height * 0.0225))
+        body_f = max(13, round(height * 0.0180))
+        sec_f = max(12, round(height * 0.0155))
+        badge_f = max(11, round(height * 0.0142))
+
+        def _fit_text(text, max_px, start_f, min_f=11):
+            cur = start_f
+            while cur > min_f and self.surface.measure_text(text, cur)[0] > max_px:
+                cur -= 1
+            if self.surface.measure_text(text, cur)[0] <= max_px:
+                return text, cur
+            trimmed = text
+            while len(trimmed) > 3 and self.surface.measure_text(trimmed + "…", cur)[0] > max_px:
+                trimmed = trimmed[:-1]
+            return (trimmed + "…" if trimmed != text else text), cur
+
+        sections = []
+        if base_affixes:
+            sections.append(("base", "Affixes" if english else "基础词条", base_affixes))
+        if temper_affixes:
+            sections.append(("temper", "Tempering" if english else "回火词条", temper_affixes))
+
+        # Auto-size card width so affixes + badges + prisms fit at full in-game font size.
+        p_pad_x = max(5, round(5.5 * scale))
+        p_pad_y = max(2, round(2 * scale))
+        pill_gap = max(4, round(4.5 * scale))
+        crystal_r = max(3.5, round(3.8 * scale))
+        crystal_extra = round(crystal_r * 2 + 4 * scale)
+        bullet_gap = max(7, round(6 * scale))
+        q_txt = (f"MW {quality}" if english else f"精造 {quality}") if quality > 0 else ""
+        q_pad_x = max(7, round(6 * scale))
+        q_pad_y = max(2, round(2.5 * scale))
+        hdr_prefix = f"[{slot_label}] " if slot_label else ""
+        hdr_full = hdr_prefix + item_name
+        needed_inner_w = self.surface.measure_text(hdr_full, title_f)[0]
+        if q_txt:
+            needed_inner_w += self.surface.measure_text(q_txt, badge_f)[0] + q_pad_x * 2 + round(12 * scale)
+        for sec_key, _slbl, rows in sections:
+            for raw_row in rows:
+                aff_txt, is_ga, mw_hits, prisms = _unpack_row(raw_row)
+                bullet = "★" if is_ga else ("✦" if sec_key == "temper" else "◆")
+                bw_px, _ = self.surface.measure_text(bullet, body_f)
+                tw_px, _ = self.surface.measure_text(aff_txt, body_f)
+                pw_sum = 0
+                for p_txt, _fg, _bg, _bd, cry in _row_pills(is_ga, mw_hits, prisms):
+                    pw_sum += self.surface.measure_text(p_txt, badge_f)[0] + p_pad_x * 2 + (crystal_extra if cry else 0) + pill_gap
+                needed_inner_w = max(needed_inner_w, bw_px + bullet_gap + tw_px + (pw_sum + round(10 * scale) if pw_sum else 0))
+        if transfigured:
+            tf_lbl = f"❖ {'Sanctified' if english else '圣化'}: {transfigured}"
+            needed_inner_w = max(needed_inner_w, self.surface.measure_text(tf_lbl, body_f)[0])
+        if sockets:
+            sk_lbl = f"◇ {'Sockets' if english else '镶嵌'}: {sockets}"
+            needed_inner_w = max(needed_inner_w, self.surface.measure_text(sk_lbl, body_f)[0])
+
+        min_card_w = max(350, round(height * 0.385))
+        max_card_w = max(min_card_w, min(round(width * 0.42), round(height * 0.56)))
+        card_w = max(min_card_w, min(max_card_w, round(needed_inner_w + pad_x * 2 + 4)))
+
+        inner_w = card_w - pad_x * 2
+        row_h = max(round(body_f * 1.58), 22)
+        sec_h = max(round(sec_f * 1.55), 20)
+        hdr_h = max(round(title_f * 1.72), 34)
+
+        total_h = pad_y + hdr_h + round(8 * scale)
+        for s_idx, (_sk, _slbl, rows) in enumerate(sections):
+            total_h += (round(10 * scale) if s_idx > 0 else 0) + sec_h + len(rows) * row_h + round(4 * scale)
+        if not sections:
+            total_h += row_h + round(6 * scale)
+        if transfigured:
+            total_h += round(6 * scale) + row_h
+        if sockets:
+            total_h += round(10 * scale) + row_h
+        total_h += pad_y
+
+        x1 = x0 + card_w
+        y1 = min(height - 10, y0 + total_h)
+
+        # 1. Chamfered gothic slate panel + double bronze trim + corner diamonds.
+        outer_pts = self._chamfer_rect_pts(x0, y0, x1, y1, cut)
+        self.surface.draw_polygon(outer_pts, fill="#EB120E0D", outline=border_hi, width=2.0)
+        inner_pts = self._chamfer_rect_pts(x0 + 3.0, y0 + 3.0, x1 - 3.0, y1 - 3.0, max(2, cut - 2))
+        self.surface.draw_polygon(inner_pts, outline="#3B2F25", width=1.0)
+
+        # Subtle tinted header wash inside top chamfer
+        hy1 = y0 + pad_y + hdr_h
+        hdr_pts = (
+            x0 + cut, y0 + 2,
+            x1 - cut, y0 + 2,
+            x1 - 2, y0 + cut,
+            x1 - 2, hy1,
+            x0 + 2, hy1,
+            x0 + 2, y0 + cut,
+        )
+        self.surface.draw_polygon(hdr_pts, fill=hdr_tint)
+        self.surface.draw_line(x0 + pad_x, hy1, x1 - pad_x, hy1, border_hi, width=1.2)
+
+        # Gilded side diamond accents on left & right of header divider
+        d = max(3.0, round(3.5 * scale))
+        for dx in (x0 + pad_x, x1 - pad_x):
+            self.surface.draw_polygon(
+                (dx, hy1 - d, dx + d, hy1, dx, hy1 + d, dx - d, hy1),
+                fill=accent,
+            )
+
+        # 2. Header: [Slot] Item/Aspect Name + right-aligned Masterwork quality pill
+        cy = y0 + pad_y + round(hdr_h * 0.48)
+        qual_w = 0
+        if q_txt:
+            qw, qh = self.surface.measure_text(q_txt, badge_f)
+            qx1 = x1 - pad_x
+            qx0 = qx1 - qw - q_pad_x * 2
+            qy0 = round(cy - (qh + q_pad_y * 2) * 0.5)
+            qy1 = qy0 + qh + q_pad_y * 2
+            self.surface.draw_rect(qx0, qy0, qx1, qy1, fill="#2A2013", outline="#C99D4A", width=1.2)
+            self.surface.draw_text(qx0 + q_pad_x, qy0 + q_pad_y, q_txt, "#FFE08C", badge_f, anchor="nw")
+            qual_w = (qx1 - qx0) + round(8 * scale)
+
+        hdr_text, hdr_fs = _fit_text(hdr_full, inner_w - qual_w, title_f, min_f=13)
+        _, th = self.surface.measure_text(hdr_text, hdr_fs)
+        ty = round(cy - th * 0.5)
+        self.surface.draw_text(x0 + pad_x + 1, ty + 1, hdr_text, "#090706", hdr_fs, anchor="nw")
+        self.surface.draw_text(x0 + pad_x, ty, hdr_text, title_col, hdr_fs, anchor="nw")
+
+        # 3. Affix & Tempering sections
+        cur_y = hy1 + round(8 * scale)
+        _, body_th = self.surface.measure_text("词", body_f)
+        for s_idx, (sec_key, sec_title, rows) in enumerate(sections):
+            if s_idx > 0:
+                cur_y += round(4 * scale)
+                self.surface.draw_line(x0 + pad_x, cur_y, x1 - pad_x, cur_y, "#3C3027", width=1.0)
+                cur_y += round(6 * scale)
+            sec_col = "#F0A24A" if sec_key == "temper" else "#B8A99A"
+            self.surface.draw_text(x0 + pad_x, cur_y, sec_title, sec_col, sec_f, anchor="nw")
+            cur_y += sec_h
+            for raw_row in rows:
+                aff_txt, is_ga, mw_hits, prisms = _unpack_row(raw_row)
+                pills = _row_pills(is_ga, mw_hits, prisms)
+                pill_total_w = 0
+                pill_layouts = []
+                for p_txt, fg, bg, bd, cry in pills:
+                    pw, ph = self.surface.measure_text(p_txt, badge_f)
+                    box_w = pw + p_pad_x * 2 + (crystal_extra if cry else 0)
+                    box_h = ph + p_pad_y * 2
+                    pill_layouts.append((p_txt, fg, bg, bd, cry, box_w, box_h))
+                    pill_total_w += box_w + pill_gap
+
+                bullet = "★" if is_ga else ("✦" if sec_key == "temper" else "◆")
+                bullet_col = "#FFE082" if is_ga else ("#F4A950" if sec_key == "temper" else "#9E8D7B")
+                txt_col = (
+                    "#FFF1C2" if (is_ga or mw_hits > 0)
+                    else ("#FFD99E" if sec_key == "temper" else "#E6DDD2")
+                )
+                bw_px, _ = self.surface.measure_text(bullet, body_f)
+                avail_w = max(60, inner_w - bw_px - bullet_gap - pill_total_w - round(6 * scale))
+                fitted, f_sz = _fit_text(aff_txt, avail_w, body_f, min_f=11)
+                self.surface.draw_text(x0 + pad_x, cur_y, bullet, bullet_col, body_f, anchor="nw")
+                self.surface.draw_text(x0 + pad_x + bw_px + bullet_gap + 1, cur_y + 1, fitted, "#0A0807", f_sz, anchor="nw")
+                self.surface.draw_text(x0 + pad_x + bw_px + bullet_gap, cur_y, fitted, txt_col, f_sz, anchor="nw")
+
+                rx = x1 - pad_x
+                for p_txt, fg, bg, bd, cry, box_w, box_h in reversed(pill_layouts):
+                    px0 = rx - box_w
+                    py0 = cur_y + max(0, round((body_th - box_h) * 0.5))
+                    self.surface.draw_rect(px0, py0, rx, py0 + box_h, fill=bg, outline=bd, width=1)
+                    tx_off = px0 + p_pad_x
+                    if cry:
+                        cx_c = tx_off + crystal_r
+                        cy_c = py0 + box_h * 0.5
+                        cr_y = crystal_r * 1.15
+                        cr_x = crystal_r * 0.85
+                        self.surface.draw_polygon(
+                            (cx_c, cy_c - cr_y, cx_c + cr_x, cy_c, cx_c, cy_c + cr_y, cx_c - cr_x, cy_c),
+                            fill=cry,
+                            outline="#FFF6E5",
+                            width=0.8,
+                        )
+                        tx_off += crystal_extra
+                    self.surface.draw_text(tx_off, py0 + p_pad_y, p_txt, fg, badge_f, anchor="nw")
+                    rx = px0 - pill_gap
+                cur_y += row_h
+            cur_y += round(3 * scale)
+
+        if not sections:
+            empty_msg = "No affix data in build" if english else "当前构筑未填写该部位词条"
+            self.surface.draw_text(x0 + pad_x, cur_y, empty_msg, "#998C7E", body_f, anchor="nw")
+            cur_y += row_h
+
+        if transfigured:
+            cur_y += round(4 * scale)
+            tf_lbl = f"❖ {'Sanctified' if english else '圣化'}: {transfigured}"
+            tf_txt, tf_sz = _fit_text(tf_lbl, inner_w, body_f, min_f=11)
+            self.surface.draw_text(x0 + pad_x, cur_y, tf_txt, "#DFB8FF", tf_sz, anchor="nw")
+            cur_y += row_h
+
+        if sockets:
+            cur_y += round(4 * scale)
+            self.surface.draw_line(x0 + pad_x, cur_y, x1 - pad_x, cur_y, "#3C3027", width=1.0)
+            cur_y += round(6 * scale)
+            sk_lbl = f"◇ {'Sockets' if english else '镶嵌'}: {sockets}"
+            sk_col = "#9BE3FF" if " + " in sockets else "#CFE8B8"
+            sk_txt, sk_sz = _fit_text(sk_lbl, inner_w, body_f, min_f=11)
+            self.surface.draw_text(x0 + pad_x, cur_y, sk_txt, sk_col, sk_sz, anchor="nw")
+
+    def _draw_sidebar_build(self, width, height, size, tab_kind, panel_data, tooltip_box=None, offset=(0, 0), selected_slot=None, english=False):
         if not isinstance(panel_data, dict):
             return
+        sdx, sdy = (int(offset[0]), int(offset[1])) if offset else (0, 0)
 
         def _overlaps_tooltip(px0, py0, px1, py1):
             if not tooltip_box:
@@ -1512,16 +1936,21 @@ class Overlay:
                 self.surface.draw_text(tx + 1, ty2 + 1, gem_txt, "#0f0b0a", f2, anchor="nw")
                 self.surface.draw_text(tx, ty2, gem_txt, gem_col, f2, anchor="nw")
 
-            left_x = round(width - height * .360)
+            left_x = round(width - height * .360) + sdx
             for y_frac, row in zip((.113, .201, .283, .372, .459, .557), left_rows):
-                _draw_slot_pill(left_x, round(height * y_frac), row, align_right=False)
+                _draw_slot_pill(left_x, round(height * y_frac) + sdy, row, align_right=False)
 
-            right_x = round(width - height * .088)
+            right_x = round(width - height * .088) + sdx
             for y_frac, row in zip((.206, .292, .379, .557), right_rows[:4]):
-                _draw_slot_pill(right_x, round(height * y_frac), row, align_right=True)
-            extra_right_x = round(width - height * .018)
+                _draw_slot_pill(right_x, round(height * y_frac) + sdy, row, align_right=True)
+            extra_right_x = round(width - height * .018) + sdx
             for y_frac, row in zip((.440, .486), right_rows[4:]):
-                _draw_slot_pill(extra_right_x, round(height * y_frac), row, align_right=True)
+                _draw_slot_pill(extra_right_x, round(height * y_frac) + sdy, row, align_right=True)
+            if selected_slot:
+                slot_details = panel_data.get("slot_details") or {}
+                detail = slot_details.get(selected_slot)
+                if detail is not None:
+                    self._draw_equip_detail_card(width, height, size, detail, english=english)
             return
 
         if tab_kind == "talisman":
@@ -1557,13 +1986,13 @@ class Overlay:
                 "magic": "#6ea8ff",
             }
             anchors = (
-                (width - height * .326, height * .398),
-                (width - height * .326, height * .270),
-                (width - height * .203, height * .338),
-                (width - height * .203, height * .483),
-                (width - height * .326, height * .548),
-                (width - height * .450, height * .488),
-                (width - height * .450, height * .342),
+                (width - height * .326 + sdx, height * .398 + sdy),
+                (width - height * .326 + sdx, height * .270 + sdy),
+                (width - height * .203 + sdx, height * .338 + sdy),
+                (width - height * .203 + sdx, height * .483 + sdy),
+                (width - height * .326 + sdx, height * .548 + sdy),
+                (width - height * .450 + sdx, height * .488 + sdy),
+                (width - height * .450 + sdx, height * .342 + sdy),
             )
             for idx, ((name, quality), (cx, y0)) in enumerate(zip(talismans[:7], anchors)):
                 lines = _wrap_charm(name, is_center=(idx == 0))
@@ -1656,8 +2085,14 @@ class Overlay:
                         self._draw_summary_card(x, y, radius, title, lines, WARPLAN_COLOR)
                         continue
                     if rank[0][0] == "sidebar_build":
-                        _, tab_kind, panel_data, tooltip_box = rank[0]
-                        self._draw_sidebar_build(x, y, radius, tab_kind, panel_data, tooltip_box)
+                        _, tab_kind, panel_data, tooltip_box, *sb_extra = rank[0]
+                        sb_offset = sb_extra[0] if len(sb_extra) >= 1 else (0, 0)
+                        selected_slot = sb_extra[1] if len(sb_extra) >= 2 else None
+                        sb_english = bool(sb_extra[2]) if len(sb_extra) >= 3 else False
+                        self._draw_sidebar_build(
+                            x, y, radius, tab_kind, panel_data, tooltip_box,
+                            offset=sb_offset, selected_slot=selected_slot, english=sb_english,
+                        )
                         continue
                     if rank[0][0] == "icon_label":
                         _, color, text = rank[0]
@@ -1783,8 +2218,11 @@ def main():
     logging.basicConfig(filename=CACHE / "overlay.log", encoding="utf-8", level=logging.INFO,
                         format="%(asctime)s %(levelname)s %(message)s")
     if args.probe_minimap:
+        full_bgr = cv2.imdecode(np.fromfile(args.probe_minimap, dtype=np.uint8), cv2.IMREAD_COLOR)
         full = read_image(args.probe_minimap)
-        x0, y0, x1, y1 = minimap_bounds(full.shape[1], full.shape[0])
+        with closing(UiAnchorEngine()) as probe_anchor:
+            probe_layout = probe_anchor.update(full_bgr, (0, 0, full.shape[1], full.shape[0]), force=True)
+        x0, y0, x1, y1 = minimap_bounds(full.shape[1], full.shape[0], layout=probe_layout)
         crop = full[y0:y1, x0:x1]
         with closing(MinimapTracker(load_maps())) as minimap:
             match = minimap.search(terrain_patch(crop)[0])

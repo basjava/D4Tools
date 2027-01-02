@@ -455,7 +455,7 @@ class MercenaryTracking:
         self.last_subtab = None
         self.last_active_merc = ""
 
-    def update(self, width, height, mercenary, ocr_page, ocr_texts=None, gray=None, english=False, tooltip_box=None):
+    def update(self, width, height, mercenary, ocr_page, ocr_texts=None, gray=None, english=False, tooltip_box=None, sidebar_offset=(0, 0)):
         subtab, active_merc = detect_mercenary_context(ocr_page, ocr_texts)
         if subtab is None:
             return []
@@ -465,7 +465,7 @@ class MercenaryTracking:
         if active_merc:
             self.last_active_merc = active_merc
         layout = load_mercenary_layout(self._calibration_path)
-        return mercenary_markers(
+        markers = mercenary_markers(
             width,
             height,
             mercenary,
@@ -476,3 +476,7 @@ class MercenaryTracking:
             english=english,
             tooltip_box=tooltip_box,
         )
+        dx, dy = (int(sidebar_offset[0]), int(sidebar_offset[1])) if sidebar_offset else (0, 0)
+        if dx or dy:
+            markers = [(x + dx, y + dy, *rest) for x, y, *rest in markers]
+        return markers

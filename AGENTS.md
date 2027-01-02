@@ -23,17 +23,18 @@ Every time the user asks to **push**, **commit & push**, or **release** (`推送
      ```powershell
      [Environment]::SetEnvironmentVariable("GITEE_TOKEN", "<your_gitee_token>", "User")
      ```
-3. **Never force-overwrite a running `D4Tools.exe`**: check `Get-Process -Name D4Tools` before running `-BuildExe`.
+3. **Handle running `D4Tools.exe`**: before running `-BuildExe` or repackaging, check `Get-Process -Name D4Tools -ErrorAction SilentlyContinue`; if running, force-kill it (`Stop-Process -Name D4Tools -Force`) before overwriting, and relaunch it after repackaging.
 
 ## Post-Feature Build Policy (Desktop EXE)
 
 Every time a new feature, UI change, or bug fix is completed:
 
-1. Check `Get-Process -Name D4Tools -ErrorAction SilentlyContinue` first — if `D4Tools.exe` is running, inform the user to close it before overwriting.
+1. Check `Get-Process -Name D4Tools -ErrorAction SilentlyContinue` first — if `D4Tools.exe` is running, force-kill it (`Stop-Process -Name D4Tools -Force`) and wait briefly for file handles to release.
 2. Syntax-compile (`.\.venv\Scripts\python.exe -m compileall -q src`) and run unit tests (`.\.venv\Scripts\python.exe -m unittest discover -s tests -q`).
-3. Repackage the latest standalone `D4Tools.exe` directly to the user's Desktop (`[Environment]::GetFolderPath('Desktop')`) so the user can test immediately without manual steps:
+3. Repackage the latest standalone `D4Tools.exe` directly to the user's Desktop (`[Environment]::GetFolderPath('Desktop')`) and relaunch it immediately so the user can test without manual steps:
    ```powershell
    $Desktop = [Environment]::GetFolderPath('Desktop')
    .\.venv\Scripts\python.exe -m PyInstaller --noconfirm --distpath "$Desktop" "D4Tools.spec"
+   if ($LASTEXITCODE -eq 0) { Start-Process -FilePath (Join-Path $Desktop "D4Tools.exe") }
    ```
    (Avoid invoking `cmd /c build.cmd` non-interactively because `build.cmd` pauses when launched with `/c` and runs `git pull`.)

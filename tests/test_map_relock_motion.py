@@ -156,3 +156,41 @@ def test_zoomed_and_partially_obscured_terrain():
         assert not tracker.find(textured_map(), 1.)
     finally:
         tracker.close()
+
+
+def test_world_map_velocity_lead_predicts_steady_pan_and_zeroes_on_stop():
+    rng = np.random.default_rng(101)
+    terrain = np.zeros((720, 1280), np.uint8)
+    for _ in range(1800):
+        x, y = int(rng.integers(10, 1270)), int(rng.integers(10, 710))
+        cv2.circle(terrain, (x, y), int(rng.integers(3, 14)), int(rng.integers(55, 245)), -1)
+    tracker = MapTracker([("region", terrain, np.float32([[640.0, 360.0]]), ("worm",))])
+    try:
+        def view(dx):
+            mat = np.float32([[1.0, 0.0, dx], [0.0, 1.0, 0.0]])
+            return cv2.warpAffine(terrain, mat, (960, 540))
+
+        f0 = view(0.0)
+        tracker.locks = tracker.find(f0, 10.0)
+        assert "region" in tracker.locks
+        tracker.previous = f0
+        tracker.prev_thumb = _map_thumb(f0)
+        tracker.last_search = 999999.0
+        tracker._prev_update_at = 10.0
+
+        # Steady rightward pan at +15 px / 0.016s (~937 px/s): after >=2 frames lead should push x ahead.
+        pts = None
+        for step, dx in enumerate((15.0, 30.0, 45.0), start=1):
+            with patch("tracker.time.monotonic", return_value=10.0 + step * 0.016):
+                pts = tracker.update(view(dx), lead_seconds=0.024)
+        assert len(pts) == 1
+        exact_x = 640.0 + 45.0
+        assert pts[0][0] > exact_x + 10.0
+        assert pts[0][0] <= exact_x + 39.0
+
+        # Stopping immediately zeroes velocity lead (zero overshoot / zero bounce).
+        with patch("tracker.time.monotonic", return_value=10.0 + 4 * 0.016):
+            stopped = tracker.update(view(45.0), lead_seconds=0.024)
+        assert abs(stopped[0][0] - exact_x) < 1.5
+    finally:
+        tracker.close()

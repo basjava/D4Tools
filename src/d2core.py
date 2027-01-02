@@ -84,15 +84,47 @@ def _load_d2core_json(version, filename):
         return None
 
 
-def _load_affix_names(version, lang):
+def _affix_prisms(entry):
+    """Map a D2Core affix entry to its Horadric Cube Tuning Prism IDs (1..6)."""
+    if not isinstance(entry, dict):
+        return ()
+    cat = entry.get("category")
+    tags = entry.get("tags") if isinstance(entry.get("tags"), list) else ()
+    prisms = []
+    if cat == 0:
+        prisms.append(1)  # 侵略调谐棱柱 (Aggressive / Offensive)
+    if cat == 1:
+        prisms.append(2)  # 保护调谐棱柱 (Protector's / Defensive)
+    if cat == 3:
+        prisms.append(3)  # 资源调谐棱柱 (Resourceful / Resource)
+    if "HoradricCube_Utility_Mobility" in tags:
+        prisms.append(4)  # 实用调谐棱柱 (Pragmatic / Utility & Mobility)
+    if "Affix_Resistance" in tags:
+        prisms.append(5)  # 多彩调谐棱柱 (Chromatic / Resistance)
+    if "HoradricCube_CoreStat_SkillRank" in tags:
+        prisms.append(6)  # 娴熟调谐棱柱 (Adept's / Skill & Core Stat)
+    return tuple(prisms)
+
+
+def _load_affix_meta(version, lang):
     raw = _load_d2core_json(version, f"affix_{lang}.json")
     if not isinstance(raw, dict):
-        return {}
-    return {
-        entry["key"]: _clean_affix_desc(entry.get("desc"))
-        for entry in raw.get("affix") or []
-        if isinstance(entry, dict) and entry.get("key") and entry.get("desc")
-    }
+        return {}, {}
+    names, prisms = {}, {}
+    for entry in raw.get("affix") or []:
+        if not isinstance(entry, dict) or not entry.get("key"):
+            continue
+        k = entry["key"]
+        if entry.get("desc"):
+            names[k] = _clean_affix_desc(entry.get("desc"))
+        p = _affix_prisms(entry)
+        if p:
+            prisms[k] = p
+    return names, prisms
+
+
+def _load_affix_names(version, lang):
+    return _load_affix_meta(version, lang)[0]
 
 
 def _load_socket_names(version, lang):
@@ -537,8 +569,8 @@ def fetch_d2core(url):
             }
         except (OSError, KeyError, ValueError, TypeError):
             logging.debug("Could not load D2Core English Paragon board names", exc_info=True)
-    affixes_zh = _load_affix_names(version, "zhCN")
-    affixes_en = _load_affix_names(version, "enUS")
+    affixes_zh, affixes_prisms_zh = _load_affix_meta(version, "zhCN")
+    affixes_en, affixes_prisms_en = _load_affix_meta(version, "enUS")
     sockets_zh_map = _load_socket_names(version, "zhCN")
     sockets_en_map = _load_socket_names(version, "enUS")
     talisman_zh_map = _load_talisman_names(version, "zhCN")
@@ -575,10 +607,32 @@ def fetch_d2core(url):
                 or key_l.startswith("affix_legendary")
             )
             mods = item.get("mods") or []
-            mod_zh = [affixes_zh.get(m.get("name", ""), "") for m in mods if isinstance(m, dict)]
-            mod_en = [affixes_en.get(m.get("name", ""), "") for m in mods if isinstance(m, dict)]
-            mod_zh = [m for m in mod_zh if m]
-            mod_en = [m for m in mod_en if m]
+            mod_zh, mod_en = [], []
+            details_zh, details_en = [], []
+            for m in mods:
+                if not isinstance(m, dict):
+                    continue
+                m_key = str(m.get("name") or "")
+                tz = affixes_zh.get(m_key, "")
+                te = affixes_en.get(m_key, "")
+                kind = "temper" if (m_key.startswith("Tempered_") or bool(m.get("tempered"))) else "base"
+                is_ga = bool(m.get("greater")) or m_key.endswith("_Greater")
+                try:
+                    mw_hits = max(0, int(m.get("critLevel") or 0))
+                except (TypeError, ValueError):
+                    mw_hits = 0
+                prisms = () if kind == "temper" else (affixes_prisms_zh.get(m_key) or affixes_prisms_en.get(m_key) or ())
+                if tz:
+                    mod_zh.append(tz)
+                    details_zh.append((tz, kind, is_ga, mw_hits, prisms))
+                if te:
+                    mod_en.append(te)
+                    details_en.append((te, kind, is_ga, mw_hits, prisms))
+            try:
+                quality = max(0, int(item.get("quality") or 0))
+            except (TypeError, ValueError):
+                quality = 0
+            transfigured_zh = str(item.get("transfiguredAspectName") or "").strip()
             raw_sockets = item.get("sockets") or []
             sock_zh = _format_sockets(raw_sockets, sockets_zh_map, english=False)
             sock_en = _format_sockets(raw_sockets, sockets_en_map, english=True)
@@ -598,6 +652,10 @@ def fetch_d2core(url):
                     "rarity": rarity,
                     "affixes_zh": tuple(mod_zh),
                     "affixes_en": tuple(mod_en),
+                    "affix_details_zh": tuple(details_zh),
+                    "affix_details_en": tuple(details_en),
+                    "quality": quality,
+                    "transfigured_zh": transfigured_zh,
                     "sockets_zh": sock_zh,
                     "sockets_en": sock_en,
                 }

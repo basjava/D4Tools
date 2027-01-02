@@ -7,7 +7,7 @@ import tempfile
 
 from mercenary_warplan_data import restore_mercenary_cache, restore_war_plans_cache
 
-CACHE_SCHEMA_VERSION = 1
+CACHE_SCHEMA_VERSION = 3
 
 
 def cache_dir_for(history_path):
@@ -30,6 +30,20 @@ def _restore_items(raw_items):
         for field in ("affixes_zh", "affixes_en"):
             if isinstance(item.get(field), list):
                 item[field] = tuple(item[field])
+        for field in ("affix_details_zh", "affix_details_en"):
+            raw_det = item.get(field)
+            if isinstance(raw_det, list):
+                item[field] = tuple(
+                    (
+                        str(d[0]),
+                        str(d[1]),
+                        bool(d[2]),
+                        int(d[3]),
+                        tuple(int(p) for p in d[4]) if len(d) >= 5 and isinstance(d[4], (list, tuple)) else (),
+                    )
+                    for d in raw_det
+                    if isinstance(d, (list, tuple)) and len(d) >= 4
+                )
         items[str(key)] = item
     return items
 
