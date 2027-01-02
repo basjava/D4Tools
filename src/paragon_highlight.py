@@ -80,7 +80,7 @@ def _sample_grid_bilinear(resp, xs, ys):
     return vals.mean(axis=0)
 
 
-def _snap_paragon_boards(image, states, sidebar, allow_scale=False):
+def _snap_paragon_boards(image, states, sidebar, allow_scale=False, refine_locate=False):
     """Snap predicted Paragon board lattices directly to circular nodes (~0.35ms, 0 drift)."""
     if not states:
         return states, False
@@ -132,10 +132,19 @@ def _snap_paragon_boards(image, states, sidebar, allow_scale=False):
 
         # Keep scale from sub-pixel optical-flow similarity fit; only refine scale if
         # lattice response jumps decisively (>4% higher peak), preventing edge-hole bias.
-        scale_factors = (1.0, 0.99, 1.01) if (
-            allow_scale and int(in_c.sum()) >= 16
+        can_scale = (
+            int(in_c.sum()) >= 16
             and float(np.ptp(xs[in_c])) >= 45.0 and float(np.ptp(ys[in_c])) >= 45.0
-        ) else (1.0,)
+        )
+        if refine_locate and can_scale:
+            scale_factors = (1.0, 0.985, 0.992, 1.008, 1.015, 1.022)
+            scale_margin = 1.04
+        elif allow_scale and can_scale:
+            scale_factors = (1.0, 0.99, 1.01)
+            scale_margin = 1.04
+        else:
+            scale_factors = (1.0,)
+            scale_margin = 1.04
         cx_c = float(vis_c.mean())
         cy_r = float(vis_r.mean())
         cx_px = s.x0 - left + cx_c * s.step
@@ -165,7 +174,7 @@ def _snap_paragon_boards(image, states, sidebar, allow_scale=False):
             if sf == 1.0:
                 base_peak = peak
                 best = (peak, grid, mx, my, cand_step, cand_x0_crop + left, cand_y0_crop + top)
-            elif best is None or (base_peak is not None and peak > base_peak * 1.04 and peak > best[0]):
+            elif best is None or (base_peak is not None and peak > base_peak * scale_margin and peak > best[0]):
                 best = (peak, grid, mx, my, cand_step, cand_x0_crop + left, cand_y0_crop + top)
 
         if best is None:
@@ -212,6 +221,7 @@ class ParagonTracking:
         self.previous_view = None
         self.moving = False
         _visible_counts.cache_clear()
+        _board_match_data.cache_clear()
 
     def close(self):
         self.executor.shutdown(wait=False, cancel_futures=True)
@@ -254,7 +264,11 @@ class ParagonTracking:
                         snapped, _ = _snap_paragon_boards(
                             image, bridged, sidebar, allow_scale=abs(ds - 1.0) > 1e-4,
                         )
-                        if not self.board_states or len(snapped) >= len(self.board_states):
+                        cur_vis = _visible_board_count(self.live_states, image.shape, sidebar)
+                        new_vis = _visible_board_count(snapped, image.shape, sidebar)
+                        cur_sigs = {(s.cells, s.targets) for s in self.live_states}
+                        has_new_board = any((s.cells, s.targets) not in cur_sigs for s in snapped)
+                        if not self.board_states or new_vis >= cur_vis or has_new_board:
                             self.image = reference
                             self.board_states = states
                             self.markers = marks
@@ -309,10 +323,14 @@ class ParagonTracking:
                     ds, tx, ty = motion
                     changed = abs(ds - 1.0) > 1e-3 or max(abs(tx), abs(ty)) > .75
                     if self.board_states:
-                        pred = _transform_board_states(self.board_states, ds, tx, ty)
-                        snapped, did_snap = _snap_paragon_boards(
-                            image, pred, sidebar, allow_scale=abs(ds - 1.0) > 1e-4,
-                        )
+                        if not changed:
+                            snapped = self.board_states
+                            did_snap = False
+                        else:
+                            pred = _transform_board_states(self.board_states, ds, tx, ty)
+                            snapped, did_snap = _snap_paragon_boards(
+                                image, pred, sidebar, allow_scale=abs(ds - 1.0) > 1e-4,
+                            )
                         projected = _project_board_markers(snapped, image.shape, sidebar)
                         eff_ds, eff_tx, eff_ty = _effective_state_motion(self.board_states, snapped, (ds, tx, ty))
                         if abs(eff_ds - 1.0) > 0.015:
@@ -582,11 +600,38 @@ def board_bounds(shape, sidebar):
     return left, round(h * .07), min(w, right), round(h * .94)
 
 
+def _visible_board_count(states, shape, sidebar):
+    """Count how many tracked boards currently have meaningful visible cells inside the viewport."""
+    if not states:
+        return 0
+    left, top, right, bottom = board_bounds(shape, sidebar)
+    visible = 0
+    for s in states:
+        count = 0
+        for y, x in s.cells:
+            px, py = s.x0 + x * s.step, s.y0 + y * s.step
+            if left <= px < right and top <= py < bottom:
+                count += 1
+                if count >= 10:
+                    visible += 1
+                    break
+    return visible
+
+
 @lru_cache(maxsize=64)
 def _board_template(cells, step):
     ys, xs = zip(*cells)
-    y0, y1 = min(ys), max(ys)
-    x0, x1 = min(xs), max(xs)
+    min_y, max_y = min(ys), max(ys)
+    min_x, max_x = min(xs), max(xs)
+    # Include empty guard flanks inside the 21x21 Paragon board bounds (0..20)
+    # so narrow boards (e.g., Starter board x=5..15) penalize real nodes on their flanks
+    # and cannot false-match inside full 21x21 boards when zoomed in.
+    pad_x = 5 if (max_x - min_x) <= 14 else 2
+    pad_y = 2
+    x0 = max(0, min_x - pad_x)
+    x1 = min(20, max_x + pad_x)
+    y0 = max(0, min_y - pad_y)
+    y1 = min(20, max_y + pad_y)
     cell_set = set(cells)
     shape = (round((y1 - y0) * step) + 1, round((x1 - x0) * step) + 1)
     occupied = np.zeros(shape, np.float32)
@@ -602,6 +647,55 @@ def _board_template(cells, step):
     return x0, y0, occupied, empty
 
 
+@lru_cache(maxsize=96)
+def _board_match_data(cells, step):
+    x0, y0, occupied, empty = _board_template(cells, step)
+    occ_ry, occ_rx = np.nonzero(occupied)
+    emp_ry, emp_rx = np.nonzero(empty)
+    signed = (occupied - 1.25 * empty).astype(np.float32)
+    occ_int = cv2.integral(occupied).astype(np.float32)
+    return (
+        x0,
+        y0,
+        signed,
+        occ_int,
+        occ_ry.astype(np.int32),
+        occ_rx.astype(np.int32),
+        emp_ry.astype(np.int32),
+        emp_rx.astype(np.int32),
+    )
+
+
+def _fast_visible_counts(integral_img, th, tw, ch, cw, pad):
+    """Exact 2D visible occupied-cell counts for every matchTemplate shift via integral image."""
+    out_h = ch + 2 * pad - th + 1
+    out_w = cw + 2 * pad - tw + 1
+    vs = np.arange(out_h, dtype=np.int32)
+    us = np.arange(out_w, dtype=np.int32)
+    ty0 = np.clip(pad - vs, 0, th)
+    ty1 = np.clip(pad + ch - vs, 0, th)
+    tx0 = np.clip(pad - us, 0, tw)
+    tx1 = np.clip(pad + cw - us, 0, tw)
+    return (
+        integral_img[ty1[:, None], tx1[None, :]]
+        - integral_img[ty0[:, None], tx1[None, :]]
+        - integral_img[ty1[:, None], tx0[None, :]]
+        + integral_img[ty0[:, None], tx0[None, :]]
+    )
+
+
+def _node_prob_map(crop_f, step):
+    """Return (prob, sharp): clipped high-recall node map + unclipped center-peaked map."""
+    sigma_bg = max(2.0, step * 0.62)
+    sigma_fg = max(1.0, step * 0.20)
+    pos = np.maximum(0.0, crop_f - cv2.GaussianBlur(crop_f, (0, 0), sigma_bg))
+    raw = cv2.GaussianBlur(pos, (0, 0), sigma_fg)
+    norm = raw / (raw + 25.0)
+    prob = np.clip((norm - 0.12) / 0.14, 0.0, 1.0).astype(np.float32)
+    sharp = (raw / (raw + 45.0)).astype(np.float32)
+    return prob, sharp
+
+
 @lru_cache(maxsize=24)
 def _visible_counts(ch, cw, pad, cells, step):
     _x0, _y0, occupied, _empty = _board_template(cells, step)
@@ -615,6 +709,9 @@ def _visible_counts(ch, cw, pad, cells, step):
 def _locate_boards_detailed(gray, boards, sidebar=False):
     left, top, right, bottom = board_bounds(gray.shape, sidebar)
     crop = gray[top:bottom, left:right]
+    ch, cw = crop.shape
+    if min(ch, cw) < 24:
+        return _LocateResult([], [])
     image = cv2.createCLAHE(clipLimit=2.5, tileGridSize=(8, 6)).apply(crop)
     smooth = cv2.medianBlur(image, 3)
     passes = ((5, 2, 4, 6), (7, 3, 7, 8), (7, 6, 10, 12), (7, 9, 15, 12))
@@ -624,86 +721,159 @@ def _locate_boards_detailed(gray, boards, sidebar=False):
     groups = [group[0] for group in circles if group is not None]
     if not groups:
         return _LocateResult([], [])
-    ch, cw = crop.shape
-    pad = 160
-    best = [None for _ in boards]
     points = np.concatenate(groups)
     delta = np.abs(points[:, None, :2] - points[None, :, :2])
     gaps = np.concatenate((delta[:, :, 0][delta[:, :, 1] < 2],
                            delta[:, :, 1][delta[:, :, 0] < 2]))
-    gaps = gaps[(gaps >= 6) & (gaps < 34)]
+    gaps = gaps[(gaps >= 6) & (gaps < 36)]
     if not len(gaps):
         return _LocateResult([], [])
-    weights = np.bincount(np.rint(gaps * 2).astype(int), minlength=70)
-    pitches = sorted(range(12, 68), key=lambda k: weights[k], reverse=True)[:5]
+    weights = np.bincount(np.rint(gaps * 2).astype(int), minlength=74)
+    pitches = sorted(range(12, 72), key=lambda k: weights[k], reverse=True)[:5]
     pitch_groups = [tuple(pitch / 2 + off for off in (0, -.25, .25)) for pitch in pitches]
     pitch_groups.append((12.25, 12.5, 12.75, 13.0))
 
+    crop_f = crop.astype(np.float32)
     norm_boards = [(tuple(cells), tuple(targets)) for cells, targets in boards]
     seen_steps = set()
+    prob_cache = {}
+    best_global_total = -1.0
+    best_global_matches = []
+    best_global_sep = 0.0
+
+    def _eval_step(step):
+        nonlocal best_global_total, best_global_matches, best_global_sep, best_global_step
+        if step in seen_steps or step <= 5.0:
+            return
+        seen_steps.add(step)
+        min_ratio, max_ratio = .28, .52
+        matched_pts = points[(points[:, 2] >= step * min_ratio) & (points[:, 2] <= step * max_ratio)]
+        if len(matched_pts) < 16:
+            return
+        # Size padding dynamically to board span so zoomed-in or edge-clipped boards never clamp.
+        pad = max(140, round(step * 18.5))
+        stamp_r = 2 if step < 9.5 else 3
+        circ_mask = np.zeros((ch + 2 * pad, cw + 2 * pad), dtype=np.float32)
+        for x, y, _radius in matched_pts:
+            cv2.circle(circ_mask, (round(x) + pad, round(y) + pad), stamp_r, 1.0, -1)
+
+        prob_key = round(step * 2) / 2.0
+        cached_maps = prob_cache.get(prob_key)
+        if cached_maps is None:
+            cached_maps = _node_prob_map(crop_f, float(prob_key))
+            prob_cache[prob_key] = cached_maps
+        prob_crop, sharp_crop = cached_maps
+        prob_pad = np.zeros((ch + 2 * pad, cw + 2 * pad), dtype=np.float32)
+        prob_pad[pad:pad + ch, pad:pad + cw] = prob_crop
+        sharp_pad = np.zeros((ch + 2 * pad, cw + 2 * pad), dtype=np.float32)
+        sharp_pad[pad:pad + ch, pad:pad + cw] = sharp_crop
+
+        step_cands = []
+        for i, (cells, targets) in enumerate(norm_boards):
+            if not cells or not targets:
+                continue
+            x0, y0, signed, occ_int, occ_ry, occ_rx, emp_ry, emp_rx = _board_match_data(cells, step)
+            th, tw = signed.shape
+            if th > prob_pad.shape[0] or tw > prob_pad.shape[1]:
+                continue
+            net = cv2.matchTemplate(prob_pad, signed, cv2.TM_CCORR)
+            if float(net.max()) < 9.0:
+                continue
+            vis_occ = _fast_visible_counts(occ_int, th, tw, ch, cw, pad)
+            min_occ = 15.0 if len(cells) < 90 else 18.0
+            valid = (vis_occ >= min_occ) & (net >= min_occ * 0.42)
+            if not np.any(valid):
+                continue
+            rank_map = np.where(valid, (net / np.maximum(vis_occ, 16.0)) * np.sqrt(np.maximum(net, 0.0)), 0.0)
+            _, best_rank, _, (u, v) = cv2.minMaxLoc(rank_map)
+            if best_rank <= 0:
+                continue
+
+            oy, ox = v + occ_ry, u + occ_rx
+            in_occ = (oy >= pad) & (oy < pad + ch) & (ox >= pad) & (ox < pad + cw)
+            vo_v = int(in_occ.sum())
+            if vo_v < min_occ:
+                continue
+            oh_v = float(prob_pad[oy[in_occ], ox[in_occ]].sum())
+            ch_v = float(circ_mask[oy[in_occ], ox[in_occ]].sum())
+            occ_ratio = oh_v / max(vo_v, 16)
+            circ_ratio = ch_v / max(vo_v, 16)
+
+            if len(emp_ry):
+                ey, ex = v + emp_ry, u + emp_rx
+                in_emp = (ey >= pad) & (ey < pad + ch) & (ex >= pad) & (ex < pad + cw)
+                ve_v = int(in_emp.sum())
+                eh_v = float(prob_pad[ey[in_emp], ex[in_emp]].sum()) if ve_v > 0 else 0.0
+                emp_ratio = eh_v / max(ve_v, 16)
+            else:
+                eh_v = 0.0
+                emp_ratio = 0.0
+
+            min_circ = 0.22 if step >= 9.5 else 0.0
+            if occ_ratio < 0.60 or emp_ratio > 0.22 or circ_ratio < min_circ or (occ_ratio - emp_ratio) < 0.48:
+                continue
+            bx0 = u - pad - x0 * step + left
+            by0 = v - pad - y0 * step + top
+            sharp_occ = float(sharp_pad[oy[in_occ], ox[in_occ]].mean())
+            sharp_emp = (
+                float(sharp_pad[ey[in_emp], ex[in_emp]].mean())
+                if (len(emp_ry) and ve_v > 0)
+                else 0.0
+            )
+            score_val = (
+                (occ_ratio - 1.05 * emp_ratio)
+                * float(np.sqrt(max(oh_v - 1.15 * eh_v, 0.0)))
+                * (1.0 + 0.85 * max(0.0, sharp_occ - 0.55 * sharp_emp))
+            )
+            step_cands.append((score_val, i, step, bx0, by0, occ_ratio - emp_ratio))
+
+        if not step_cands:
+            return
+        # All boards visible on the same Paragon screen share one consistent zoom step.
+        step_cands.sort(reverse=True)
+        accepted_pts = []
+        chosen = []
+        total_score = 0.0
+        max_sep = 0.0
+        for val, i, st, bx0, by0, sep in step_cands:
+            cells, _targets = norm_boards[i]
+            projected = np.asarray([(bx0 + x * st, by0 + y * st) for y, x in cells])
+            overlaps = False
+            for other in accepted_pts:
+                distance = projected[:, None, :] - other[None, :, :]
+                if ((distance ** 2).sum(axis=2).min(axis=1) < (st * .55) ** 2).sum() >= 6:
+                    overlaps = True
+                    break
+            if overlaps:
+                continue
+            accepted_pts.append(projected)
+            chosen.append((i, st, bx0, by0))
+            total_score += val
+            max_sep = max(max_sep, sep)
+
+        if total_score > best_global_total:
+            best_global_total = total_score
+            best_global_matches = chosen
+            best_global_sep = max_sep
+            best_global_step = step
+
+    best_global_step = None
     for step_group in pitch_groups:
         for step in step_group:
-            if step in seen_steps or step <= 0:
-                continue
-            seen_steps.add(step)
-            min_ratio, max_ratio = (.28, .52) if step < 9.5 else (.33, .49)
-            matched_pts = points[(points[:, 2] >= step * min_ratio) & (points[:, 2] <= step * max_ratio)]
-            if len(matched_pts) < 18:
-                continue
-            stamp_r = 2 if step < 9.5 else 3
-            min_scores = 90 if step < 9.5 else 150
-            scores = np.zeros((ch + 2 * pad, cw + 2 * pad), dtype=np.float32)
-            for x, y, _radius in matched_pts:
-                cv2.circle(scores, (round(x) + pad, round(y) + pad), stamp_r, 1, -1)
-            if np.count_nonzero(scores) < min_scores:
-                continue
-            for i, (cells, targets) in enumerate(norm_boards):
-                if not cells or not targets:
-                    continue
-                x0, y0, occupied, empty = _board_template(cells, step)
-                if any(a > b for a, b in zip(occupied.shape, scores.shape)):
-                    continue
-                hits = cv2.matchTemplate(scores, occupied, cv2.TM_CCORR)
-                if float(hits.max()) < 17.0:
-                    continue
-                count = _visible_counts(ch, cw, pad, cells, step)
-                if count is None:
-                    continue
-                # Penalize real nodes landing on holes inside the board template, and smooth
-                # small edge overlaps so they cannot beat a full-board alignment.
-                false_hits = cv2.matchTemplate(scores, empty, cv2.TM_CCORR) if empty.any() else 0.0
-                net = hits - 0.65 * false_hits
-                valid = (hits >= 17) & (count >= 18)
-                peak_score = np.where(valid, net / (count + 15.0), 0.0)
-                _, best_peak, _, (u, v) = cv2.minMaxLoc(peak_score)
-                if best_peak <= 0:
-                    continue
-                hits_at_peak = float(hits[v, u])
-                count_at_peak = float(count[v, u])
-                net_at_peak = float(net[v, u])
-                ratio = hits_at_peak / max(count_at_peak, 18.0)
-                net_ratio = net_at_peak / max(count_at_peak, 18.0)
-                confidence = net_ratio * min(1.0, hits_at_peak / 35.0)
-                threshold = .53 if len(cells) < 90 else .55
-                if ratio >= threshold and net_ratio >= threshold - .12 and (best[i] is None or confidence > best[i][0]):
-                    best[i] = confidence, step, u - pad - x0 * step + left, v - pad - y0 * step + top
-        if any(m is not None and m[0] >= .75 for m in best):
+            _eval_step(step)
+        if best_global_sep >= 0.78 and best_global_matches and best_global_step is not None:
+            # Hill-climb +-0.25 around the winning step so we never stop on the flank of the true pitch.
+            for _ in range(3):
+                prev_best = best_global_step
+                _eval_step(round((prev_best - 0.25) * 4) / 4.0)
+                _eval_step(round((prev_best + 0.25) * 4) / 4.0)
+                if best_global_step == prev_best:
+                    break
             break
-    accepted = []
+
     states = []
-    candidates = sorted((match[0], i, match) for i, match in enumerate(best) if match is not None)
-    for _, i, (_, step, x0, y0) in reversed(candidates):
+    for i, step, x0, y0 in best_global_matches:
         cells, targets = norm_boards[i]
-        projected = np.asarray([(x0+x*step, y0+y*step) for y,x in cells])
-        overlaps = False
-        for other in accepted:
-            distance = projected[:, None, :] - other[None, :, :]
-            if ((distance**2).sum(axis=2).min(axis=1) < (step*.55)**2).sum() >= 6:
-                overlaps = True
-                break
-        if overlaps:
-            continue
-        accepted.append(projected)
         ys, xs = zip(*cells)
         cell_set = set(cells)
         holes = tuple(
@@ -714,7 +884,7 @@ def _locate_boards_detailed(gray, boards, sidebar=False):
         )
         states.append(ParagonBoardState(step, float(x0), float(y0), cells, targets, holes))
     if states:
-        states, _ = _snap_paragon_boards(gray, states, sidebar, allow_scale=False)
+        states, _ = _snap_paragon_boards(gray, states, sidebar, allow_scale=True, refine_locate=True)
     markers = _project_board_markers(states, gray.shape, sidebar)
     return _LocateResult(markers, states)
 

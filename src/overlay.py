@@ -460,6 +460,7 @@ def work(
                 sample = False
             if changed_window or bounds != previous_bounds:
                 continuity.reset()
+                anchor_engine.reset()
                 if tracker is not None:
                     tracker.reset()
                     minimap.reset()

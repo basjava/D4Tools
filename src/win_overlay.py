@@ -177,6 +177,7 @@ _create_window = _bind(
 )
 _destroy_window = _bind(USER32, "DestroyWindow", wt.BOOL, wt.HWND)
 _show_window = _bind(USER32, "ShowWindow", wt.BOOL, wt.HWND, ct.c_int)
+_is_zoomed = _bind(USER32, "IsZoomed", wt.BOOL, wt.HWND)
 _set_window_pos = _bind(
     USER32,
     "SetWindowPos",
@@ -521,6 +522,8 @@ class _WgcCapture:
         self._pool = None
         self._session = None
         self._pool_size = (0, 0)
+        self._session_zoomed = None
+        self._session_ext_size = (0, 0)
         self._staging = None
         self._staging_size = (0, 0)
         self._out_arr = None
@@ -687,11 +690,13 @@ class _WgcCapture:
             self._item = None
         self._hwnd = None
         self._pool_size = (0, 0)
+        self._session_zoomed = None
+        self._session_ext_size = (0, 0)
         self._confirmed_nonblank = False
         self._blank_frames = 0
         self._release_staging()
 
-    def _ensure_session(self, hwnd):
+    def _ensure_session(self, hwnd, zoomed=None, ext_size=(0, 0)):
         if self._hwnd == hwnd and self._session is not None and self._pool is not None:
             return True
         self.release_session()
@@ -762,6 +767,8 @@ class _WgcCapture:
         self._pool = pool
         self._session = session
         self._pool_size = (sz.Width, sz.Height)
+        self._session_zoomed = zoomed
+        self._session_ext_size = ext_size
         return True
 
     def _ensure_staging(self, width, height):
@@ -799,8 +806,6 @@ class _WgcCapture:
         """Return ``(array, changed)`` for client rect of ``hwnd``, or ``(None, False)`` to fall back."""
         if not hwnd or not self._ensure_init():
             return None, False
-        if not self._ensure_session(hwnd):
-            return None, False
 
         ext = wt.RECT()
         if _dwm_get_window_attr(hwnd, DWMWA_EXTENDED_FRAME_BOUNDS, ct.byref(ext), ct.sizeof(ext)) != 0:
@@ -808,6 +813,18 @@ class _WgcCapture:
         dx = int(left - ext.left)
         dy = int(top - ext.top)
         if dx < 0 or dy < 0:
+            return None, False
+
+        # Windows 11 WGC caches the window's maximized/restored frame border origin inside
+        # GraphicsCaptureItem; merely calling FramePool.Recreate() after maximize/restore leaves
+        # captured frames permanently shifted by the maximize border thickness (~2x13px at 200% DPI).
+        # Recreate the WGC session cleanly whenever IsZoomed or extended window dimensions change.
+        zoomed = bool(_is_zoomed(hwnd))
+        ext_size = (int(ext.right - ext.left), int(ext.bottom - ext.top))
+        if self._hwnd == hwnd and (zoomed != self._session_zoomed or ext_size != self._session_ext_size):
+            self.release_session()
+
+        if not self._ensure_session(hwnd, zoomed=zoomed, ext_size=ext_size):
             return None, False
 
         # Drain queued frames so we always read the freshest GPU frame with zero queue latency.

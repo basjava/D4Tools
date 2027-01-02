@@ -169,3 +169,77 @@ def test_captured_green_outlines_do_not_break_board_lock():
         assert tracker.previous_view is None
     finally:
         tracker.close()
+
+
+def test_narrow_starter_board_does_not_false_match_inside_full_board_at_high_zoom():
+    """A narrow 11-col starter board must not falsely beat a full 21x21 board when zoomed in."""
+    starter_cells = sorted(
+        (r, c)
+        for r in range(15)
+        for c in range(5, 16)
+        if abs(c - 10) <= 2 + min(r, 14 - r) // 2
+    )
+    starter_targets = [(0, 10), (5, 10), (10, 10), (14, 10)]
+
+    # Realistic 21x21 Diablo IV Paragon board (~165 cells with sparse arms & internal holes)
+    full_cells = sorted(
+        (r, c)
+        for r in range(21)
+        for c in range(21)
+        if (
+            (abs(r - 10) <= 2 and 1 <= c <= 19)
+            or (abs(c - 10) <= 2 and 1 <= r <= 19)
+            or (5 <= r <= 15 and 5 <= c <= 15 and (r + c) % 3 != 0)
+        )
+        and not (6 <= r <= 8 and 6 <= c <= 8)
+        and not (12 <= r <= 14 and 12 <= c <= 14)
+    )
+    full_targets = [(10, 10), (10, 12), (12, 10), (8, 10)]
+
+    # Render only the full 21x21 board zoomed in (step=20.0 in 360p -> clipped on all sides)
+    frame = np.full((360, 640), 20, dtype=np.uint8)
+    step = 20.0
+    ox, oy = 180.0, -20.0
+    for r, c in full_cells:
+        px, py = round(ox + c * step), round(oy + r * step)
+        if 128 < px < 620 and 28 < py < 334:
+            cv2.circle(frame, (px, py), 7, 155, 2)
+            cv2.circle(frame, (px, py), 3, 95, -1)
+
+    markers = locate_boards(frame, [(starter_cells, starter_targets), (full_cells, full_targets)], sidebar=False)
+    assert len(markers) == len(full_targets)
+    for (x, y, _r), (tr, tc) in zip(markers, full_targets):
+        assert abs(x - (ox + tc * step)) < step * 0.25
+        assert abs(y - (oy + tr * step)) < step * 0.25
+
+
+def test_paragon_tracking_accepts_single_board_after_two_board_lock():
+    """Panning/zooming from 2 boards to 1 new board must not reject the 1-board search result."""
+    from paragon_highlight import ParagonBoardState, _LocateResult
+
+    before = board_image()
+    cells_a = tuple((r, c) for r in range(10) for c in range(10))
+    cells_b = tuple((r, c) for r in range(10) for c in range(10) if (r + c) % 2 == 0)
+    cells_c = tuple((r, c) for r in range(12) for c in range(12) if r != c)
+    state_a = ParagonBoardState(14.0, -200.0, 80.0, cells_a, ((5, 5),), ())  # off-screen
+    state_b = ParagonBoardState(14.0, -200.0, 220.0, cells_b, ((4, 4),), ())  # off-screen
+    state_c = ParagonBoardState(14.0, 260.0, 100.0, cells_c, ((2, 5), (5, 2)), ())  # on-screen
+
+    tracker = ParagonTracking()
+    try:
+        tracker.image = before
+        tracker.board_states = [state_a, state_b]
+        tracker.live_states = [state_a, state_b]
+        tracker.markers = [(10.0, 10.0, 5.0)]
+        tracker.next_search = 999.0
+
+        pending = Future()
+        pending.set_result(_LocateResult([(330.0, 128.0, 5.7), (288.0, 170.0, 5.7)], [state_c]))
+        tracker.pending = (pending, tracker.generation, before)
+
+        shown = tracker.update(before, (), 1.0, False)
+        assert len(tracker.board_states) == 1
+        assert tracker.board_states[0].cells == cells_c
+        assert len(shown) == 2
+    finally:
+        tracker.close()

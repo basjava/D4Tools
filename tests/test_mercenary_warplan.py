@@ -595,6 +595,39 @@ class MercenaryWarplanDataTests(unittest.TestCase):
         self.assertFalse(ok_n)
         self.assertEqual((dx_n, dy_n), (0.0, 0.0))
 
+        # WarPlanTracking must apply sidebar_offset BEFORE snapping (never double-apply)
+        # and hold the locked snap offset across noisy/tooltip frames without jitter.
+        h_wp, w_wp = 1080, 1920
+        sb_off = (-12, -14)
+        sample_nodes = (
+            ("1", -240.0, -180.0, False, 3, "节点一", "Node 1"),
+            ("2", 240.0, -180.0, False, 3, "节点二", "Node 2"),
+            ("3", -240.0, 180.0, False, 3, "节点三", "Node 3"),
+            ("4", 240.0, 180.0, False, 3, "节点四", "Node 4"),
+        )
+        wp_tree = mwd.normalize_warplan_tree(
+            key="Warplans_General",
+            nodes=sample_nodes,
+            targets={"1": 3, "2": 3, "3": 3, "4": 3},
+        )
+        proj_base = warplan_highlight.project_warplan_nodes(w_wp, h_wp, wp_tree)
+        gray_wp = np.full((h_wp, w_wp), 30, dtype=np.uint8)
+        r_wp = int(round(h_wp * 0.0225))
+        # Place actual rings at base + sidebar_offset + residual (3, -2)
+        for px, py, *_ in proj_base.values():
+            cv2.circle(gray_wp, (round(px + sb_off[0] + 3), round(py + sb_off[1] - 2)), r_wp, 165, thickness=4)
+        wt = warplan_highlight.WarPlanTracking()
+        m1 = wt.update(w_wp, h_wp, (wp_tree,), visual_key="Warplans_General", gray=gray_wp, sidebar_offset=sb_off)
+        nodes1 = [m for m in m1 if m[3][0] == "warplan_node"]
+        self.assertEqual(len(nodes1), 4)
+        for (fx, fy, *_), (px, py, *_) in zip(nodes1, proj_base.values()):
+            self.assertAlmostEqual(fx, px + sb_off[0] + 3.0, delta=1.5)
+            self.assertAlmostEqual(fy, py + sb_off[1] - 2.0, delta=1.5)
+        # Subsequent noisy frame must stay locked at exact same coordinates (0.0px jitter).
+        m2 = wt.update(w_wp, h_wp, (wp_tree,), visual_key="Warplans_General", gray=noise, sidebar_offset=sb_off)
+        nodes2 = [m for m in m2 if m[3][0] == "warplan_node"]
+        self.assertEqual([(m[0], m[1]) for m in nodes1], [(m[0], m[1]) for m in nodes2])
+
     def test_warplan_bundled_permanent_names_and_seasonal_fallback(self):
         # Bundled config stores exactly the 8 permanent trees and excludes seasonal Tyrael's Boons.
         bundled = mwd.load_warplan_node_names()
